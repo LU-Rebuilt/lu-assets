@@ -1,21 +1,17 @@
 #include "fmod/fsb/fsb_writer.h"
 #include "common/binary_writer/binary_writer.h"
+#include "common/md5/md5.h"
 
 #include <cstring>
 #include <string>
 
 namespace lu::assets {
 
-std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> original_decrypted_data) {
-    if (fsb.magic != FSB4_MAGIC) {
-        throw FsbError("FSB write: only FSB4 is supported");
-    }
-    if (fsb.samples.size() != fsb.num_samples) {
-        throw FsbError("FSB write: samples.size() does not match num_samples");
-    }
+namespace {
 
-    BinaryWriter w;
-
+// The 48-byte header (its checksum fields zeroed when `zero_checksums`) and the
+// sample headers, without the padding after them.
+void write_headers(BinaryWriter& w, const FsbFile& fsb, bool zero_checksums) {
     // --- 48-byte FSB4 header ---
     w.write_u32(fsb.magic);
     w.write_u32(fsb.num_samples);
@@ -23,9 +19,14 @@ std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> orig
     w.write_u32(fsb.data_size);
     w.write_u32(fsb.version);
     w.write_u32(fsb.mode);
-    w.write_u32(fsb.bank_checksums[0]);
-    w.write_u32(fsb.bank_checksums[1]);
-    w.write_bytes(fsb.header_reserved.data(), fsb.header_reserved.size());
+    if (zero_checksums) {
+        const uint8_t zeros[24] = {};
+        w.write_bytes(zeros, sizeof(zeros));
+    } else {
+        w.write_u32(fsb.bank_checksums[0]);
+        w.write_u32(fsb.bank_checksums[1]);
+        w.write_bytes(fsb.header_reserved.data(), fsb.header_reserved.size());
+    }
 
     // --- Sample headers ---
     for (const FsbSampleHeader& s : fsb.samples) {
@@ -60,6 +61,21 @@ std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> orig
             w.write_bytes(s.extra_header_data.data(), s.extra_header_data.size());
         }
     }
+
+}
+
+} // namespace
+
+std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> original_decrypted_data) {
+    if (fsb.magic != FSB4_MAGIC) {
+        throw FsbError("FSB write: only FSB4 is supported");
+    }
+    if (fsb.samples.size() != fsb.num_samples) {
+        throw FsbError("FSB write: samples.size() does not match num_samples");
+    }
+
+    BinaryWriter w;
+    write_headers(w, fsb, false);
 
     // A real, occasionally-present trailing zero-padding gap between the last
     // sample header and the audio data — see FsbFile::sample_header_padding.
@@ -97,6 +113,33 @@ std::vector<uint8_t> fsb_encrypt(std::span<const uint8_t> decrypted_data, std::s
         out[i] = fsb_bit_reverse(out[i] ^ static_cast<uint8_t>(key[i % key_len]));
     }
     return out;
+}
+
+std::string fsb_sample_name(std::string_view source_file) {
+    size_t start = source_file.find_last_of("/\\");
+    start = start == std::string_view::npos ? 0 : start + 1;
+    std::string_view base = source_file.substr(start);
+    size_t dot = base.find_last_of('.');
+    if (dot != std::string_view::npos && dot > 0) base = base.substr(0, dot);
+    return std::string(base);
+}
+
+std::array<uint32_t, 2> fsb_bank_checksum(std::span<const std::string> source_files) {
+    Md5 md5;
+    for (const auto& f : source_files) md5.update(fsb_sample_name(f));
+    auto d = md5.finish();
+    return {static_cast<uint32_t>(d[0] | d[1] << 8 | d[2] << 16 | uint32_t(d[3]) << 24),
+            static_cast<uint32_t>(d[4] | d[5] << 8 | d[6] << 16 | uint32_t(d[7]) << 24)};
+}
+
+std::array<uint8_t, 16> fsb_header_md5(const FsbFile& fsb) {
+    BinaryWriter header;
+    write_headers(header, fsb, true);
+    const auto& bytes = header.data();
+    Md5 md5;
+    md5.update(std::span<const uint8_t>(bytes).subspan(48));
+    md5.update(std::span<const uint8_t>(bytes).first(48));
+    return md5.finish();
 }
 
 } // namespace lu::assets

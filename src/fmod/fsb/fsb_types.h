@@ -34,15 +34,17 @@ namespace lu::assets {
 //   [4  bytes] data_size           — total size of audio sample data (bytes)
 //   [4  bytes] version             — FSB format version (0x00040000 for FSB4)
 //   [4  bytes] mode                — global mode flags (FMOD_MODE)
-//   [8  bytes] bank_checksums      — two u32 values, together an 8-byte truncated
-//                                    MD5 digest of the first sample's source
-//                                    filename (with a "_et_al" suffix appended when
-//                                    the bank has more than one subsound). Confirmed
-//                                    via RE of fmod_designer.exe's FSB4 writer
-//                                    (FUN_006e4c50/FUN_006e2dc0/FUN_006e2cc0) —
-//                                    corrects an earlier assumption that this was an
-//                                    FMOD-Event/FEV cross-check value; it is not.
-//                                    Preserved verbatim regardless of what it means.
+//   [8  bytes] bank_checksums      — the first 8 bytes of the MD5 of every sample's
+//                                    name (source file name without folders or
+//                                    extension) run together, in sample order. Also
+//                                    stored in the FEV's bank entry.
+//   [16 bytes] header_reserved     — MD5 of the sample headers, then of this header
+//                                    with offsets 24-47 zero.
+//                                    Both from fmod_designercl.exe 4.32.09's FSB
+//                                    writer (fsbank_file.cpp: FUN_004039b0 bank
+//                                    checksum, FUN_00403420 header, FUN_004031f0
+//                                    sample headers) and checked on every 1.10.64 FSB;
+//                                    see fsb_bank_checksum / fsb_header_md5.
 //   [sample_header_size bytes] sample headers
 //   [data_size bytes]          audio sample data
 //
@@ -114,28 +116,10 @@ struct FsbFile {
     uint32_t data_size          = 0;
     uint32_t version            = 0;
     uint32_t mode               = 0;
-    // The 8 bytes from the FSB4 header at offset 24. NOT an FMOD-Event/FEV
-    // cross-check value (an earlier assumption, now corrected) — see the
-    // module-level comment above: this is an 8-byte truncated MD5 of the first
-    // sample's source filename, confirmed via RE of fmod_designer.exe's writer.
+    // Header offset 24: see fsb_bank_checksum (fsb_writer.h).
     std::array<uint32_t, 2> bank_checksums = {0, 0};
-    // The 16 bytes at header offset 32-47 (FSB4 only). Confirmed via RE of
-    // fmod_designer.exe (functions FUN_006e2390/FUN_006e2aa0/FUN_006e23f0/
-    // FUN_006e2b70) to be a genuine, standard MD5 digest — not a random GUID: the
-    // exact reference MD5 init constants, round constants, and finalization/padding
-    // logic were all matched byte-for-byte in the disassembly. The MD5 context is a
-    // persistent member of the FSB-bank-build object, fed the 48-byte header buffer
-    // (with this field still zero) once before finalizing.
-    // What remains UNCONFIRMED: the precise bytes hashed. MD5(header bytes 0-31) does
-    // NOT reproduce the real value in any sampled file, so something else is fed into
-    // the same persistent hash context earlier in the build (most likely during the
-    // per-subsound audio-encoding pass) that hasn't been identified via static
-    // analysis alone. Confirming it would require live debugging fmod_designer.exe
-    // (breakpoint at the header-write call, dump the hash context's accumulated
-    // state) — attempted but blocked by lack of a real Windows debugging environment
-    // (pybag/dbgeng needs genuine dbgmodel.dll, which Wine does not implement and
-    // isn't present on this system). See project memory: project_fsb_checksum_re.
-    // Preserved verbatim for byte-perfect round-trip regardless of the exact input.
+    // Header offset 32-47 (FSB4 only): see fsb_header_md5 (fsb_writer.h). Kept as
+    // read, so a file whose digest is not Designer 4.32's still writes back as it was.
     std::array<uint8_t, 16> header_reserved = {};
     std::vector<FsbSampleHeader> samples;
     // Zero-padding bytes between the true end of the sample header block (sum of

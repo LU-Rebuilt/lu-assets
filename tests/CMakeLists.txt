@@ -26,3 +26,7 @@ target_link_libraries(full_client_test PRIVATE lu_assets)
 # Round-trip sweep (parse -> write -> byte-compare) over a real client tree
 add_executable(roundtrip_sweep roundtrip_sweep.cpp)
 target_link_libraries(roundtrip_sweep PRIVATE lu_assets)
+
+# FMOD content audit (FEV/FSB fields beyond the byte round trip) over client trees
+add_executable(fmod_audit fmod_audit.cpp)
+target_link_libraries(fmod_audit PRIVATE lu_assets)

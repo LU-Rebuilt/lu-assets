@@ -14,7 +14,7 @@ Results:
   - two sound definitions with the same path (the later one gets " (2)");
   - bank sample indices, wherever the older Designer built a different set of samples or ordered them differently (see below).
 - Across the 0.179.12 client, a pre-release client and the 1.11 pre-release RIFF files, 178 FEVs: every one builds, and every remaining difference is one of the reported cases above.
-- Bank checksums are an MD5 of a file name and so always match the rebuilt FSB; they differ from an old FEV's only where that Designer computed them differently.
+- Bank checksums are the MD5 of the bank's sample names, so they match whenever the bank's samples and their order do; they differ from an old FEV's only where that Designer computed them differently.
 
 ## How the mapping was found
 
@@ -63,7 +63,7 @@ Older FEVs keep no music file names (no `smpf`). The writer makes up a name that
 
 ## Waveform paths
 
-Waveform file names are written exactly as the FEV stores them, so the bank checksums (an MD5 of the first sample's file name) match. Some LU files use absolute paths on NetDevil's `Z:` source drive (`Z:\lwo\3_working\Audio\Source\...`); `fdp_export` puts that audio under `_drives/z/` and that folder has to be mapped to drive `Z:` when building.
+Waveform file names are written exactly as the FEV stores them, so the bank checksums (the MD5 of the bank's sample names) match. Some LU files use absolute paths on NetDevil's `Z:` source drive (`Z:\lwo\3_working\Audio\Source\...`); `fdp_export` puts that audio under `_drives/z/` and that folder has to be mapped to drive `Z:` when building.
 
 Music files whose paths are UNC (`\\server\share\...`) go under `_unc/<server>/<share>/`; under Wine, link `_unc` as the prefix's `dosdevices/unc`.
 

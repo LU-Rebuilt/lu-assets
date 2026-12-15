@@ -2,6 +2,7 @@
 #include "fmod/fsb/fsb_reader.h"
 #include "fmod/fsb/fsb_writer.h"
 #include "fmod/fev/fev_reader.h"
+#include "common/md5/md5.h"
 
 #include <array>
 #include <cstring>
@@ -544,4 +545,65 @@ TEST(FSB, EncryptIsInverseOfDecrypt) {
     std::vector<uint8_t> dec(enc);
     ASSERT_TRUE(fsb_decrypt(dec));
     EXPECT_EQ(dec, plain);
+}
+
+// ---------------------------------------------------------------------------
+// Header checksums (fsb_bank_checksum, fsb_header_md5)
+// ---------------------------------------------------------------------------
+
+TEST(FSB, Md5KnownDigest) {
+    const std::string abc = "abc";
+    auto d = Md5::of(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(abc.data()), abc.size()));
+    const uint8_t want[16] = {0x90, 0x01, 0x50, 0x98, 0x3c, 0xd2, 0x4f, 0xb0,
+                              0xd6, 0x96, 0x3f, 0x7d, 0x28, 0xe1, 0x7f, 0x72};
+    EXPECT_EQ(0, memcmp(d.data(), want, 16));
+    // Fed in pieces across the 64-byte block boundary, the same digest as in one go.
+    std::string long_text(150, 'x');
+    Md5 parts;
+    parts.update(std::string_view(long_text).substr(0, 63));
+    parts.update(std::string_view(long_text).substr(63));
+    auto whole = Md5::of(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(long_text.data()), long_text.size()));
+    EXPECT_EQ(parts.finish(), whole);
+}
+
+TEST(FSB, SampleNameDropsFoldersAndExtension) {
+    EXPECT_EQ(fsb_sample_name("ambience/ambience_racing/waterfall_01.aif"), "waterfall_01");
+    EXPECT_EQ(fsb_sample_name("Z:\\lwo\\Source\\a.b.wav"), "a.b");
+    EXPECT_EQ(fsb_sample_name("noext"), "noext");
+}
+
+TEST(FSB, BankChecksumIsMd5OfSampleNames) {
+    // Values Designer 4.32.09 wrote: the 1.10.64 Ambience_Racing_Non-Streaming bank
+    // (one sample), and the same project built with the file renamed.
+    std::vector<std::string> a = {"ambience/ambience_racing/waterfall_01.aif"};
+    std::vector<std::string> b = {"ambience/ambience_racing/waterfall_02.aif"};
+    EXPECT_EQ(fsb_bank_checksum(a), (std::array<uint32_t, 2>{0xc5bc89a6u, 0x50e763d1u}));
+    EXPECT_EQ(fsb_bank_checksum(b), (std::array<uint32_t, 2>{0x2f6567b5u, 0x5daa4558u}));
+}
+
+TEST(FSB, HeaderMd5CoversSampleHeadersThenHeader) {
+    FsbFile fsb;
+    fsb.magic = FSB4_MAGIC;
+    fsb.num_samples = 1;
+    fsb.sample_header_size = 80;
+    fsb.data_size = 32;
+    fsb.version = 0x00040000;
+    fsb.bank_checksums = {1, 2};
+    fsb.header_reserved.fill(0xAB);
+    FsbSampleHeader s;
+    s.name = "x";
+    s.length_samples = 1152;
+    s.compressed_size = 32;
+    fsb.samples.push_back(s);
+    fsb.data_offset = 48 + 80;
+    std::vector<uint8_t> audio(48 + 80 + 32, 0);
+    auto bytes = fsb_write(fsb, audio);
+    // The digest leaves out the checksum fields (zeroed) and the audio.
+    std::vector<uint8_t> input(bytes.begin() + 48, bytes.begin() + 128);
+    std::vector<uint8_t> header(bytes.begin(), bytes.begin() + 48);
+    std::fill(header.begin() + 24, header.end(), 0);
+    input.insert(input.end(), header.begin(), header.end());
+    EXPECT_EQ(fsb_header_md5(fsb), Md5::of(input));
+    fsb.bank_checksums = {7, 8};   // checksum fields do not feed the digest
+    EXPECT_EQ(fsb_header_md5(fsb), Md5::of(input));
 }

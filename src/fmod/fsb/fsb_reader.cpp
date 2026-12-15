@@ -133,19 +133,13 @@ FsbFile fsb_parse(std::span<const uint8_t> data) {
         fsb.data_size          = r.read_u32();
         fsb.version            = r.read_u32();
         fsb.mode               = r.read_u32();
-        // Bank checksums at offset 24: an 8-byte truncated MD5 of the first sample's
-        // source filename (confirmed via RE of fmod_designer.exe's FSB4 writer —
-        // NOT an FMOD-Event/FEV cross-check value, see fsb_types.h). Matches the
-        // paired FEV bank's fsb_checksum[2] field because both independently derive
-        // it from the same filename, not because of any runtime verification.
+        // Bank checksum at offset 24 (fsb_bank_checksum), also in the FEV bank entry.
         fsb.bank_checksums[0] = r.read_u32();
         fsb.bank_checksums[1] = r.read_u32();
 
-        // Bytes 32–47: 16-byte bank hash/GUID used by FMOD's internal sound bank
-        // cache (fmodex.dll FUN_10040d7e copies the full 48-byte header into a
-        // cache-lookup struct and compares these 16 bytes via FUN_1001842b).
-        // Opaque to application-level parsing, but preserved verbatim for
-        // byte-perfect round-trip (see FsbFile::header_reserved).
+        // Bytes 32–47: the header MD5 (fsb_header_md5). FMOD Ex uses it as the bank's
+        // identity in its sound bank cache (fmodex.dll FUN_10040d7e copies the 48-byte
+        // header into a cache-lookup struct and compares these 16 bytes, FUN_1001842b).
         auto reserved = r.read_bytes(16);
         std::copy(reserved.begin(), reserved.end(), fsb.header_reserved.begin());
 

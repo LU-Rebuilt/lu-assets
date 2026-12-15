@@ -1,7 +1,10 @@
 #pragma once
 #include "fmod/fsb/fsb_types.h"
 
+#include <array>
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace lu::assets {
 
@@ -28,5 +31,26 @@ std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> orig
 // coverage. Round-trips: fsb_decrypt(fsb_encrypt(data)) == data.
 std::vector<uint8_t> fsb_encrypt(std::span<const uint8_t> decrypted_data,
                                   std::string_view key = FSB_LU_KEY);
+
+// The checksums FMOD Designer 4.32 writes into an FSB4 header, from its FSB
+// writer (fsbank_file.cpp in fmod_designercl.exe: FUN_00402840 builds the bank,
+// FUN_004039b0 the bank checksum, FUN_00403420 the header).
+
+// The name Designer derives from a source file: no folders, no extension. The
+// sample header keeps its first 29 characters; the bank checksum all of it.
+std::string fsb_sample_name(std::string_view source_file);
+
+// Header offset 24 (FsbFile::bank_checksums, also the FEV bank's fsb_checksum):
+// the first 8 bytes of the MD5 of every sample's name (fsb_sample_name of its
+// source file, in bank order) run together. (A subsound built from several files
+// adds "_et_al" to its name; LU has none.) Checked on every bank of the 1.10.64 FEVs
+// whose sample names the FEV holds.
+std::array<uint32_t, 2> fsb_bank_checksum(std::span<const std::string> source_files);
+
+// Header offset 32 (FsbFile::header_reserved): the MD5 of the sample headers (as
+// written, without the padding after them), then of the 48-byte header with its
+// checksum fields (offsets 24-47) zero. The audio is not part of it. Matches all
+// 98 1.10.64 FSBs and every pre-release 1.11 FSB.
+std::array<uint8_t, 16> fsb_header_md5(const FsbFile& fsb);
 
 } // namespace lu::assets

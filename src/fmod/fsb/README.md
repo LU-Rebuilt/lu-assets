@@ -31,10 +31,10 @@ Offset  Size  Type      Field
 0x0C    4     u32       data_size — total size of audio data
 0x10    4     u32       version — 0x00040000 for FSB4
 0x14    4     u32       mode — global FMOD_MODE flags
-0x18    8     u32[2]    bank_checksums — 8-byte truncated MD5 of the first sample's
-                        source filename (see "Header checksums" below)
-0x20    16    u8[16]    header_reserved — full 16-byte MD5 digest, exact hashed input
-                        not yet confirmed (see "Header checksums" below)
+0x18    8     u32[2]    bank_checksums — MD5 of the sample names, first 8 bytes
+                        (see "Header checksums" below)
+0x20    16    u8[16]    header_reserved — MD5 of the sample headers and this header
+                        (see "Header checksums" below)
 0x30    ...             (48 bytes total header)
 ```
 
@@ -70,12 +70,12 @@ Immediately follows all sample headers. Each sample's audio data is at an offset
 
 ## Header checksums
 
-Two adjacent fields at header offset 0x18-0x2F were investigated via RE of `fmod_designer.exe` (the FSB4 writer, `fsbank_writer_fsb4.cpp` per an embedded assert string):
+Both are written by FMOD Designer's FSB writer (`fsbank_file.cpp` in `fmod_designercl.exe` 4.32.09: `FUN_00402840` builds the bank, `FUN_004039b0` computes the bank checksum, `FUN_00403420` writes the header, `FUN_004031f0` each sample header). `fsb_writer.h` computes both.
 
-- **`bank_checksums`** (offset 0x18, 8 bytes): confirmed to be an 8-byte truncated MD5 digest of the *first sample's source filename* (with a `"_et_al"` suffix appended when the bank has more than one subsound) — traced through `FUN_006e4c50` → `FUN_006e2dc0` → `FUN_006e2cc0` in the 4.44.64 build. This corrects an earlier assumption (still visible in some older notes) that it was an FMOD-Event/FEV cross-check value paired against the FEV bank's own `fsb_checksum` field — it is not; the two formats don't actually cross-validate this way.
-- **`header_reserved`** (offset 0x20, 16 bytes): confirmed to be a genuine, standard MD5 digest — the exact reference MD5 init constants, round constants, and finalize/padding logic were matched byte-for-byte in `fmod_designer.exe` (`FUN_006e2390`/`FUN_006e2aa0`/`FUN_006e23f0`/`FUN_006e2b70`). The hash context is a persistent member of the bank-build object, explicitly fed the 48-byte header (with this field still zero) once, right before the header is written to disk. What's **not** confirmed: MD5(header bytes 0x00-0x1F) does not reproduce the real digest in any sampled file, so something else must be fed into the same hash context earlier in the build (most likely during per-subsound audio encoding) via a code path not yet traced statically. Resolving this exactly would need live debugging (a real Windows environment with `pybag`/`dbgeng` — attempted via Wine/Proton, blocked by `dbgmodel.dll` not being available or implementable there).
+- **`bank_checksums`** (offset 0x18, 8 bytes): the first 8 bytes of the MD5 of every sample's name run together, in sample order. A sample's name is its source file name without folders or extension, in full (the sample header keeps only its first 29 characters); a subsound built from several files gets `_et_al` appended. The FEV stores the same 8 bytes in its bank entry, as both come from the same names. `fsb_bank_checksum`; checked on the 96 1.10.64 banks whose FEV names every sample, and 107 banks of the 1.11 pre-release.
+- **`header_reserved`** (offset 0x20, 16 bytes): the MD5 of the sample headers as written (without any padding after them), then of the 48-byte header with offsets 0x18-0x2F zero. The audio is not hashed. `fsb_header_md5`; matches all 98 1.10.64 FSBs and all 108 of the 1.11 pre-release. Two pre-release FSBs from an older Designer (sample names that keep their extension) do not match.
 
-Both fields are preserved verbatim by the writer regardless of their exact derivation.
+The reader keeps both as read, so files from other Designers still write back unchanged; `tests/fmod_audit.cpp` checks them against these rules.
 
 ## Version
 
@@ -100,7 +100,7 @@ Also note: a sample name that is exactly 30 characters fills the fixed name fiel
 - Magic (decrypted): `0x34425346` ("FSB4")
 - All 98 LU client FSBs use 80-byte sample headers (no extended codec fields)
 - Full-file encryption: both headers and audio data must be decrypted
-- Header checksums at offset 0x18-0x2F are MD5-derived (see "Header checksums" above), not a cross-check against the paired FEV bank
+- Header checksums at offset 0x18-0x2F are MD5s of the sample names and headers (see "Header checksums" above)
 - Volume is normalized from raw 0-255 to float 0.0-1.0 by the reader
 - Pan is converted from raw 0-255 (128=center) to signed -128..127
 

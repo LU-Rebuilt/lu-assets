@@ -239,13 +239,15 @@ void check_fsb(const fs::path& path, FormatStats& stats) {
     if (data.empty()) return;
 
     std::vector<uint8_t> dec = data;
-    bool was_encrypted = lu::assets::fsb_decrypt(dec);
+    // Live FSBs use one key, pre-release ones another (FSB_KNOWN_KEYS).
+    std::string key(lu::assets::fsb_decrypt_any(dec));
+    bool was_encrypted = !key.empty();
 
     std::vector<uint8_t> out;
     try {
         auto fsb = lu::assets::fsb_parse(dec);
         auto out_dec = lu::assets::fsb_write(fsb, dec);
-        out = was_encrypted ? lu::assets::fsb_encrypt(out_dec) : std::move(out_dec);
+        out = was_encrypted ? lu::assets::fsb_encrypt(out_dec, key) : std::move(out_dec);
     } catch (const std::exception& ex) {
         stats.parse_fail++;
         if (stats.messages.size() < g_max_messages) {
