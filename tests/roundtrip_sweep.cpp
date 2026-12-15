@@ -3,6 +3,13 @@
 // suitable for CI once a client tree is available.
 //
 //   roundtrip_sweep <client-root> [<client-root>...]
+//   roundtrip_sweep --list <file>
+//
+// --list reads "<ext>\t<path>" lines (ext with its dot, e.g. ".nif": the format to
+// check the file as, whatever its own name) and prints one line per file:
+// "<status>\t<ext>\t<path>\t<detail>", status being OK, PARSE, DIFF, SKIP, QUIRK or
+// NOFORMAT. Used by the corpus harness (tests/corpus/corpus_roundtrip.py), which feeds
+// every distinct file of the client history database through it.
 //
 // Formats: .nif/.kf/.etk (shared NIF container), .kfm, .settings, .luz, .lvl, .ast, .zal,
 // .scm, .aud, .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
@@ -72,6 +79,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// Failure details kept per format: a few for the summary; all of them in --list mode,
+// which reports every file.
+size_t g_max_messages = 10;
+
 std::vector<uint8_t> read_file(const fs::path& path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) return {};
@@ -128,7 +139,7 @@ void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatSta
             // streams concatenated into one file (a second sd0 magic appears mid-file).
             // Those aren't single-format files, so they're skips, not format failures.
             stats.skipped++;
-            if (stats.messages.size() < 10) {
+            if (stats.messages.size() < g_max_messages) {
                 stats.messages.push_back("SKIP  " + path.string() +
                                          ": sd0 decompress failed (concatenated patcher stream?): " +
                                          ex.what());
@@ -139,7 +150,7 @@ void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatSta
 
     if (magics.size() > 0 && !has_magic(data, magics)) {
         stats.skipped++;
-        if (stats.messages.size() < 10) {
+        if (stats.messages.size() < g_max_messages) {
             stats.messages.push_back("SKIP  " + path.string() + ": wrong magic (mis-extensioned)");
         }
         return;
@@ -150,7 +161,7 @@ void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatSta
         out = round_trip(data);
     } catch (const std::exception& ex) {
         stats.parse_fail++;
-        if (stats.messages.size() < 10) {
+        if (stats.messages.size() < g_max_messages) {
             stats.messages.push_back("PARSE " + path.string() + ": " + ex.what());
         }
         return;
@@ -161,7 +172,7 @@ void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatSta
         return;
     }
     stats.mismatch++;
-    if (stats.messages.size() < 10) {
+    if (stats.messages.size() < g_max_messages) {
         char buf[160];
         snprintf(buf, sizeof(buf), "DIFF  %s: size %zu -> %zu, first diff @ 0x%zx",
                  path.string().c_str(), data.size(), out.size(), first_diff(data, out));
@@ -200,7 +211,7 @@ void check_sd0(const fs::path& path, FormatStats& stats) {
         out = lu::assets::sd0_compress(decompressed);
     } catch (const std::exception& ex) {
         stats.parse_fail++;
-        if (stats.messages.size() < 10) {
+        if (stats.messages.size() < g_max_messages) {
             stats.messages.push_back("PARSE " + path.string() + ": " + ex.what());
         }
         return;
@@ -211,7 +222,7 @@ void check_sd0(const fs::path& path, FormatStats& stats) {
         return;
     }
     stats.mismatch++;
-    if (stats.messages.size() < 10) {
+    if (stats.messages.size() < g_max_messages) {
         char buf[160];
         snprintf(buf, sizeof(buf), "DIFF  %s: size %zu -> %zu, first diff @ 0x%zx",
                  path.string().c_str(), data.size(), out.size(), first_diff(data, out));
@@ -237,7 +248,7 @@ void check_fsb(const fs::path& path, FormatStats& stats) {
         out = was_encrypted ? lu::assets::fsb_encrypt(out_dec) : std::move(out_dec);
     } catch (const std::exception& ex) {
         stats.parse_fail++;
-        if (stats.messages.size() < 10) {
+        if (stats.messages.size() < g_max_messages) {
             stats.messages.push_back("PARSE " + path.string() + ": " + ex.what());
         }
         return;
@@ -248,7 +259,7 @@ void check_fsb(const fs::path& path, FormatStats& stats) {
         return;
     }
     stats.mismatch++;
-    if (stats.messages.size() < 10) {
+    if (stats.messages.size() < g_max_messages) {
         char buf[160];
         snprintf(buf, sizeof(buf), "DIFF  %s: size %zu -> %zu, first diff @ 0x%zx",
                  path.string().c_str(), data.size(), out.size(), first_diff(data, out));
@@ -281,7 +292,7 @@ void check_hkx(const fs::path& path, FormatStats& stats) {
         return;
     } catch (const std::exception& ex) {
         stats.parse_fail++;
-        if (stats.messages.size() < 10) {
+        if (stats.messages.size() < g_max_messages) {
             stats.messages.push_back("PARSE " + path.string() + ": " + ex.what());
         }
         return;
@@ -292,7 +303,7 @@ void check_hkx(const fs::path& path, FormatStats& stats) {
         return;
     }
     stats.mismatch++;
-    if (stats.messages.size() < 10) {
+    if (stats.messages.size() < g_max_messages) {
         char buf[160];
         snprintf(buf, sizeof(buf), "DIFF  %s: size %zu -> %zu, first diff @ 0x%zx",
                  path.string().c_str(), data.size(), out.size(), first_diff(data, out));
@@ -372,7 +383,7 @@ void check_lxfml(const fs::path& path, FormatStats& stats) {
         out.assign(out_str.begin(), out_str.end());
     } catch (const std::exception& ex) {
         stats.parse_fail++;
-        if (stats.messages.size() < 10) {
+        if (stats.messages.size() < g_max_messages) {
             stats.messages.push_back("PARSE " + path.string() + ": " + ex.what());
         }
         return;
@@ -387,7 +398,7 @@ void check_lxfml(const fs::path& path, FormatStats& stats) {
         return;
     }
     stats.mismatch++;
-    if (stats.messages.size() < 10) {
+    if (stats.messages.size() < g_max_messages) {
         char buf[160];
         snprintf(buf, sizeof(buf), "DIFF  %s: size %zu -> %zu, first diff @ 0x%zx",
                  path.string().c_str(), data.size(), out.size(), first_diff(data, out));
@@ -412,7 +423,7 @@ void check_pk(const fs::path& pk_path,
     } catch (const std::exception& ex) {
         auto& st = stats["pk:(archive)"];
         st.parse_fail++;
-        if (st.messages.size() < 10) {
+        if (st.messages.size() < g_max_messages) {
             st.messages.push_back("PKERR " + pk_path.string() + ": " + ex.what());
         }
         return;
@@ -446,7 +457,7 @@ void check_pk(const fs::path& pk_path,
             out = rt(data);
         } catch (const std::exception& ex) {
             st.parse_fail++;
-            if (st.messages.size() < 10) {
+            if (st.messages.size() < g_max_messages) {
                 st.messages.push_back("PARSE " + pk_path.string() + "[entry " +
                                       std::to_string(i) + "]: " + ex.what());
             }
@@ -456,7 +467,7 @@ void check_pk(const fs::path& pk_path,
             st.ok++;
         } else {
             st.mismatch++;
-            if (st.messages.size() < 10) {
+            if (st.messages.size() < g_max_messages) {
                 char buf[200];
                 snprintf(buf, sizeof(buf), "DIFF  %s[entry %zu]: size %zu -> %zu, first diff @ 0x%zx",
                          pk_path.string().c_str(), i, data.size(), out.size(),
@@ -562,6 +573,11 @@ int main(int argc, char* argv[]) {
         {".g", {&brick_geom_rt, {}}},
         {".g1", {&brick_geom_rt, {}}},
         {".g2", {&brick_geom_rt, {}}},
+        {".g0", {&brick_geom_rt, {}}},
+        {".g3", {&brick_geom_rt, {}}},
+        {".g4", {&brick_geom_rt, {}}},
+        {".g5", {&brick_geom_rt, {}}},
+        {".g6", {&brick_geom_rt, {}}},
         // FMOD event projects: both the flat FEV1 variant and the RIFF-wrapped
         // variant (FMOD Designer 4.45) round-trip through the same fev_parse/
         // fev_write dispatch. Accept both magics so RIFF .fev files aren't skipped
@@ -570,6 +586,85 @@ int main(int argc, char* argv[]) {
     };
 
     std::map<std::string, FormatStats> stats;
+    // Checks one file as the format of `ext`; false when no format applies.
+    auto dispatch = [&](const fs::path& path, const std::string& ext) -> bool {
+        if (ext == ".pk") {
+            check_pk(path, nif_rt, kfm_rt, settings_rt, stats);
+            return true;
+        }
+        if (ext == ".sd0") {
+            check_sd0(path, stats[".sd0"]);
+            return true;
+        }
+        if (ext == ".lxfml") {
+            check_lxfml(path, stats[".lxfml"]);
+            return true;
+        }
+        if (ext == ".hkx") {
+            check_hkx(path, stats[".hkx"]);
+            return true;
+        }
+        if (ext == ".fsb") {
+            check_fsb(path, stats[".fsb"]);
+            return true;
+        }
+        // ForkParticle effect scripts ship as plain ".txt" (no distinguishing
+        // extension) — identify by the "EMITTERNAME:" prefix every real sample starts
+        // with, same sniff pk_viewer's detectFile() uses.
+        if (ext == ".txt") {
+            auto data = read_file(path);
+            if (data.size() >= 12 &&
+                memcmp(data.data(), "EMITTERNAME:", 12) == 0) {
+                check_file(path, effect_rt, stats[".effect(.txt)"], {});
+                return true;
+            }
+            return false;
+        }
+        auto it = handlers.find(ext);
+        if (it == handlers.end()) return false;
+        if (ext == ".raw" && path.string().find("maps") == std::string::npos) {
+            return false; // non-terrain .raw
+        }
+        check_file(path, *it->second.fn, stats[ext], it->second.magics);
+        return true;
+    };
+
+    if (argc == 3 && std::string(argv[1]) == "--list") {
+        g_max_messages = static_cast<size_t>(-1);
+        std::ifstream list(argv[2]);
+        std::string line;
+        while (std::getline(list, line)) {
+            size_t tab = line.find('\t');
+            if (tab == std::string::npos) continue;
+            std::string ext = line.substr(0, tab);
+            fs::path path = line.substr(tab + 1);
+            // The format's counters before and after say what happened to the file.
+            std::map<std::string, std::tuple<int, int, int, int, int, size_t>> before;
+            for (const auto& [k, st] : stats)
+                before[k] = {st.ok, st.parse_fail, st.mismatch, st.skipped, st.known_quirk, st.messages.size()};
+            const char* status = "NOFORMAT";
+            std::string detail;
+            if (dispatch(path, ext)) {
+                status = "NONE";   // e.g. an empty file
+                for (const auto& [k, st] : stats) {
+                    auto [ok, pf, mm, sk, kq, nm] = before.count(k) ? before[k] : std::tuple<int, int, int, int, int, size_t>{};
+                    if (st.ok > ok) status = "OK";
+                    else if (st.parse_fail > pf) status = "PARSE";
+                    else if (st.mismatch > mm) status = "DIFF";
+                    else if (st.skipped > sk) status = "SKIP";
+                    else if (st.known_quirk > kq) status = "QUIRK";
+                    else continue;
+                    if (st.messages.size() > nm) detail = st.messages.back();
+                    break;
+                }
+            }
+            for (char& c : detail) if (c == '\t' || c == '\n') c = ' ';
+            printf("%s\t%s\t%s\t%s\n", status, ext.c_str(), path.string().c_str(), detail.c_str());
+            fflush(stdout);
+        }
+        return 0;
+    }
+
     for (int i = 1; i < argc; ++i) {
         fs::path root(argv[i]);
         if (!fs::exists(root)) {
@@ -579,44 +674,7 @@ int main(int argc, char* argv[]) {
         for (const auto& e : fs::recursive_directory_iterator(
                  root, fs::directory_options::skip_permission_denied)) {
             if (!e.is_regular_file()) continue;
-            std::string ext = lower_ext(e.path());
-            if (ext == ".pk") {
-                check_pk(e.path(), nif_rt, kfm_rt, settings_rt, stats);
-                continue;
-            }
-            if (ext == ".sd0") {
-                check_sd0(e.path(), stats[".sd0"]);
-                continue;
-            }
-            if (ext == ".lxfml") {
-                check_lxfml(e.path(), stats[".lxfml"]);
-                continue;
-            }
-            if (ext == ".hkx") {
-                check_hkx(e.path(), stats[".hkx"]);
-                continue;
-            }
-            if (ext == ".fsb") {
-                check_fsb(e.path(), stats[".fsb"]);
-                continue;
-            }
-            // ForkParticle effect scripts ship as plain ".txt" (no distinguishing
-            // extension) — identify by the "EMITTERNAME:" prefix every real sample starts
-            // with, same sniff pk_viewer's detectFile() uses.
-            if (ext == ".txt") {
-                auto data = read_file(e.path());
-                if (data.size() >= 12 &&
-                    memcmp(data.data(), "EMITTERNAME:", 12) == 0) {
-                    check_file(e.path(), effect_rt, stats[".effect(.txt)"], {});
-                }
-                continue;
-            }
-            auto it = handlers.find(ext);
-            if (it == handlers.end()) continue;
-            if (ext == ".raw" && e.path().string().find("maps") == std::string::npos) {
-                continue; // non-terrain .raw
-            }
-            check_file(e.path(), *it->second.fn, stats[ext], it->second.magics);
+            dispatch(e.path(), lower_ext(e.path()));
         }
     }
 
