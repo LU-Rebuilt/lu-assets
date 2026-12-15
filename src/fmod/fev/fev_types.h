@@ -17,7 +17,7 @@ namespace lu::assets {
 // Format fully reverse-engineered from lu_formats KSY.
 //
 // Binary layout (all little-endian):
-//   Header: magic "FEV1", version 0x00004000, two u32 checksums
+//   Header: magic "FEV1", version 0x00400000, two u32 name-pool sizes
 //   Manifest: count + array of (type, value) pairs cataloging all objects
 //   Project name (u32-prefixed string)
 //   Banks: load mode, max streams, checksum, name
@@ -41,7 +41,7 @@ struct FevError : std::runtime_error {
 
 inline constexpr uint32_t FEV1_MAGIC = 0x31564546; // "FEV1"
 inline constexpr uint32_t RIFF_MAGIC = 0x46464952; // "RIFF"
-inline constexpr uint32_t FEV_VERSION = 0x00004000;
+inline constexpr uint32_t FEV_VERSION = 0x00400000;  // stored LE as 00 00 40 00
 
 // ---------------------------------------------------------------------------
 // Manifest
@@ -183,95 +183,65 @@ enum class FevCurveShape : uint32_t {
     FLAT_MIDDLE = 8,
 };
 
+// One envelope point: (position, value, curve). The same 12-byte record in both
+// containers: inline in a FEV1 envelope, and in the RIFF EPRP chunk's point table
+// (read by the 4.44 runtime's EPRP loader, fmod_eventplayer.exe 4.44.64 @ 004f8d70,
+// into the same +8/+0xc/+0x10 fields the FEV1 path fills). `position` is a float, the
+// normalized position along the controlling parameter's range (0..1); every value in
+// the 1.10.64 client files is a float such as 0.01 or 0.02.
 struct FevEffectEnvelopePoint {
-    uint32_t position = 0;
+    float position = 0.0f;
     float value = 0.0f;
     FevCurveShape curve_shape = FevCurveShape::LINEAR;
-    // RIFF FEV only: the normalized x coordinate (0..1) from the EPRP chunk.
-    // FEV1 uses the integer `position` field instead; eprp_x stays 0 there.
-    float eprp_x = 0.0f;
 };
 
 // ---------------------------------------------------------------------------
-// RIFF-wrapped FEV container preservation (see FevFile::riff)
+// RIFF-wrapped FEV container (see FevFile::riff)
 // ---------------------------------------------------------------------------
 //
-// The RIFF FEV variant (FMOD Designer 4.45, FMT version 0x00450000) splits the
-// data the FEV1 format stores inline across several RIFF chunks:
+// FMOD Designer 4.44 writes FEV version 0x00450000 as a RIFF container:
 //
 //   RIFF "FEV " {
-//     FMT   — 4-byte format/version word (0x00450000)
+//     FMT   — u32 version (0x00450000)
 //     LIST "PROJ" {
 //       OBCT — object-count manifest (same (type,value) pairs as FEV1)
 //       PROP — project name (u32-length-prefixed string)
-//       LGCY — the "legacy" body: the whole FEV1 structure MINUS the header,
-//              manifest, and project name, and with three transforms:
-//                * event/group/parameter names become u32 STRR indices,
-//                * effect-envelope points are position-only (value+curve moved
-//                  to EPRP), and the inline envelope name / flags2 / mapping
-//                  fields are dropped,
-//                * banks carry a per-language checksum array.
-//       EPRP — flat array of full envelope-point records (position, value,
-//              curve_shape) in envelope-traversal order — the value/curve data
-//              omitted from LGCY. count == total envelope points in the file.
-//       STRR — string reference table: names indexed by u32 from LGCY.
-//       LANG — language list: u32 count + count u32-prefixed language names,
-//              padded to the chunk size. lang_count matches the per-bank arrays.
+//       LGCY — the FEV1 body for that version: the two name-pool sizes, then
+//              exactly what follows the FEV1 manifest (project name, banks, ...),
+//              read by the same version-gated loader (EventSystemI, 4.44 runtime
+//              @ 004f7290, entered from the LGCY handler @ 004f8e80). What differs
+//              from version 0x00400000 is only what that loader gates on 0x410000,
+//              0x440000 and 0x450000 (see the field comments marked "v>=").
+//       EPRP — the envelope-point table: u32 count + count x FevEffectEnvelopePoint
+//              records; LGCY envelopes hold u32 indices into it (v>=0x410000).
+//       STRR — string table: event-group, event, parameter and sound-definition
+//              names are u32 indices into it (v>=0x410000).
+//       LANG — language list: u32 count + count u32-prefixed names, padded.
 //     }
 //   }
 //
-// To reproduce a RIFF FEV byte-for-byte the writer re-serializes LGCY, OBCT,
-// PROP, EPRP, STRR and LANG from the parsed model, and replays FMT / chunk
-// ordering / word-alignment padding captured here. STRR is preserved verbatim
-// (offset table + pool bytes) so u32 indices in LGCY map back to the SAME slot
-// they came from rather than a re-deduplicated ordering.
+// The reader decodes every field (and throws if LGCY is not consumed exactly);
+// the writer rebuilds every chunk from the model. STRR (offsets + pool) and the
+// EPRP table are kept as read so indices written back point at the same slots.
 struct FevRiffData {
-    // FMT chunk payload (the format/version word, e.g. 0x00450000). Kept as raw
-    // bytes since the chunk size is a fixed 4 in every observed file but the
-    // field is replayed verbatim regardless.
-    std::vector<uint8_t> fmt_bytes;
+    std::vector<uint8_t> fmt_bytes;  // FMT payload (the version word)
 
-    // STRR table, preserved verbatim for exact index round-trip:
-    //   count(u32) + offsets[count](u32) + string pool bytes.
-    // strr_strings mirrors the decoded pool for reader convenience (names[idx]).
+    // STRR table: count(u32) + offsets[count](u32) + string pool bytes.
     std::vector<uint32_t> strr_offsets;
     std::vector<uint8_t>  strr_pool;      // raw string pool bytes after the offset table
     std::vector<std::string> strr_strings; // decoded, index-aligned with strr_offsets
 
     // LANG chunk payload preserved verbatim (count + names + trailing padding).
     std::vector<uint8_t> lang_bytes;
-
-    // EPRP chunk payload preserved verbatim: a flat array of full envelope-point
-    // records — count(u32) + count × (x:f32, y:f32, curve_shape:u32). These are
-    // the normalized (x in 0..1, y) curve coordinates omitted from LGCY (which
-    // stores only integer point positions). Preserved as raw bytes for exact
-    // round-trip; the semantic values are also surfaced on FevEffectEnvelope
-    // where the reader could correlate them.
-    std::vector<uint8_t> eprp_bytes;
-
-    // LGCY chunk payload preserved verbatim. The LGCY body is the full FEV1
-    // structure (minus header/manifest/project-name) re-encoded with the RIFF
-    // transforms (STRR name indices, +3 version-gated u32 in each event header,
-    // position-only envelopes with a 5-word header + 2-word tail, +2
-    // version-gated u32 per sound-definition config, STRR-indexed sound-def
-    // names). The transforms are fully mapped (see README) and the semantic
-    // reader decodes them into the FevFile fields; however LGCY is ALSO retained
-    // verbatim here so the writer reproduces it byte-for-byte regardless of any
-    // as-yet-unmapped version-gated field a future FEV revision might add. This
-    // matches the raw-block preservation pattern used elsewhere in this codebase
-    // (FSB sample data, PSB payload, Gamebryo raw blocks).
-    std::vector<uint8_t> lgcy_bytes;
-
-    // Number of languages (from LANG / per-bank checksum arrays).
     uint32_t lang_count = 1;
 
+    // The EPRP point table, in file order. Envelopes refer to it by index.
+    std::vector<FevEffectEnvelopePoint> eprp_points;
+
     // RIFF chunk ordering inside LIST "PROJ", by 4-char id ("OBCT","PROP",...).
-    // Replayed in this exact order; unknown/extra chunks are preserved verbatim
-    // in extra_chunks and emitted at their recorded position.
     std::vector<std::string> chunk_order;
 
-    // Any chunk the model does not re-serialize (none in the observed corpus) is
-    // stored here verbatim keyed by 4-char id, and written back in chunk_order.
+    // Any unknown chunk is kept verbatim and written back at its position.
     struct RawChunk { std::string id; std::vector<uint8_t> payload; };
     std::vector<RawChunk> extra_chunks;
 };
@@ -284,36 +254,36 @@ struct FevRiffData {
 // and FUN_1000f370 (envelope init), fmod_event.dll.
 // XML mapping: <envelope> element in .fdp project files.
 struct FevEffectEnvelope {
-    int32_t control_parameter_index = -1; // Index of event parameter controlling this envelope (-1 = unset)
-    std::string name;                     // DSP target name (e.g. "Volume", "Pitch", "3D Pan Level")
-    int32_t dsp_effect_index = -1;        // Index of the DSP effect this envelope targets (-1 = none)
-    // DSP target type bitfield (version >= 0x260000). In older FEV versions, these bits
-    // were derived from the envelope name string at load time:
-    //   0x0008 = Volume          0x0010 = Pitch            0x0020 = Pan
-    //   0x0040 = Time offset     0x0080 = Surround pan     0x0100 = 3D Speaker spread
-    //   0x0200 = Reverb Level    0x0400 = 3D Pan Level     0x0800 = Reverb Balance
-    //   0x1000 = Spawn Intensity
-    // Bit 14 (0x4000) is masked out on read.
-    // Ghidra: FUN_1001f240 @ 1001f5c0 (fmod_event.dll, fmod_eventimpl_complex.cpp).
+    // Index (in this layer) of the envelope this one belongs to, or -1. A DSP effect
+    // with several automated parameters, an Occlusion pair or a Channel Mix set is
+    // one "parent" envelope followed by the others pointing back at it (Designer's
+    // <parentname>). Loaded into the envelope's +0x24 (4.44 runtime @ 00515fd0).
+    int32_t parent_envelope_index = -1;
+    // The plugin DSP effect's name (e.g. "FMOD Lowpass Simple"), on the parent envelope
+    // of an effect only; empty for built-in targets and for child envelopes.
+    std::string name;
+    // The effect parameter the envelope drives (Designer's <dsp_paramindex>).
+    int32_t dsp_effect_index = 0;
+    // Target bits: 0x0004 always set; 0x0001 mute; built-in targets
+    //   0x0008 Volume  0x0010 Pitch  0x0020 Pan  0x0040 Time offset  0x0080 Surround pan
+    //   0x0100 3D Speaker spread  0x0200 Reverb Level  0x0400 3D Pan Level
+    //   0x0800 Reverb Balance  0x1000 Spawn Intensity  0x2000 Occlusion
+    //   0x30000 << 2k  Channel Mix, k-th envelope of the set
+    // A plugin effect has none of the target bits (its name says what it is).
     uint32_t envelope_flags = 0;
-    // Extended envelope flags (version >= 0x390000). Stored at envelope object offset 0x14.
-    // Bit 0 (0x01) is masked out on read — set internally when no standard DSP name matches
-    // (indicates a user DSP effect envelope).
-    // Bit 1 (0x02) is set internally if the memory allocator supports tracking.
-    // Remaining bits: envelope behavior flags from the FEV binary.
-    // Ghidra: FUN_1001f240 @ 1001f690 (fmod_event.dll).
+    // Version >= 0x390000. 0 in every Designer-built LU file.
     uint32_t envelope_flags2 = 0;
+    // The envelope's points. FEV1 stores them inline; RIFF (v>=0x410000) stores
+    // u32 indices into the EPRP table instead (point_indices), and the reader fills
+    // `points` from that table.
     std::vector<FevEffectEnvelopePoint> points;
-    uint8_t mapping_data[4] = {};         // Raw mapping bytes stored at envelope's mapping offset
-    uint32_t enabled = 0;                 // 0 = disabled, nonzero = enabled (version >= 0x1a0000)
-
-    // RIFF FEV only: version-gated words that surround the point list in the
-    // LGCY encoding. riff_extra sit between dsp_effect_index/envelope_flags and
-    // before point_count; riff_tail follow the positions (riff_tail[1] is the
-    // enabled flag). Always 0 except riff_tail[1] in the observed corpus.
-    // Unused (0) for FEV1. See FevRiffData / README for the full layout.
-    uint32_t riff_extra[2] = {0, 0};
-    uint32_t riff_tail[2] = {0, 0};
+    std::vector<uint32_t> point_indices;  // RIFF only
+    // Index of the event parameter that drives the envelope, or -1 (Designer's
+    // <controlparameter>). The runtime counts, per parameter, the envelopes whose
+    // index this is (FevEventParameter::envelope_count).
+    int32_t control_parameter_index = -1;
+    // Designer's <mappingmethod> (0 or 1).
+    uint32_t enabled = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -348,6 +318,12 @@ struct FevSoundInstance {
     float start_position = 0.0f;
     float length = 0.0f;
     FevSoundStartMode start_mode = FevSoundStartMode::IMMEDIATE;
+    // These two u16 are one u32 word to the runtime (4.44 @ 00502c40): its low bits
+    // are the loop mode (Designer's <loopmode>: 0 loop and cut off, 1 one shot, 2 loop
+    // and play to end), and bit 0x200 is set when autopitch follows the layer's control
+    // parameter instead of the event's primary parameter (Designer's
+    // <autopitchparameter>). So with autopitch on the layer parameter, loop_mode reads
+    // as 0x200 | mode here; autopitch_parameter (the high half) is 0 in every LU file.
     FevSoundLoopMode loop_mode = FevSoundLoopMode::ONESHOT;
     FevAutopitchParameter autopitch_parameter = FevAutopitchParameter::EVENT_PRIMARY_PARAMETER;
     int32_t loop_count = -1;  // -1 = disabled
@@ -423,11 +399,12 @@ struct FevEventParameter {
     float maximum_value = 0.0f;
     FevEventParameterFlags flags;
     float seek_speed = 0.0f;
-    // After seek_speed: a u32 value, a u32 count, then count additional u32 values.
-    // The ksy documents this as "size: 8, padding, always 0" but the actual format
-    // has a variable-length tail when the count is nonzero.
-    uint32_t unknown_value = 0;
-    std::vector<uint32_t> unknown_extra;  // length given by a u32 count prefix
+    // The number of the event's envelopes this parameter drives (envelopes whose
+    // control_parameter_index is this parameter's index); the runtime sizes the
+    // parameter's envelope list with it (ComplexEventImpl load, 4.44 @ 00516660).
+    uint32_t envelope_count = 0;
+    // Sustain points: u32 count + positions (0..1, clamped by the runtime).
+    std::vector<float> sustain_points;
 };
 
 // ---------------------------------------------------------------------------
@@ -579,12 +556,18 @@ struct FevEvent {
     uint32_t category_instance_count = 0;
     std::string category;
 
-    // RIFF FEV only: version-gated u32 fields not present in FEV1's event layout.
-    // riff_extra_after_flags sit between event_flags and the speaker levels;
-    // riff_extra_before_layers sits after threed_position_randomization and
-    // before the layer list. All 0 in the observed corpus. Unused for FEV1.
-    uint32_t riff_extra_after_flags[2] = {0, 0};
-    uint32_t riff_extra_before_layers = 0;
+    // v>=0x450000 (EventGroupI load, 4.44 runtime @ 004fc570), read between the 3D
+    // max distance and event_flags: FDP <auto_distance_filtering> (u32 bool) and
+    // <distance_filter_centre_freq> (Hz; Designer's default is 1500).
+    uint32_t auto_distance_filtering = 0;
+    float distance_filter_centre_freq = 0.0f;
+    // v>=0x440000, read between threed_pan_level and threed_position_randomization:
+    // FDP <position_randomization_min> (threed_position_randomization is the max).
+    uint32_t position_randomization_min = 0;
+    // Simple events only: the u32 before their single sound instance (SimpleEventImpl
+    // +0xc, copied to each event instance; 4.44 runtime @ 00518f10 / 00518cc0). Every
+    // Designer-built LU file has 1; a community-built file has 0 and loads the same.
+    uint32_t simple_event_word = 1;
 };
 
 // ---------------------------------------------------------------------------
@@ -616,6 +599,42 @@ enum class FevPlayMode : uint32_t {
     SEQUENTIAL_GLOBAL = 7,
 };
 
+// From version 0x410000 the play mode is stored as a packed playlist word instead:
+// bits 2-3 the list mode (0 random, 1 shuffle, 2 sequential, 3 programmer) and bits
+// 0-1 that mode's two options. The 4.44 runtime converts an older FevPlayMode with
+// FUN_00501a30 + FUN_005019d0 (fmod_eventplayer.exe 4.44.64):
+//   SEQUENTIAL 9, SEQUENTIAL_EVENT_RESTART 8, SEQUENTIAL_GLOBAL 11, RANDOM 3,
+//   RANDOM_NO_REPEAT 0, SHUFFLE 4, SHUFFLE_GLOBAL 5, PROGRAMMER_SELECTED 12.
+inline uint32_t fev_play_mode_to_v41(FevPlayMode m) {
+    switch (m) {
+    case FevPlayMode::SEQUENTIAL:               return 9;
+    case FevPlayMode::RANDOM:                   return 3;
+    case FevPlayMode::RANDOM_NO_REPEAT:         return 0;
+    case FevPlayMode::SEQUENTIAL_EVENT_RESTART: return 8;
+    case FevPlayMode::SHUFFLE:                  return 4;
+    case FevPlayMode::PROGRAMMER_SELECTED:      return 12;
+    case FevPlayMode::SHUFFLE_GLOBAL:           return 5;
+    case FevPlayMode::SEQUENTIAL_GLOBAL:        return 11;
+    }
+    return 0;
+}
+
+// The inverse. Returns false for a packed word no older FevPlayMode maps to (the
+// option combinations Designer 4.44 added: 1, 2, 6, 7, 10, 13-15).
+inline bool fev_play_mode_from_v41(uint32_t packed, FevPlayMode& out) {
+    switch (packed) {
+    case 9:  out = FevPlayMode::SEQUENTIAL; return true;
+    case 3:  out = FevPlayMode::RANDOM; return true;
+    case 0:  out = FevPlayMode::RANDOM_NO_REPEAT; return true;
+    case 8:  out = FevPlayMode::SEQUENTIAL_EVENT_RESTART; return true;
+    case 4:  out = FevPlayMode::SHUFFLE; return true;
+    case 12: out = FevPlayMode::PROGRAMMER_SELECTED; return true;
+    case 5:  out = FevPlayMode::SHUFFLE_GLOBAL; return true;
+    case 11: out = FevPlayMode::SEQUENTIAL_GLOBAL; return true;
+    default: return false;
+    }
+}
+
 enum class FevPitchRandomizationBehavior : uint32_t {
     RANDOMIZE_EVERY_SPAWN = 0,
     RANDOMIZE_WHEN_TRIGGERED_BY_PARAMETER = 1,
@@ -625,6 +644,9 @@ enum class FevPitchRandomizationBehavior : uint32_t {
 // Sound definition config fields verified from FUN_1002b3f0 (sound def config loader)
 // and FUN_10038400 (initializer), fmod_event.dll.
 // XML mapping: <sounddef> element in .fdp project files.
+// play_mode is the u32 exactly as stored. Its meaning depends on the version:
+// below 0x410000 it is a FevPlayMode; from 0x410000 it is the packed playlist word
+// of the 4.44 runtime (see fev_play_mode_to_v41 / fev_play_mode_from_v41).
 struct FevSoundDefinitionConfig {
     FevPlayMode play_mode = FevPlayMode::SEQUENTIAL;
     uint32_t spawn_time_min = 0;
@@ -649,8 +671,10 @@ struct FevSoundDefinitionConfig {
     uint16_t trigger_delay_min = 0;
     uint16_t trigger_delay_max = 0;
     uint16_t spawn_count = 0;
-    // RIFF FEV only: two version-gated trailing u32 (0 in the corpus). FEV1 = 0.
-    uint32_t riff_extra[2] = {0, 0};
+    // v>=0x440000 (sound-definition config load, 4.44 runtime @ 004f2800), read
+    // between pitch_randomization_behavior and threed_position_randomization:
+    // FDP <position_randomization_min> (threed_position_randomization is the max).
+    float position_randomization_min = 0.0f;
 };
 
 // ---------------------------------------------------------------------------
@@ -676,10 +700,15 @@ enum class FevOscillatorType : uint32_t {
 struct FevWavetableParams {
     std::string filename;
     std::string bank_name;
-    // Percentage weight locked flag — from <percentagelocked> in .fdp XML.
-    // When set, the waveform's selection weight is fixed and not auto-balanced.
-    uint32_t percentage_locked = 0;
+    // The waveform's sample index in its bank's FSB (FSB sample headers are in this
+    // order). Checked against 9,853 waveforms of the 1.10.64 client: the FSB sample at
+    // this index is the waveform's file. (Earlier read as "percentage locked", which is
+    // a Designer-only setting that does not reach the FEV.)
+    uint32_t bank_sample_index = 0;
     uint32_t length_ms = 0;  // In milliseconds
+    // v>=0x410000 (RIFF): the bank is stored as a u32 index into FevFile::banks, not
+    // by name; the reader fills bank_name from it. -1 for FEV1.
+    int32_t bank_index = -1;
 };
 
 struct FevOscillatorParams {
@@ -738,23 +767,22 @@ struct FevReverbDefinition {
     int32_t environment = -1;             // ppuVar6[7]  — preset environment index (-1 = none)
     float env_size = 7.5f;                // ppuVar6[8]  — environment size (meters)
     float env_diffusion = 1.0f;           // ppuVar6[9]  — environment diffusion (0.0-1.0)
-    int32_t room_lf_b = 0;               // second RoomLF occurrence in serialization
-    // 48-byte extended properties block (12 × f32).
-    // Fields confirmed from Ghidra EventProjectI_loadFromBuffer @ 1002bdf0.
-    float reflections_pan[3] = {};        // ppuVar6[18-20] — FMOD_REVERB_PROPERTIES.ReflectionsPan
-    float reverb_pan[3] = {};             // ppuVar6[23-25] — FMOD_REVERB_PROPERTIES.ReverbPan
-    float echo_time = 0.25f;              // ppuVar6[26]    — EchoTime (seconds)
-    float echo_depth = 0.0f;              // ppuVar6[27]    — EchoDepth
-    float modulation_time = 0.25f;        // ppuVar6[28]    — ModulationTime (seconds)
-    float modulation_depth = 0.0f;        // ppuVar6[29]    — ModulationDepth
-    float air_absorption_hf = -5.0f;      // ppuVar6[30]    — AirAbsorptionHF (dB/m)
-    // FMOD_REVERB_PROPERTIES.LFReference — the low-frequency crossover (Hz).
-    // Serialized redundantly: once in the version-conditional block (lf_reference above),
-    // once as the 12th float in this extended block, and once more as lf_reference_b below.
-    // The runtime reader (fmod_event.dll @ 1002d5f0) overwrites ppuVar6[0x20] each time.
-    // Ghidra: EventProjectI_loadFromBuffer @ 1002bdf0, extended block read at ~1002d5f0.
-    float lf_reference_ext = 0.0f;        // ppuVar6[32]    — LFReference (Hz), redundant 2nd write
-    float lf_reference_b = 0.0f;          // ppuVar6[32]    — LFReference (Hz), redundant 3rd write
+    int32_t room_lf_b = 0;                // ppuVar6[12] — RoomLF again (the runtime reads it twice)
+    // The rest, in file order, as fmod_event.dll 4.32 (1.10.64) reads it after
+    // room_lf_b (EventProjectI_loadFromBuffer @ 1002bdf0, reverb loop after the
+    // 0x14ffff version gate):
+    float decay_lf_ratio = 0.0f;          // ppuVar6[15] — DecayLFRatio
+    float reflections_pan[3] = {};        // ppuVar6[18-20] — ReflectionsPan
+    float reverb_pan[3] = {};             // ppuVar6[23-25] — ReverbPan
+    float echo_time = 0.25f;              // ppuVar6[26] — EchoTime (s)
+    float echo_depth = 0.0f;              // ppuVar6[27] — EchoDepth
+    float modulation_time = 0.25f;        // ppuVar6[28] — ModulationTime (s)
+    float modulation_depth = 0.0f;        // ppuVar6[29] — ModulationDepth
+    float air_absorption_hf = -5.0f;      // ppuVar6[30] — AirAbsorptionHF (dB/m)
+    float lf_reference_b = 0.0f;          // ppuVar6[32] — LFReference again (Hz)
+    // env_size, echo_time and air_absorption_hf: Designer 4.32 always writes 7.5,
+    // 0.25 and -5.0 (its .fdp has no such settings); Designer 4.44 writes 0, since
+    // the 4.44 runtime reads and discards them.
     uint32_t flags = 0;                   // ppuVar6[36] — FMOD_REVERB_FLAGS bitmask (default 0x33F)
 };
 
@@ -828,25 +856,29 @@ struct FevMdScnd {
     std::vector<FevCueInstance> cue_instances;
 };
 
-// Segment data chunk (sgmd)
-// Ghidra: fmod_musicplayer.exe FUN_004c2010 (fmod_compositionentities.cpp @ 0x77d),
-//         fmod_designercl.exe FUN_00516f6f (sgmd writer).
+// Segment data chunk (sgmd): one Composition <Segment>.
+// Layout (FMOD 4.44 runtime sgmd loader, fmod_eventplayer.exe FUN_0050cf80; FMOD
+// Designer 4.32 builds checked field by field by changing one .fdp setting at a time):
+//   u32 segment_id, u32 theme_id, u32 timeline_id (version 0x350000 and up),
+//   u8 beats per bar, u8 beat value, f32 bpm, f32 length_seconds, u32 step_sequence,
+//   then nested items (the segment's "smps" sample list).
 struct FevMdSgmd {
     uint32_t segment_id = 0;
-    // Segment length or beat count — u32 stored at CoreSegment offset 0x0c.
-    // Written by designer vtable[0x20](), read before timeline_id.
-    // Ghidra: fmod_musicplayer.exe @ 004c218c (read), fmod_designercl.exe @ 00516f99 (write).
-    uint32_t segment_length = 0;
+    // <Theme>: the theme the segment belongs to.
+    uint32_t theme_id = 0;
+    // <Timeline>: 0 = none.
     uint32_t timeline_id = 0;
+    // <TimeSignature> "beats/beat_value".
     uint8_t time_signature_beats = 0;
     uint8_t time_signature_beat_value = 0;
+    // <BeatsPerMinute>.
     float beats_per_minute = 0.0f;
-    // Second float field — stored at CoreSegment offset 0x1c, written by designer vtable[0x18]().
-    // Likely segment tempo modifier or length in seconds.
-    // Ghidra: fmod_musicplayer.exe @ 004c21c0 (read), fmod_designercl.exe @ 005016b0 (write).
-    float segment_tempo = 0.0f;
-    uint8_t sync_beats[4] = {};  // 16 x 2-bit sync beat values packed into 4 bytes
-    // Contains nested music_data after sync beats
+    // Not a project setting: Designer computes it at build time from the segment's
+    // files, as the longest file's length rounded to whole beats at this tempo
+    // (beats * 60 / bpm); 0 when the segment has no files.
+    float length_seconds = 0.0f;
+    // <StepSequence>, stored as is.
+    uint32_t step_sequence = 0;
 };
 
 // Sample header (smph)
@@ -881,31 +913,32 @@ struct FevMdSmp {
     uint32_t index = 0;
 };
 
-// Sample map (smpm): a u32 count followed by count entries of three u32 each.
-// Maps music segments/cues to sample indices (the first entry field matches the
-// segment IDs used in lnkd chunks). An earlier version modeled smpm as a single u32,
-// which desynced the chunk loop on any file with a populated sample map.
+// Sample map (smpm): a u32 count followed by count entries of three u32 each:
+// (segment id, file number within that segment, index into the smpf "str " list of
+// music file names). An earlier version modeled smpm as a single u32, which desynced
+// the chunk loop on any file with a populated sample map.
 struct FevMdSmpmEntry {
-    uint32_t a = 0;
-    uint32_t b = 0;
-    uint32_t c = 0;
+    uint32_t segment_id = 0;
+    uint32_t file_index = 0;
+    uint32_t name_index = 0;
 };
 struct FevMdSmpm {
     std::vector<FevMdSmpmEntry> entries;
 };
 
-// Link data (lnkd)
-struct FevMdLnkdTransitionBehavior {
-    bool at_segment_end = false;
-    bool on_bar = false;
-    bool on_beat = false;
-    uint8_t raw[4] = {};
-};
+// Link data (lnkd): one Composition <ExtLink>, followed in its "lnk " item by a "cond".
+// transition_flags (version 0x3b0000 and up) is the link's <TransitionType> (or, with
+// <UseDefaultTransitionType> 1, its start segment's): the runtime masks it with 7
+// (fmod_eventplayer.exe FUN_0050c710; default when absent: 4 = at segment end).
+constexpr uint32_t FEV_MUSIC_TRANSITION_ON_BEAT = 0x1;        // <beat>
+constexpr uint32_t FEV_MUSIC_TRANSITION_ON_BAR = 0x2;         // <bar>
+constexpr uint32_t FEV_MUSIC_TRANSITION_AT_SEGMENT_END = 0x4; // <end>
 
 struct FevMdLnkd {
-    uint32_t segment_1_id = 0;
-    uint32_t segment_2_id = 0;
-    FevMdLnkdTransitionBehavior transition_behavior;
+    uint32_t link_id = 0;         // the ExtLink ID (its start segment is the lfsd that lists it)
+    uint32_t end_segment_id = 0;  // EndSegmentID
+    bool has_transition_behavior = true;  // FEV version 0x003b0000 and up
+    uint32_t transition_flags = FEV_MUSIC_TRANSITION_AT_SEGMENT_END;
 };
 
 // Link from-segment data (lfsd)
@@ -937,7 +970,7 @@ struct FevMdCms {
 };
 
 // Condition parameter (cprm)
-enum class FevConditionType_Cprm : uint16_t {
+enum class FevConditionType_Cprm : uint8_t {
     EQUAL_TO = 0,
     GREATER_THAN = 1,
     GREATER_THAN_INCLUDING = 2,
@@ -947,8 +980,12 @@ enum class FevConditionType_Cprm : uint16_t {
     BETWEEN_INCLUDING = 6,
 };
 
+// A <ParameterCondition>: <Test> in the low byte of the u16, <Negated> in the high
+// byte (Designer 4.32 builds: Negated 1 turns test 5 into 0x105). The values are the
+// float <FirstArgument>/<SecondArgument> bit patterns.
 struct FevMdCprm {
     FevConditionType_Cprm condition_type = FevConditionType_Cprm::EQUAL_TO;
+    uint8_t negated = 0;
     uint32_t param_id = 0;
     uint32_t value_1 = 0;
     uint32_t value_2 = 0;  // Padding if comparison needs only one operand
@@ -1002,6 +1039,12 @@ struct FevMusicDataChunk {
 // Top-level music data: a sequence of items parsed until end-of-stream
 struct FevMusicData {
     std::vector<FevMusicDataItem> items;
+    // Set when the music data does not parse as well-formed nested items (seen only
+    // in a community-edited music_global.fev whose "comp" length is 12 bytes short;
+    // the FMOD runtime reads music items one after another and tolerates it). The
+    // bytes are then kept here verbatim, `items` is empty, and parse_error says why.
+    std::vector<uint8_t> unparsed;
+    std::string parse_error;
 };
 
 // ---------------------------------------------------------------------------
@@ -1009,16 +1052,13 @@ struct FevMusicData {
 // ---------------------------------------------------------------------------
 
 struct FevFile {
+    // FEV1: the header version word. RIFF: the FMT version word. 1.10.64's files are
+    // 0x00400000; Designer 4.44's RIFF files 0x00450000.
     uint32_t version = 0;
 
-    // Two u32 checksums present in all FEV files (version >= 0x2e0000 for ck1,
-    // >= 0x320000 for ck2). The ksy documents them as "Tied to sound definitions
-    // and waveforms." They are read by fmod_event.dll EventProjectI_loadFromBuffer
-    // @ 1002bdf0 and the first is stored into bank objects via SoundBank_StoreFevChecksum
-    // (formerly FUN_10035780) @ 10035780.
-    //
-    // The computation algorithm used by FMOD Designer is not yet reversed.
-    // FEV header bytes 8–15: pre-computed name-pool allocation hints.
+    // FEV header bytes 8–15: pre-computed name-pool allocation hints (version >=
+    // 0x2e0000 for the first, >= 0x320000 for the second). fev_compute_name_pool_sizes
+    // (fev_convert.h) reproduces Designer's values.
     // Despite their prior naming as "checksums", these are NOT hashes.
     //
     // RE of fmod_event.dll EventProjectI_loadFromBuffer (Ghidra):
@@ -1062,5 +1102,8 @@ struct FevFile {
     // through the flat path. The two paths are byte-perfect for their own origin.
     bool is_riff = false;
     FevRiffData riff; // populated only when is_riff
+    // RIFF (v>=0x410000): the language count stored after the bank count in LGCY
+    // (the length of every bank's lang_checksums).
+    uint32_t riff_bank_lang_count = 1;
 };
 } // namespace lu::assets

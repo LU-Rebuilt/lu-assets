@@ -18,9 +18,8 @@ namespace {
 // per-language checksum arrays. In FEV1 mode everything is inline.
 struct FevWriteContext {
     bool riff = false;
-    // Collects (position, value, curve) for every envelope point in traversal
-    // order — becomes the EPRP chunk. Only used in RIFF mode.
-    std::vector<const FevEffectEnvelopePoint*> eprp;
+    uint32_t version = 0;
+    bool v(uint32_t from) const { return version >= from; }
 };
 
 // ---------------------------------------------------------------------------
@@ -107,40 +106,29 @@ void write_event_category(BinaryWriter& w, const FevEventCategory& cat) {
 
 void write_effect_envelope(BinaryWriter& w, const FevEffectEnvelope& env,
                            FevWriteContext& ctx) {
-    w.write_s32(env.control_parameter_index);
-
-    if (ctx.riff) {
-        // RIFF: no inline name, no flags2/mapping. 5-word header (dsp, extra,
-        // flags, extra), position-only points, 2-word tail. Full (x, y, curve)
-        // point records go to the EPRP chunk in this traversal order.
-        w.write_s32(env.dsp_effect_index);
-        w.write_u32(env.riff_extra[0]);
-        w.write_u32(env.envelope_flags);
-        w.write_u32(env.riff_extra[1]);
-        w.write_u32(static_cast<uint32_t>(env.points.size()));
-        for (const auto& pt : env.points) {
-            w.write_u32(pt.position);
-            ctx.eprp.push_back(&pt);
-        }
-        w.write_u32(env.riff_tail[0]);
-        w.write_u32(env.riff_tail[1]);
-        return;
-    }
-
-    // FEV1: inline name string, full point records, flags2 and mapping bytes.
+    w.write_s32(env.parent_envelope_index);
     write_fev_string(w, env.name);
     w.write_s32(env.dsp_effect_index);
     w.write_u32(env.envelope_flags);
-    w.write_u32(env.envelope_flags2);
+    if (ctx.v(0x390000)) w.write_u32(env.envelope_flags2);
 
-    w.write_u32(static_cast<uint32_t>(env.points.size()));
-    for (const auto& pt : env.points) {
-        w.write_u32(pt.position);
-        w.write_f32(pt.value);
-        w.write_u32(static_cast<uint32_t>(pt.curve_shape));
+    if (ctx.riff) {
+        // RIFF: indices into the EPRP table (FevRiffData::eprp_points).
+        if (env.point_indices.size() != env.points.size()) {
+            throw FevError("fev_write: RIFF envelope needs one EPRP index per point");
+        }
+        w.write_u32(static_cast<uint32_t>(env.point_indices.size()));
+        for (uint32_t idx : env.point_indices) w.write_u32(idx);
+    } else {
+        w.write_u32(static_cast<uint32_t>(env.points.size()));
+        for (const auto& pt : env.points) {
+            w.write_f32(pt.position);
+            w.write_f32(pt.value);
+            w.write_u32(static_cast<uint32_t>(pt.curve_shape));
+        }
     }
 
-    w.write_bytes(env.mapping_data, 4);
+    w.write_s32(env.control_parameter_index);
     w.write_u32(env.enabled);
 }
 
@@ -202,10 +190,10 @@ void write_event_parameter(BinaryWriter& w, const FevEventParameter& param,
     w.write_f32(param.maximum_value);
     w.write_bytes(param.flags.raw, 4); // flag bitfield replayed verbatim
     w.write_f32(param.seek_speed);
-    w.write_u32(param.unknown_value);
-    w.write_u32(static_cast<uint32_t>(param.unknown_extra.size()));
-    for (uint32_t v : param.unknown_extra) {
-        w.write_u32(v);
+    w.write_u32(param.envelope_count);
+    w.write_u32(static_cast<uint32_t>(param.sustain_points.size()));
+    for (float v : param.sustain_points) {
+        w.write_f32(v);
     }
 }
 
@@ -218,7 +206,7 @@ void write_event(BinaryWriter& w, const FevEvent& ev, FevWriteContext& ctx) {
     bool is_simple = (ev.event_type == FevEventType::SIMPLE);
 
     write_indexed_name(w, ev.name, ev.name_strr_index, ctx);
-    w.write_bytes(ev.guid, 16);
+    if (ctx.v(0x3a0000)) w.write_bytes(ev.guid, 16);
 
     w.write_f32(ev.volume);
     w.write_f32(ev.pitch);
@@ -227,18 +215,16 @@ void write_event(BinaryWriter& w, const FevEvent& ev, FevWriteContext& ctx) {
     w.write_u16(ev.priority);
     w.write_u16(ev.max_instances);
     w.write_u32(ev.max_playbacks);
-    w.write_u32(ev.steal_priority);
+    if (ctx.v(0x380000)) w.write_u32(ev.steal_priority);
 
     w.write_bytes(ev.threed_flags.raw, 4);
     w.write_f32(ev.threed_min_distance);
     w.write_f32(ev.threed_max_distance);
-    w.write_bytes(ev.event_flags.raw, 4);
-
-    if (ctx.riff) {
-        // Two version-gated u32 between event_flags and speaker levels (RIFF).
-        w.write_u32(ev.riff_extra_after_flags[0]);
-        w.write_u32(ev.riff_extra_after_flags[1]);
+    if (ctx.v(0x450000)) {
+        w.write_u32(ev.auto_distance_filtering);
+        w.write_f32(ev.distance_filter_centre_freq);
     }
+    w.write_bytes(ev.event_flags.raw, 4);
 
     w.write_f32(ev.speaker_l);
     w.write_f32(ev.speaker_r);
@@ -268,12 +254,8 @@ void write_event(BinaryWriter& w, const FevEvent& ev, FevWriteContext& ctx) {
     w.write_f32(ev.spawn_intensity);
     w.write_f32(ev.spawn_intensity_randomization);
     w.write_f32(ev.threed_pan_level);
+    if (ctx.v(0x440000)) w.write_u32(ev.position_randomization_min);
     w.write_u32(ev.threed_position_randomization);
-
-    if (ctx.riff) {
-        // One version-gated u32 before the layer list (RIFF).
-        w.write_u32(ev.riff_extra_before_layers);
-    }
 
     if (!is_simple) {
         w.write_u32(static_cast<uint32_t>(ev.layers.size()));
@@ -281,9 +263,14 @@ void write_event(BinaryWriter& w, const FevEvent& ev, FevWriteContext& ctx) {
             write_layer(w, layer, false, ctx);
         }
     } else {
-        // Simple event: a single layer with no header fields. The reader always
-        // stores exactly one; guard so a hand-built struct can't emit a bad file.
-        write_layer(w, ev.layers.at(0), true, ctx);
+        // Simple event: one u32, then exactly one sound instance.
+        if (ev.layers.size() != 1 || ev.layers[0].sound_instances.size() != 1 ||
+            !ev.layers[0].effect_envelopes.empty()) {
+            throw FevError("fev_write: simple event '" + ev.name +
+                           "' must have one layer with one sound instance and no envelopes");
+        }
+        w.write_u32(ev.simple_event_word);
+        write_sound_instance(w, ev.layers[0].sound_instances[0]);
     }
 
     if (!is_simple) {
@@ -346,23 +333,21 @@ void write_sound_definition_config(BinaryWriter& w, const FevSoundDefinitionConf
     w.write_f32(cfg.pitch_random_min);
     w.write_f32(cfg.pitch_random_max);
     w.write_f32(cfg.pitch_randomization);
-    w.write_u32(static_cast<uint32_t>(cfg.pitch_randomization_behavior));
+    if (ctx.v(0x3c0000)) w.write_u32(static_cast<uint32_t>(cfg.pitch_randomization_behavior));
+    if (ctx.v(0x440000)) w.write_f32(cfg.position_randomization_min);
     w.write_f32(cfg.threed_position_randomization);
-    w.write_u16(cfg.trigger_delay_min);
-    w.write_u16(cfg.trigger_delay_max);
-    w.write_u16(cfg.spawn_count);
-    if (ctx.riff) {
-        // Two version-gated trailing u32 (RIFF config).
-        w.write_u32(cfg.riff_extra[0]);
-        w.write_u32(cfg.riff_extra[1]);
+    if (ctx.v(0x3e0000)) {
+        w.write_u16(cfg.trigger_delay_min);
+        w.write_u16(cfg.trigger_delay_max);
     }
+    if (ctx.v(0x3f0000)) w.write_u16(cfg.spawn_count);
 }
 
 // ---------------------------------------------------------------------------
 // Waveforms / sound definitions
 // ---------------------------------------------------------------------------
 
-void write_waveform(BinaryWriter& w, const FevWaveform& wf) {
+void write_waveform(BinaryWriter& w, const FevWaveform& wf, const FevWriteContext& ctx) {
     w.write_u32(static_cast<uint32_t>(wf.type));
     w.write_u32(wf.weight);
 
@@ -370,8 +355,13 @@ void write_waveform(BinaryWriter& w, const FevWaveform& wf) {
         case FevWaveformType::WAVETABLE: {
             const auto& wp = std::get<FevWavetableParams>(wf.params);
             write_fev_string(w, wp.filename);
-            write_fev_string(w, wp.bank_name);
-            w.write_u32(wp.percentage_locked);
+            if (ctx.v(0x410000)) {
+                if (wp.bank_index < 0) throw FevError("fev_write: v>=0x410000 waveform needs a bank_index");
+                w.write_s32(wp.bank_index);
+            } else {
+                write_fev_string(w, wp.bank_name);
+            }
+            w.write_u32(wp.bank_sample_index);
             w.write_u32(wp.length_ms);
             break;
         }
@@ -394,7 +384,7 @@ void write_sound_definition(BinaryWriter& w, const FevSoundDefinition& sd,
     w.write_u32(sd.config_index);
     w.write_u32(static_cast<uint32_t>(sd.waveforms.size()));
     for (const auto& wf : sd.waveforms) {
-        write_waveform(w, wf);
+        write_waveform(w, wf, ctx);
     }
 }
 
@@ -423,18 +413,14 @@ void write_reverb_definition(BinaryWriter& w, const FevReverbDefinition& rv) {
     w.write_f32(rv.env_size);
     w.write_f32(rv.env_diffusion);
     w.write_s32(rv.room_lf_b);
-    w.write_f32(rv.reflections_pan[0]);
-    w.write_f32(rv.reflections_pan[1]);
-    w.write_f32(rv.reflections_pan[2]);
-    w.write_f32(rv.reverb_pan[0]);
-    w.write_f32(rv.reverb_pan[1]);
-    w.write_f32(rv.reverb_pan[2]);
+    w.write_f32(rv.decay_lf_ratio);
+    for (float f : rv.reflections_pan) w.write_f32(f);
+    for (float f : rv.reverb_pan) w.write_f32(f);
     w.write_f32(rv.echo_time);
     w.write_f32(rv.echo_depth);
     w.write_f32(rv.modulation_time);
     w.write_f32(rv.modulation_depth);
     w.write_f32(rv.air_absorption_hf);
-    w.write_f32(rv.lf_reference_ext);
     w.write_f32(rv.lf_reference_b);
     w.write_u32(rv.flags);
 }
@@ -496,20 +482,20 @@ void write_music_data_chunk(BinaryWriter& w, const FevMusicDataChunk& chunk) {
         const auto& smpm = std::get<FevMdSmpm>(chunk.body);
         w.write_u32(static_cast<uint32_t>(smpm.entries.size()));
         for (const auto& e : smpm.entries) {
-            w.write_u32(e.a);
-            w.write_u32(e.b);
-            w.write_u32(e.c);
+            w.write_u32(e.segment_id);
+            w.write_u32(e.file_index);
+            w.write_u32(e.name_index);
         }
     } else if (t == "sgmd") {
         const auto& sgmd = std::get<FevMdSgmd>(chunk.body);
         w.write_u32(sgmd.segment_id);
-        w.write_u32(sgmd.segment_length);
+        w.write_u32(sgmd.theme_id);
         w.write_u32(sgmd.timeline_id);
         w.write_u8(sgmd.time_signature_beats);
         w.write_u8(sgmd.time_signature_beat_value);
         w.write_f32(sgmd.beats_per_minute);
-        w.write_f32(sgmd.segment_tempo);
-        w.write_bytes(sgmd.sync_beats, 4);
+        w.write_f32(sgmd.length_seconds);
+        w.write_u32(sgmd.step_sequence);
         // Remaining bytes: nested music data.
         write_music_data_items(w, chunk.sgmd_nested_items);
     } else if (t == "smph") {
@@ -532,9 +518,9 @@ void write_music_data_chunk(BinaryWriter& w, const FevMusicDataChunk& chunk) {
         w.write_u32(smp.index);
     } else if (t == "lnkd") {
         const auto& lnkd = std::get<FevMdLnkd>(chunk.body);
-        w.write_u32(lnkd.segment_1_id);
-        w.write_u32(lnkd.segment_2_id);
-        w.write_bytes(lnkd.transition_behavior.raw, 4);
+        w.write_u32(lnkd.link_id);
+        w.write_u32(lnkd.end_segment_id);
+        if (lnkd.has_transition_behavior) w.write_u32(lnkd.transition_flags);
     } else if (t == "lfsd") {
         const auto& lfsd = std::get<FevMdLfsd>(chunk.body);
         w.write_u32(lfsd.from_segment_id);
@@ -550,7 +536,8 @@ void write_music_data_chunk(BinaryWriter& w, const FevMusicDataChunk& chunk) {
         w.write_u32(cms.cue_id);
     } else if (t == "cprm") {
         const auto& cprm = std::get<FevMdCprm>(chunk.body);
-        w.write_u16(static_cast<uint16_t>(cprm.condition_type));
+        w.write_u8(static_cast<uint8_t>(cprm.condition_type));
+        w.write_u8(cprm.negated);
         w.write_u32(cprm.param_id);
         w.write_u32(cprm.value_1);
         w.write_u32(cprm.value_2);
@@ -620,7 +607,11 @@ void write_fev_body_tail(BinaryWriter& w, const FevFile& fev, FevWriteContext& c
         write_reverb_definition(w, rv);
     }
 
-    write_music_data_items(w, fev.music_data.items);
+    if (!fev.music_data.unparsed.empty()) {
+        w.write_bytes(fev.music_data.unparsed.data(), fev.music_data.unparsed.size());
+    } else {
+        write_music_data_items(w, fev.music_data.items);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -630,17 +621,23 @@ void write_fev_body_tail(BinaryWriter& w, const FevFile& fev, FevWriteContext& c
 std::vector<uint8_t> fev_write_fev1(const FevFile& fev) {
     BinaryWriter w;
     FevWriteContext ctx; // riff = false
+    ctx.version = fev.version;
+    if (fev.version >= 0x410000) {
+        throw FevError("fev_write: FEV1 output is written for versions below 0x410000 only");
+    }
 
     w.write_u32(FEV1_MAGIC);
     w.write_u32(fev.version);
     w.write_u32(fev.sound_def_names_pool_size);
     w.write_u32(fev.waveform_names_pool_size);
 
-    // Manifest
-    w.write_u32(static_cast<uint32_t>(fev.manifest.size()));
-    for (const auto& entry : fev.manifest) {
-        w.write_u32(static_cast<uint32_t>(entry.type));
-        w.write_u32(entry.value);
+    // Manifest (version 0x00400000 and up)
+    if (fev.version >= 0x00400000) {
+        w.write_u32(static_cast<uint32_t>(fev.manifest.size()));
+        for (const auto& entry : fev.manifest) {
+            w.write_u32(static_cast<uint32_t>(entry.type));
+            w.write_u32(entry.value);
+        }
     }
 
     // Project name
@@ -651,8 +648,10 @@ std::vector<uint8_t> fev_write_fev1(const FevFile& fev) {
     for (const auto& bank : fev.banks) {
         w.write_u32(static_cast<uint32_t>(bank.load_mode));
         w.write_s32(bank.max_streams);
-        w.write_u32(bank.fsb_checksum[0]);
-        w.write_u32(bank.fsb_checksum[1]);
+        if (fev.version >= 0x003d0000) {
+            w.write_u32(bank.fsb_checksum[0]);
+            w.write_u32(bank.fsb_checksum[1]);
+        }
         write_fev_string(w, bank.name);
     }
 
@@ -661,7 +660,7 @@ std::vector<uint8_t> fev_write_fev1(const FevFile& fev) {
 }
 
 // ---------------------------------------------------------------------------
-// RIFF (FMOD Designer 4.45) writer
+// RIFF (FMOD Designer 4.44) writer
 // ---------------------------------------------------------------------------
 
 // Emit a RIFF/LIST chunk header word-aligning the payload: id(4), size(4),
@@ -675,44 +674,29 @@ void write_riff_chunk(BinaryWriter& w, const std::string& id,
     if (payload.size() % 2) w.write_u8(0); // word alignment
 }
 
-// Build the LGCY chunk payload from the model (RIFF mode). Also fills ctx.eprp
-// with every envelope point in traversal order for the EPRP chunk.
+// Build the LGCY chunk payload from the model.
 std::vector<uint8_t> build_lgcy_payload(const FevFile& fev, FevWriteContext& ctx) {
     BinaryWriter w;
-
-    // Pool sizes (LGCY has no FEV1 magic/version/manifest — those live in FMT and
-    // OBCT — but keeps the two pool-size words).
     w.write_u32(fev.sound_def_names_pool_size);
     w.write_u32(fev.waveform_names_pool_size);
-
-    // LGCY repeats the project name inline (mirrors the FEV1 layout); PROP holds
-    // the authoritative copy but the inline one is part of the byte stream.
     write_fev_string(w, fev.project_name);
 
-    // Banks with per-language checksum arrays.
-    uint32_t lang_count = fev.riff.lang_count;
+    // Banks: count, language count, then per bank lang_count x (ck0, ck1, unk).
+    uint32_t lang_count = fev.riff_bank_lang_count;
     w.write_u32(static_cast<uint32_t>(fev.banks.size()));
-    if (!fev.banks.empty()) {
-        // lang_count word is only present when there is at least one bank
-        // (matches the reader: it is read only if bank_count > 0).
-        w.write_u32(lang_count);
-    }
+    w.write_u32(lang_count);
     for (const auto& bank : fev.banks) {
         w.write_u32(static_cast<uint32_t>(bank.load_mode));
         w.write_s32(bank.max_streams);
-        for (uint32_t lc = 0; lc < lang_count; ++lc) {
-            if (lc < bank.lang_checksums.size()) {
-                const auto& ck = bank.lang_checksums[lc];
-                w.write_u32(ck.ck0);
-                w.write_u32(ck.ck1);
-                w.write_u32(ck.unk);
-            } else {
-                // Defensive: a hand-built bank without a full array falls back to
-                // fsb_checksum for language 0 and zeros elsewhere.
-                w.write_u32(lc == 0 ? bank.fsb_checksum[0] : 0);
-                w.write_u32(lc == 0 ? bank.fsb_checksum[1] : 0);
-                w.write_u32(0);
-            }
+        if (bank.lang_checksums.size() != lang_count) {
+            throw FevError("fev_write: bank '" + bank.name + "' has " +
+                           std::to_string(bank.lang_checksums.size()) + " language checksums, expected " +
+                           std::to_string(lang_count));
+        }
+        for (const auto& ck : bank.lang_checksums) {
+            w.write_u32(ck.ck0);
+            w.write_u32(ck.ck1);
+            w.write_u32(ck.unk);
         }
         write_fev_string(w, bank.name);
     }
@@ -721,14 +705,14 @@ std::vector<uint8_t> build_lgcy_payload(const FevFile& fev, FevWriteContext& ctx
     return std::move(w.data());
 }
 
-// Build the EPRP chunk payload: count(u32) + count × (position, value, curve).
-std::vector<uint8_t> build_eprp_payload(const FevWriteContext& ctx) {
+// Build the EPRP chunk payload: count(u32) + count x (position, value, curve).
+std::vector<uint8_t> build_eprp_payload(const FevFile& fev) {
     BinaryWriter w;
-    w.write_u32(static_cast<uint32_t>(ctx.eprp.size()));
-    for (const FevEffectEnvelopePoint* pt : ctx.eprp) {
-        w.write_u32(pt->position);
-        w.write_f32(pt->value);
-        w.write_u32(static_cast<uint32_t>(pt->curve_shape));
+    w.write_u32(static_cast<uint32_t>(fev.riff.eprp_points.size()));
+    for (const auto& pt : fev.riff.eprp_points) {
+        w.write_f32(pt.position);
+        w.write_f32(pt.value);
+        w.write_u32(static_cast<uint32_t>(pt.curve_shape));
     }
     return std::move(w.data());
 }
@@ -765,19 +749,13 @@ std::vector<uint8_t> build_strr_payload(const FevFile& fev) {
 std::vector<uint8_t> fev_write_riff(const FevFile& fev) {
     FevWriteContext ctx;
     ctx.riff = true;
+    ctx.version = fev.version;
+    if (fev.version < 0x410000) {
+        throw FevError("fev_write: the RIFF container is written for versions 0x410000 and up only");
+    }
 
-    // LGCY and EPRP: emit the preserved raw bytes when the file came from a real
-    // RIFF parse (guarantees byte-perfect round-trip through any version-gated
-    // field). Fall back to re-serializing from the model for hand-built FevFiles
-    // (unit tests) that carry no preserved bytes. build_lgcy_payload also
-    // populates ctx.eprp, so call it unconditionally to keep the fallback EPRP
-    // consistent even though its output may be discarded.
-    std::vector<uint8_t> lgcy_model = build_lgcy_payload(fev, ctx);
-    std::vector<uint8_t> eprp_model = build_eprp_payload(ctx);
-    std::vector<uint8_t> lgcy = fev.riff.lgcy_bytes.empty() ? std::move(lgcy_model)
-                                                            : fev.riff.lgcy_bytes;
-    std::vector<uint8_t> eprp = fev.riff.eprp_bytes.empty() ? std::move(eprp_model)
-                                                            : fev.riff.eprp_bytes;
+    std::vector<uint8_t> lgcy = build_lgcy_payload(fev, ctx);
+    std::vector<uint8_t> eprp = build_eprp_payload(fev);
     std::vector<uint8_t> obct = build_obct_payload(fev);
     std::vector<uint8_t> prop = build_prop_payload(fev);
     std::vector<uint8_t> strr = build_strr_payload(fev);
@@ -802,7 +780,9 @@ std::vector<uint8_t> fev_write_riff(const FevFile& fev) {
 
     // Wrap PROJ in a LIST chunk, then FMT + LIST in the top-level RIFF "FEV ".
     BinaryWriter riff_body;
-    write_riff_chunk(riff_body, "FMT ", fev.riff.fmt_bytes);
+    BinaryWriter fmt;
+    fmt.write_u32(fev.version);
+    write_riff_chunk(riff_body, "FMT ", fmt.data());
     write_riff_chunk(riff_body, "LIST", proj.data());
 
     BinaryWriter out;

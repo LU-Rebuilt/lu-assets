@@ -10,25 +10,27 @@ namespace lu::assets {
 namespace {
 
 // ---------------------------------------------------------------------------
-// RIFF FEV parsing context
+// Parsing context
 // ---------------------------------------------------------------------------
-// The RIFF-based FEV format (version 0x00450000, FMOD Designer 4.45) wraps the
-// same binary structures as FEV1 inside RIFF chunks, with these differences
-// (all reverse-engineered from the corpus — see src/fmod/fev/README.md):
-//   - Event group, event, parameter, and sound-definition names use u32 indices
-//     into a STRR table; category names, bank names and waveform filenames stay
-//     inline u32-prefixed strings
-//   - Effect envelopes drop the inline name/flags2/mapping and store integer
-//     point positions only; the (x, y, curve) coordinates live in the EPRP chunk
-//   - Events carry 3 version-gated u32 (2 after event_flags, 1 before layers)
-//   - Sound-definition configs carry 2 version-gated trailing u32
-//   - Banks have per-language checksum arrays: lang_count × (ck0, ck1, unk)
-
+// FEV1 and the RIFF container's LGCY chunk share one version-gated grammar: the
+// FMOD 4.44 runtime reads both with the same loader (EventSystemI @ 004f7290 in
+// fmod_eventplayer.exe 4.44.64), gating fields on the version. Between 1.10.64's
+// version 0x00400000 and Designer 4.44's 0x00450000 the gates are:
+//   0x410000  names of event groups, events, parameters and sound definitions
+//             become u32 STRR indices; envelope points become u32 EPRP indices;
+//             a wavetable's bank is a u32 index, not a name; banks gain a language
+//             count and a u32 after each language's checksum; the sound-definition
+//             play mode is stored packed (fev_play_mode_to_v41)
+//   0x440000  events and sound-definition configs gain position_randomization_min
+//   0x450000  events gain auto_distance_filtering + distance_filter_centre_freq
 struct FevParseContext {
     const std::vector<std::string>* strr = nullptr; // non-null for RIFF FEV
+    const std::vector<FevEffectEnvelopePoint>* eprp = nullptr; // RIFF point table
+    uint32_t version = 0;
     uint32_t lang_count = 1;
 
     bool is_riff() const { return strr != nullptr; }
+    bool v(uint32_t from) const { return version >= from; }
 
     // Read a name field: STRR index lookup for RIFF, inline string for FEV1.
     // For RIFF, out_index (if non-null) receives the raw u32 STRR index so the
@@ -67,7 +69,11 @@ std::string FevParseContext::read_indexed_name(BinaryReader& r, int32_t* out_ind
     if (strr) {
         uint32_t idx = r.read_u32();
         if (out_index) *out_index = static_cast<int32_t>(idx);
-        return idx < strr->size() ? (*strr)[idx] : "";
+        if (idx >= strr->size()) {
+            throw FevError("FEV: STRR index " + std::to_string(idx) + " out of range (" +
+                           std::to_string(strr->size()) + " strings)");
+        }
+        return (*strr)[idx];
     }
     if (out_index) *out_index = -1;
     return read_fev_string(r);
@@ -128,7 +134,7 @@ FevEventCategory read_event_category(BinaryReader& r) {
 
 FevEffectEnvelopePoint read_effect_envelope_point(BinaryReader& r) {
     FevEffectEnvelopePoint pt;
-    pt.position = r.read_u32();
+    pt.position = r.read_f32();
     pt.value = r.read_f32();
     pt.curve_shape = static_cast<FevCurveShape>(r.read_u32());
     return pt;
@@ -139,56 +145,36 @@ FevEffectEnvelopePoint read_effect_envelope_point(BinaryReader& r) {
 // ---------------------------------------------------------------------------
 
 FevEffectEnvelope read_effect_envelope(BinaryReader& r, const FevParseContext& ctx) {
+    // ComplexEventImpl envelope load (4.44 runtime @ 00515fd0): the same fields in
+    // both containers; only the points differ (inline records vs EPRP indices).
     FevEffectEnvelope env;
-    env.control_parameter_index = r.read_s32();
+    env.parent_envelope_index = r.read_s32();
+    env.name = read_fev_string(r);
+    env.dsp_effect_index = r.read_s32();
+    env.envelope_flags = r.read_u32();
+    if (ctx.v(0x390000)) env.envelope_flags2 = r.read_u32();
 
+    uint32_t point_count = r.read_u32();
     if (ctx.is_riff()) {
-        // RIFF FEV effect envelope (fully mapped from the corpus). Layout:
-        //   control_parameter_index (s32) — read by the shared caller above
-        //   dsp_effect_index (s32)
-        //   riff_extra[0] (u32) — version-gated, 0 in the corpus
-        //   envelope_flags (u32) — DSP-target bitfield (e.g. 0x2004)
-        //   riff_extra[1] (u32) — version-gated, 0 in the corpus
-        //   point_count (u32)
-        //   positions[point_count] (u32 each) — integer point positions only;
-        //     the normalized (x, y) curve coordinates live in the EPRP chunk
-        //   riff_tail[0..1] (u32, u32) — version-gated trailing words; the last
-        //     is the enabled flag
-        // FEV1's inline name / flags2 / mapping_data fields are all absent here.
-        env.dsp_effect_index = r.read_s32();
-        env.riff_extra[0] = r.read_u32();
-        env.envelope_flags = r.read_u32();
-        env.riff_extra[1] = r.read_u32();
-
-        uint32_t point_count = r.read_u32();
-        env.points.reserve(point_count);
+        env.point_indices.reserve(point_count);
         for (uint32_t i = 0; i < point_count; ++i) {
-            FevEffectEnvelopePoint pt;
-            pt.position = r.read_u32(); // integer position; x/y curve data in EPRP
-            pt.value = 0.0f;
-            pt.curve_shape = FevCurveShape::LINEAR;
-            env.points.push_back(pt);
+            uint32_t idx = r.read_u32();
+            if (idx >= ctx.eprp->size()) {
+                throw FevError("RIFF FEV: envelope point index " + std::to_string(idx) +
+                               " past the EPRP table (" + std::to_string(ctx.eprp->size()) + ")");
+            }
+            env.point_indices.push_back(idx);
+            env.points.push_back((*ctx.eprp)[idx]);
         }
-        env.riff_tail[0] = r.read_u32();
-        env.riff_tail[1] = r.read_u32();
-        env.enabled = env.riff_tail[1];
     } else {
-        // FEV1: inline name string, full point data
-        env.name = read_fev_string(r);
-        env.dsp_effect_index = r.read_s32();
-        env.envelope_flags = r.read_u32();
-        env.envelope_flags2 = r.read_u32();
-
-        uint32_t point_count = r.read_u32();
         env.points.reserve(point_count);
         for (uint32_t i = 0; i < point_count; ++i) {
             env.points.push_back(read_effect_envelope_point(r));
         }
-
-        auto md = r.read_bytes(4);
-        std::memcpy(env.mapping_data, md.data(), 4);
-        env.enabled = r.read_u32();
     }
+
+    env.control_parameter_index = r.read_s32();
+    env.enabled = r.read_u32();
     return env;
 }
 
@@ -287,14 +273,12 @@ FevEventParameter read_event_parameter(BinaryReader& r, const FevParseContext& c
     param.maximum_value = r.read_f32();
     param.flags = read_event_parameter_flags(r);
     param.seek_speed = r.read_f32();
-    // Variable-length tail: a u32 value, a u32 count, then count * u32 extra values.
-    // The ksy documents this as fixed 8-byte padding (always 0), but real client files
-    // contain nonzero counts with additional data.
-    param.unknown_value = r.read_u32();
+    // Envelope count, then the sustain points (u32 count + floats).
+    param.envelope_count = r.read_u32();
     uint32_t extra_count = r.read_u32();
-    param.unknown_extra.reserve(extra_count);
+    param.sustain_points.reserve(extra_count);
     for (uint32_t i = 0; i < extra_count; ++i) {
-        param.unknown_extra.push_back(r.read_u32());
+        param.sustain_points.push_back(r.read_f32());
     }
     return param;
 }
@@ -392,8 +376,10 @@ FevEvent read_event(BinaryReader& r, const FevParseContext& ctx) {
 
     ev.name = ctx.read_indexed_name(r, &ev.name_strr_index);
 
-    auto guid = r.read_bytes(16);
-    std::memcpy(ev.guid, guid.data(), 16);
+    if (ctx.v(0x3a0000)) {
+        auto guid = r.read_bytes(16);
+        std::memcpy(ev.guid, guid.data(), 16);
+    }
 
     ev.volume = r.read_f32();
     ev.pitch = r.read_f32();
@@ -402,21 +388,16 @@ FevEvent read_event(BinaryReader& r, const FevParseContext& ctx) {
     ev.priority = r.read_u16();
     ev.max_instances = r.read_u16();
     ev.max_playbacks = r.read_u32();
-    ev.steal_priority = r.read_u32();
+    if (ctx.v(0x380000)) ev.steal_priority = r.read_u32();
 
     ev.threed_flags = read_3d_flags(r);
     ev.threed_min_distance = r.read_f32();
     ev.threed_max_distance = r.read_f32();
-    ev.event_flags = read_event_flags(r);
-
-    if (ctx.is_riff()) {
-        // RIFF events carry two version-gated u32 here, between event_flags and
-        // the speaker levels (mapped from the corpus; typically 3D rolloff
-        // distance/scale values). Preserved for the model; LGCY raw bytes carry
-        // them for the byte-perfect writer.
-        ev.riff_extra_after_flags[0] = r.read_u32();
-        ev.riff_extra_after_flags[1] = r.read_u32();
+    if (ctx.v(0x450000)) {
+        ev.auto_distance_filtering = r.read_u32();
+        ev.distance_filter_centre_freq = r.read_f32();
     }
+    ev.event_flags = read_event_flags(r);
 
     ev.speaker_l = r.read_f32();
     ev.speaker_r = r.read_f32();
@@ -446,12 +427,8 @@ FevEvent read_event(BinaryReader& r, const FevParseContext& ctx) {
     ev.spawn_intensity = r.read_f32();
     ev.spawn_intensity_randomization = r.read_f32();
     ev.threed_pan_level = r.read_f32();
+    if (ctx.v(0x440000)) ev.position_randomization_min = r.read_u32();
     ev.threed_position_randomization = r.read_u32();
-
-    if (ctx.is_riff()) {
-        // One more version-gated u32 before the layer list (0 in the corpus).
-        ev.riff_extra_before_layers = r.read_u32();
-    }
 
     if (!is_simple) {
         // Complex event: layer_count + layers
@@ -461,8 +438,12 @@ FevEvent read_event(BinaryReader& r, const FevParseContext& ctx) {
             ev.layers.push_back(read_layer(r, false, ctx));
         }
     } else {
-        // Simple event: single layer (no layer header fields)
-        ev.layers.push_back(read_layer(r, true, ctx));
+        // Simple event (SimpleEventImpl load, 4.44 runtime @ 00518f10): one u32, then
+        // exactly one sound instance. Kept as a one-layer, one-sound event.
+        ev.simple_event_word = r.read_u32();
+        FevLayer layer;
+        layer.sound_instances.push_back(read_sound_instance(r));
+        ev.layers.push_back(std::move(layer));
     }
 
     if (!is_simple) {
@@ -541,17 +522,16 @@ FevSoundDefinitionConfig read_sound_definition_config(BinaryReader& r,
     cfg.pitch_random_min = r.read_f32();
     cfg.pitch_random_max = r.read_f32();
     cfg.pitch_randomization = r.read_f32();
-    cfg.pitch_randomization_behavior = static_cast<FevPitchRandomizationBehavior>(r.read_u32());
-    cfg.threed_position_randomization = r.read_f32();
-    cfg.trigger_delay_min = r.read_u16();
-    cfg.trigger_delay_max = r.read_u16();
-    cfg.spawn_count = r.read_u16();
-    if (ctx.is_riff()) {
-        // RIFF sound-definition configs carry two version-gated trailing u32
-        // (0 in the corpus). LGCY raw bytes reproduce them for the writer.
-        cfg.riff_extra[0] = r.read_u32();
-        cfg.riff_extra[1] = r.read_u32();
+    if (ctx.v(0x3c0000)) {
+        cfg.pitch_randomization_behavior = static_cast<FevPitchRandomizationBehavior>(r.read_u32());
     }
+    if (ctx.v(0x440000)) cfg.position_randomization_min = r.read_f32();
+    cfg.threed_position_randomization = r.read_f32();
+    if (ctx.v(0x3e0000)) {
+        cfg.trigger_delay_min = r.read_u16();
+        cfg.trigger_delay_max = r.read_u16();
+    }
+    if (ctx.v(0x3f0000)) cfg.spawn_count = r.read_u16();
     return cfg;
 }
 
@@ -559,7 +539,7 @@ FevSoundDefinitionConfig read_sound_definition_config(BinaryReader& r,
 // Waveforms
 // ---------------------------------------------------------------------------
 
-FevWaveform read_waveform(BinaryReader& r) {
+FevWaveform read_waveform(BinaryReader& r, const FevParseContext& ctx) {
     FevWaveform wf;
     wf.type = static_cast<FevWaveformType>(r.read_u32());
     wf.weight = r.read_u32();
@@ -568,8 +548,12 @@ FevWaveform read_waveform(BinaryReader& r) {
         case FevWaveformType::WAVETABLE: {
             FevWavetableParams wp;
             wp.filename = read_fev_string(r);
-            wp.bank_name = read_fev_string(r);
-            wp.percentage_locked = r.read_u32();
+            if (ctx.v(0x410000)) {
+                wp.bank_index = r.read_s32();  // bank_name filled in after the banks are known
+            } else {
+                wp.bank_name = read_fev_string(r);
+            }
+            wp.bank_sample_index = r.read_u32();
             wp.length_ms = r.read_u32();
             wf.params = std::move(wp);
             break;
@@ -608,7 +592,7 @@ FevSoundDefinition read_sound_definition(BinaryReader& r, const FevParseContext&
     uint32_t wf_count = r.read_u32();
     sd.waveforms.reserve(wf_count);
     for (uint32_t i = 0; i < wf_count; ++i) {
-        sd.waveforms.push_back(read_waveform(r));
+        sd.waveforms.push_back(read_waveform(r, ctx));
     }
 
     return sd;
@@ -640,19 +624,14 @@ FevReverbDefinition read_reverb_definition(BinaryReader& r) {
     rv.env_size = r.read_f32();
     rv.env_diffusion = r.read_f32();
     rv.room_lf_b = r.read_s32();
-    // 48-byte extended properties block (12 × f32)
-    rv.reflections_pan[0] = r.read_f32();
-    rv.reflections_pan[1] = r.read_f32();
-    rv.reflections_pan[2] = r.read_f32();
-    rv.reverb_pan[0] = r.read_f32();
-    rv.reverb_pan[1] = r.read_f32();
-    rv.reverb_pan[2] = r.read_f32();
+    rv.decay_lf_ratio = r.read_f32();
+    for (float& f : rv.reflections_pan) f = r.read_f32();
+    for (float& f : rv.reverb_pan) f = r.read_f32();
     rv.echo_time = r.read_f32();
     rv.echo_depth = r.read_f32();
     rv.modulation_time = r.read_f32();
     rv.modulation_depth = r.read_f32();
     rv.air_absorption_hf = r.read_f32();
-    rv.lf_reference_ext = r.read_f32();
     rv.lf_reference_b = r.read_f32();
     rv.flags = r.read_u32();
     return rv;
@@ -663,18 +642,29 @@ FevReverbDefinition read_reverb_definition(BinaryReader& r) {
 // ---------------------------------------------------------------------------
 
 // Forward declarations for recursive parsing
+// The FEV version, for the one music-data field gated on it (lnkd's transition
+// behaviour, version 0x003b0000 and up; 4.44 runtime @ 0050c710). Set by the
+// top-level parse before the music data is read.
+thread_local uint32_t t_music_version = 0;
+
 std::vector<FevMusicDataItem> read_music_data_items(BinaryReader& r);
 std::vector<FevMusicDataChunk> read_music_data_chunks(BinaryReader& r);
 
 std::vector<FevMusicDataItem> read_music_data_items(BinaryReader& r) {
     std::vector<FevMusicDataItem> items;
-    while (r.remaining() >= 4) {
+    while (r.remaining() > 0) {
         FevMusicDataItem item;
         item.total_length = r.read_u32();
-        if (item.total_length < 4) break;
-
+        if (item.total_length < 4) {
+            throw FevError("FEV music data: item length " + std::to_string(item.total_length) +
+                           " at " + std::to_string(r.pos() - 4));
+        }
         uint32_t data_len = item.total_length - 4;
-        if (data_len > r.remaining()) break;
+        if (data_len > r.remaining()) {
+            throw FevError("FEV music data: item of " + std::to_string(data_len) +
+                           " bytes at " + std::to_string(r.pos() - 4) + " runs past its parent (" +
+                           std::to_string(r.remaining()) + " left)");
+        }
 
         // Parse the data portion as chunks using a sub-reader
         size_t start_pos = r.pos();
@@ -792,14 +782,13 @@ std::vector<FevMusicDataChunk> read_music_data_chunks(BinaryReader& r) {
         else if (chunk.type == "sgmd") {
             FevMdSgmd sgmd;
             sgmd.segment_id = r.read_u32();
-            sgmd.segment_length = r.read_u32();
+            sgmd.theme_id = r.read_u32();
             sgmd.timeline_id = r.read_u32();
             sgmd.time_signature_beats = r.read_u8();
             sgmd.time_signature_beat_value = r.read_u8();
             sgmd.beats_per_minute = r.read_f32();
-            sgmd.segment_tempo = r.read_f32();
-            auto sb = r.read_bytes(4);
-            std::memcpy(sgmd.sync_beats, sb.data(), 4);
+            sgmd.length_seconds = r.read_f32();
+            sgmd.step_sequence = r.read_u32();
 
             chunk.body = std::move(sgmd);
 
@@ -847,9 +836,9 @@ std::vector<FevMusicDataChunk> read_music_data_chunks(BinaryReader& r) {
             smpm.entries.reserve(count);
             for (uint32_t i = 0; i < count; ++i) {
                 FevMdSmpmEntry e;
-                e.a = r.read_u32();
-                e.b = r.read_u32();
-                e.c = r.read_u32();
+                e.segment_id = r.read_u32();
+                e.file_index = r.read_u32();
+                e.name_index = r.read_u32();
                 smpm.entries.push_back(e);
             }
             chunk.body = std::move(smpm);
@@ -864,21 +853,11 @@ std::vector<FevMusicDataChunk> read_music_data_chunks(BinaryReader& r) {
         // lnkd: link data
         else if (chunk.type == "lnkd") {
             FevMdLnkd lnkd;
-            lnkd.segment_1_id = r.read_u32();
-            lnkd.segment_2_id = r.read_u32();
+            lnkd.link_id = r.read_u32();
+            lnkd.end_segment_id = r.read_u32();
 
-            auto tb = r.read_bytes(4);
-            std::memcpy(lnkd.transition_behavior.raw, tb.data(), 4);
-            // Byte 0 bit layout (big-endian bit numbering):
-            //   b1: padding
-            //   b1: at_segment_end
-            //   b1: on_bar
-            //   b1: on_beat
-            //   + 4 bits lower
-            uint8_t b0 = lnkd.transition_behavior.raw[0];
-            lnkd.transition_behavior.at_segment_end = (b0 >> 6) & 1;
-            lnkd.transition_behavior.on_bar = (b0 >> 5) & 1;
-            lnkd.transition_behavior.on_beat = (b0 >> 4) & 1;
+            lnkd.has_transition_behavior = t_music_version >= 0x003b0000;
+            if (lnkd.has_transition_behavior) lnkd.transition_flags = r.read_u32();
 
             chunk.body = std::move(lnkd);
         }
@@ -912,7 +891,8 @@ std::vector<FevMusicDataChunk> read_music_data_chunks(BinaryReader& r) {
         // cprm: condition parameter
         else if (chunk.type == "cprm") {
             FevMdCprm cprm;
-            cprm.condition_type = static_cast<FevConditionType_Cprm>(r.read_u16());
+            cprm.condition_type = static_cast<FevConditionType_Cprm>(r.read_u8());
+            cprm.negated = r.read_u8();
             cprm.param_id = r.read_u32();
             cprm.value_1 = r.read_u32();
             cprm.value_2 = r.read_u32();
@@ -924,13 +904,10 @@ std::vector<FevMusicDataChunk> read_music_data_chunks(BinaryReader& r) {
             BinaryReader nested_reader(remaining_data);
             chunk.body = read_music_data_items(nested_reader);
         }
-        // scn : scene container - handle like other containers if it appears
         else {
-            // Unknown chunk type: skip remaining bytes
-            if (r.remaining() > 0) {
-                r.skip(r.remaining());
-            }
-            chunk.body = std::monostate{};
+            // Not a chunk the runtime knows: refuse rather than drop it. The caller
+            // then keeps the whole music data verbatim (FevMusicData::unparsed).
+            throw FevError("music data: unknown chunk type '" + chunk.type + "'");
         }
 
         chunks.push_back(std::move(chunk));
@@ -977,44 +954,36 @@ void parse_strr(std::span<const uint8_t> data, FevRiffData& riff) {
 }
 
 // ---------------------------------------------------------------------------
-// EPRP: flat array of full envelope-point records.
+// EPRP: the envelope-point table (4.44 runtime EPRP handler @ 004f8d70):
+// count(u32) + count x (position f32, value f32, curve u32).
 // ---------------------------------------------------------------------------
-// The RIFF LGCY body stores envelope points as position only. The full point
-// data (position, value, curve_shape) lives in EPRP as a single flat array:
-//   count(u32) + count × (position:u32, value:f32, curve_shape:u32).
-// The array is in envelope-traversal order — the same order read_event_group /
-// read_layer / read_effect_envelope visit envelopes — so after LGCY parsing we
-// walk every envelope point in that order and fill in value/curve from EPRP.
-struct EprpPoint { float x; float y; uint32_t curve; };
-
-std::vector<EprpPoint> parse_eprp(std::span<const uint8_t> data) {
-    std::vector<EprpPoint> out;
-    if (data.size() < 4) return out;
+std::vector<FevEffectEnvelopePoint> parse_eprp(std::span<const uint8_t> data) {
+    std::vector<FevEffectEnvelopePoint> out;
+    if (data.empty()) return out;
     BinaryReader r(data);
     uint32_t count = r.read_u32();
+    r.check_remaining(static_cast<size_t>(count) * 12);
     out.reserve(count);
-    for (uint32_t i = 0; i < count && r.remaining() >= 12; ++i) {
-        EprpPoint p;
-        p.x = r.read_f32();     // normalized x position (0..1)
-        p.y = r.read_f32();     // envelope value at x
-        p.curve = r.read_u32(); // FevCurveShape
-        out.push_back(p);
+    for (uint32_t i = 0; i < count; ++i) out.push_back(read_effect_envelope_point(r));
+    if (r.remaining() != 0) {
+        throw FevError("RIFF FEV: " + std::to_string(r.remaining()) + " unread byte(s) in EPRP");
     }
     return out;
 }
 
-// Walk every effect-envelope point in the file in traversal order, applying fn.
-// Used to marry EPRP value/curve data back onto the position-only LGCY points.
-template <typename Fn>
-void for_each_envelope_point(FevFile& fev, Fn fn) {
-    std::function<void(FevEventGroup&)> visit_group = [&](FevEventGroup& g) {
-        for (auto& sub : g.subgroups) visit_group(sub);
-        for (auto& ev : g.events)
-            for (auto& layer : ev.layers)
-                for (auto& env : layer.effect_envelopes)
-                    for (auto& pt : env.points) fn(pt);
-    };
-    for (auto& g : fev.event_groups) visit_group(g);
+// Wavetables from 0x410000 name their bank by index: fill in the name.
+void resolve_bank_names(FevFile& fev) {
+    for (auto& sd : fev.sound_definitions) {
+        for (auto& wf : sd.waveforms) {
+            if (auto* wp = std::get_if<FevWavetableParams>(&wf.params); wp && wp->bank_index >= 0) {
+                if (static_cast<size_t>(wp->bank_index) >= fev.banks.size()) {
+                    throw FevError("FEV: waveform bank index " + std::to_string(wp->bank_index) +
+                                   " out of range (" + std::to_string(fev.banks.size()) + " banks)");
+                }
+                wp->bank_name = fev.banks[wp->bank_index].name;
+            }
+        }
+    }
 }
 
 // A single RIFF chunk located within a LIST body: 4-char id, its payload span,
@@ -1099,13 +1068,11 @@ FevFile fev_parse_riff(std::span<const uint8_t> data) {
     }
 
     if (lgcy_data.empty()) throw FevError("RIFF FEV: missing LGCY chunk");
+    if (fev.riff.fmt_bytes.size() != 4) throw FevError("RIFF FEV: FMT chunk is not 4 bytes");
+    std::memcpy(&fev.version, fev.riff.fmt_bytes.data(), 4);
 
-    // Preserve LGCY and EPRP verbatim for byte-perfect writing.
-    fev.riff.lgcy_bytes.assign(lgcy_data.begin(), lgcy_data.end());
-    fev.riff.eprp_bytes.assign(eprp_data.begin(), eprp_data.end());
-
-    // STRR table (verbatim + decoded).
     parse_strr(strr_data, fev.riff);
+    fev.riff.eprp_points = parse_eprp(eprp_data);
 
     // LANG chunk preserved verbatim; its leading u32 is the language count.
     fev.riff.lang_bytes.assign(lang_data.begin(), lang_data.end());
@@ -1117,6 +1084,8 @@ FevFile fev_parse_riff(std::span<const uint8_t> data) {
 
     FevParseContext ctx;
     ctx.strr = &fev.riff.strr_strings;
+    ctx.eprp = &fev.riff.eprp_points;
+    ctx.version = fev.version;
 
     // OBCT manifest (identical (type,value) layout to FEV1).
     if (!obct_data.empty()) {
@@ -1137,34 +1106,23 @@ FevFile fev_parse_riff(std::span<const uint8_t> data) {
         fev.project_name = read_fev_string(pr);
     }
 
-    // LGCY body: the FEV1 payload minus header/manifest/project-name, with the
-    // RIFF-specific transforms (STRR indices, position-only envelope points,
-    // per-language bank checksums, and version-gated event/config extra fields).
-    //
-    // The semantic decode below is BEST-EFFORT and populates the model for
-    // consumers (e.g. FDP generation). Byte-perfect round-trip does NOT depend on
-    // it: fev.riff.lgcy_bytes holds the LGCY chunk verbatim and the writer emits
-    // it directly. So any residual desync from an as-yet-unmapped version-gated
-    // field in some file degrades only the parsed model for that file, never the
-    // round-trip — which is why the decode is wrapped to swallow overruns rather
-    // than fail the whole file. (All 31 corpus files still round-trip byte-exact.)
+    // LGCY: the two name-pool sizes (the LGCY handler @ 004f8e80 reads one and
+    // skips the other), then the FEV1 body for this version.
     BinaryReader r(lgcy_data);
-    try {
-
-    // Pool sizes (same meaning as FEV1 header bytes 8-15).
     fev.sound_def_names_pool_size = r.read_u32();
     fev.waveform_names_pool_size = r.read_u32();
 
-    // Note: LGCY repeats the project name inline (matching FEV1 layout) even
-    // though PROP also carries it. Read and discard — PROP is authoritative and
-    // the writer re-emits this from fev.project_name.
-    read_fev_string(r);
+    // The project name again, inline (PROP carries the same string).
+    std::string lgcy_name = read_fev_string(r);
+    if (lgcy_name != fev.project_name) {
+        throw FevError("RIFF FEV: LGCY project name '" + lgcy_name + "' differs from PROP '" +
+                       fev.project_name + "'");
+    }
 
-    // Banks: bank_count(u32), lang_count(u32) [only if bank_count>0],
-    // per-bank: load_mode(u32), max_streams(s32),
-    //   lang_count × (ck0:u32, ck1:u32, unk:u32), name(string).
+    // Banks: bank_count(u32), then (v>=0x410000) lang_count(u32); per bank:
+    // load_mode, max_streams, lang_count x (ck0, ck1, unk), name.
     uint32_t bank_count = r.read_u32();
-    ctx.lang_count = (bank_count > 0) ? r.read_u32() : fev.riff.lang_count;
+    ctx.lang_count = r.read_u32();
     fev.banks.reserve(bank_count);
     for (uint32_t i = 0; i < bank_count; ++i) {
         FevBank bank;
@@ -1185,67 +1143,48 @@ FevFile fev_parse_riff(std::span<const uint8_t> data) {
         bank.name = read_fev_string(r);
         fev.banks.push_back(std::move(bank));
     }
+    fev.riff_bank_lang_count = ctx.lang_count;
 
-    // Root event category (recursive, inline strings — same as FEV1).
     fev.root_category = read_event_category(r);
 
-    // Event groups. Envelope points here are position-only; value/curve come
-    // from EPRP afterward.
     uint32_t root_group_count = r.read_u32();
     fev.event_groups.reserve(root_group_count);
     for (uint32_t i = 0; i < root_group_count; ++i) {
         fev.event_groups.push_back(read_event_group(r, ctx));
     }
 
-    // Sound definition configs.
     uint32_t sdc_count = r.read_u32();
     fev.sound_definition_configs.reserve(sdc_count);
     for (uint32_t i = 0; i < sdc_count; ++i) {
         fev.sound_definition_configs.push_back(read_sound_definition_config(r, ctx));
     }
 
-    // Sound definitions (inline strings — same as FEV1).
     uint32_t sd_count = r.read_u32();
     fev.sound_definitions.reserve(sd_count);
     for (uint32_t i = 0; i < sd_count; ++i) {
         fev.sound_definitions.push_back(read_sound_definition(r, ctx));
     }
+    resolve_bank_names(fev);
 
-    // Reverb definitions.
     uint32_t rv_count = r.read_u32();
     fev.reverb_definitions.reserve(rv_count);
     for (uint32_t i = 0; i < rv_count; ++i) {
         fev.reverb_definitions.push_back(read_reverb_definition(r));
     }
 
-    // Music data (remainder of LGCY).
+    // Music data: the rest of LGCY.
     if (r.remaining() > 0) {
         auto music_span = r.read_bytes(r.remaining());
         BinaryReader music_reader(music_span);
-        fev.music_data.items = read_music_data_items(music_reader);
-    }
-
-    // Surface EPRP curve coordinates onto the model's envelope points where the
-    // count lines up. EPRP records are (x:f32 in 0..1, y:f32, curve:u32) in
-    // envelope-traversal order; the LGCY point carries only an integer position.
-    // This is a best-effort convenience for consumers — round-trip uses the raw
-    // EPRP bytes, so an imperfect correlation here is harmless.
-    auto eprp = parse_eprp(eprp_data);
-    size_t idx = 0;
-    for_each_envelope_point(fev, [&](FevEffectEnvelopePoint& pt) {
-        if (idx < eprp.size()) {
-            pt.eprp_x = eprp[idx].x;
-            pt.value = eprp[idx].y;
-            pt.curve_shape = static_cast<FevCurveShape>(eprp[idx].curve);
+        t_music_version = fev.version;
+        try {
+            fev.music_data.items = read_music_data_items(music_reader);
+        } catch (const std::exception& e) {
+            fev.music_data.items.clear();
+            fev.music_data.unparsed.assign(music_span.begin(), music_span.end());
+            fev.music_data.parse_error = e.what();
         }
-        ++idx;
-    });
-
-    } catch (const std::exception&) {
-        // Best-effort model only — see the note above the try. Raw LGCY/EPRP
-        // bytes still round-trip byte-perfect regardless of a partial decode.
     }
-
     return fev;
 }
 
@@ -1256,21 +1195,30 @@ FevFile fev_parse_fev1(std::span<const uint8_t> data) {
 
     r.read_u32();  // skip magic "FEV1"
 
-    // Version (always 0x00004000 for LU)
+    // Version (0x00400000 in every 1.10.64 file)
     fev.version = r.read_u32();
+
+    // The 4.44 runtime accepts FEV1 versions 0x00070000-0x00450000 (@ 004f91b0);
+    // this reader handles the versions LU clients ship, 0x003a0000-0x00400000.
+    if (fev.version < 0x003a0000 || fev.version > 0x00400000) {
+        throw FevError("FEV1: version " + std::to_string(fev.version) +
+                       " is outside the supported 0x003a0000-0x00400000");
+    }
 
     // Name-pool allocation hints (not checksums — see fev.h for RE details)
     fev.sound_def_names_pool_size = r.read_u32();
     fev.waveform_names_pool_size = r.read_u32();
 
-    // Manifest: count + array of (type, value) pairs
-    uint32_t manifest_count = r.read_u32();
-    fev.manifest.reserve(manifest_count);
-    for (uint32_t i = 0; i < manifest_count; ++i) {
-        FevManifestEntry entry;
-        entry.type = static_cast<FevManifestType>(r.read_u32());
-        entry.value = r.read_u32();
-        fev.manifest.push_back(entry);
+    // Manifest (version 0x00400000 and up): count + (type, value) pairs
+    if (fev.version >= 0x00400000) {
+        uint32_t manifest_count = r.read_u32();
+        fev.manifest.reserve(manifest_count);
+        for (uint32_t i = 0; i < manifest_count; ++i) {
+            FevManifestEntry entry;
+            entry.type = static_cast<FevManifestType>(r.read_u32());
+            entry.value = r.read_u32();
+            fev.manifest.push_back(entry);
+        }
     }
 
     // Project name (u32-prefixed string)
@@ -1283,8 +1231,10 @@ FevFile fev_parse_fev1(std::span<const uint8_t> data) {
         FevBank bank;
         bank.load_mode = static_cast<FevBankLoadMode>(r.read_u32());
         bank.max_streams = r.read_s32();
-        bank.fsb_checksum[0] = r.read_u32();
-        bank.fsb_checksum[1] = r.read_u32();
+        if (fev.version >= 0x003d0000) {
+            bank.fsb_checksum[0] = r.read_u32();
+            bank.fsb_checksum[1] = r.read_u32();
+        }
         bank.name = read_fev_string(r);
         fev.banks.push_back(std::move(bank));
     }
@@ -1293,7 +1243,8 @@ FevFile fev_parse_fev1(std::span<const uint8_t> data) {
     fev.root_category = read_event_category(r);
 
     // Event groups
-    FevParseContext ctx; // default: FEV1 mode (no STRR)
+    FevParseContext ctx; // FEV1 mode (no STRR)
+    ctx.version = fev.version;
     uint32_t root_group_count = r.read_u32();
     fev.event_groups.reserve(root_group_count);
     for (uint32_t i = 0; i < root_group_count; ++i) {
@@ -1325,7 +1276,14 @@ FevFile fev_parse_fev1(std::span<const uint8_t> data) {
     if (r.remaining() > 0) {
         auto music_span = r.read_bytes(r.remaining());
         BinaryReader music_reader(music_span);
-        fev.music_data.items = read_music_data_items(music_reader);
+        t_music_version = fev.version;
+        try {
+            fev.music_data.items = read_music_data_items(music_reader);
+        } catch (const std::exception& e) {
+            fev.music_data.items.clear();
+            fev.music_data.unparsed.assign(music_span.begin(), music_span.end());
+            fev.music_data.parse_error = e.what();
+        }
     }
 
     return fev;
@@ -1346,7 +1304,7 @@ FevFile fev_parse(std::span<const uint8_t> data) {
     std::memcpy(&magic, data.data(), 4);
 
     if (magic == RIFF_MAGIC) {
-        // RIFF-based FEV (FMOD Designer 4.45, version 0x00450000)
+        // RIFF-based FEV (FMOD Designer 4.44, version 0x00450000)
         if (data.size() < 12) throw FevError("RIFF FEV: file too small");
         uint32_t form_type;
         std::memcpy(&form_type, data.data() + 8, 4);

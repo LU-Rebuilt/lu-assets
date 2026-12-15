@@ -9,15 +9,20 @@ FEV files are the FMOD Designer event project binary format. They contain a comp
 
 Two container formats exist, both round-tripped byte-for-byte by `fev_parse()`/`fev_write()`:
 
-- **FEV1** (magic `"FEV1"`): flat binary, inline strings, version `0x00004000`. All 42 files in the shipped client's `audio/` tree are this variant.
-- **RIFF-wrapped** (magic `"RIFF"`, form `"FEV "`): a RIFF chunk container, FMT version `0x00450000` (FMOD Designer 4.45). Used by a leaked pre-release client dump (31 real files). See "RIFF-wrapped FEV" below.
+- **FEV1** (magic `"FEV1"`): flat binary, inline strings, version `0x00400000`. All 42 files in the shipped client's `audio/` tree are this variant.
+- **RIFF-wrapped** (magic `"RIFF"`, form `"FEV "`): a RIFF chunk container, FMT version `0x00450000` (FMOD Designer 4.44). Used by a leaked pre-release client dump (31 real files). See "RIFF-wrapped FEV" below.
 
 `fev_parse()` dispatches on the leading magic and sets `FevFile::is_riff`; `fev_write()` re-emits the same container the file came from. Both directions are byte-perfect for their own origin: 42/42 FEV1 + 31/31 RIFF verified against real files, plus the 11 FEV1 files that also ship in the pre-release dump.
 
 Two music-data structures were corrected while building the writer (both had desynced the reader on `music_global.fev`, silently corrupting its music data):
 
 - **`cond` is a container, not an empty leaf.** It wraps zero or more nested condition items (`cprm`/`cms`). An empty `cond` is just an 8-byte item (length + tag); a non-empty one holds a `[length][cprm|cms]` sub-item. Treating it as an empty leaf left the nested item's length prefix to be misread as a garbage chunk tag.
-- **`smpm` (sample map) is a `u32` count followed by count × three `u32` entries**, not a single `u32`. It maps music segments/cues to sample indices (the first entry field matches the segment IDs used in `lnkd` chunks). Modeling it as one `u32` desynced the chunk loop on any file with a populated sample map.
+- **`smpm` (sample map) is a `u32` count followed by count × three `u32` entries**, not a single `u32`. Each entry is (segment id, file number within the segment, index into the `str` list of music file names). Modeling it as one `u32` desynced the chunk loop on any file with a populated sample map.
+- **Music fields identified** (FMOD 4.44 loaders in `fmod_eventplayer.exe`, confirmed with single-setting Designer 4.32 builds):
+  - `sgmd` is segment id, theme id, timeline id (0x350000 and up), beats per bar, beat value, bpm, length in seconds, step sequence (u32), then the nested `smps`. The second and seventh fields had been read as "segment length" and "tempo", and the step sequence as four "sync beat" bytes.
+  - `lnkd` is link id, end segment id, then (0x3b0000 and up) a u32 of transition flags: 4 at segment end, 2 on bar, 1 on beat. The first field had been read as a start segment; a link's start segment is the `lfsd` that lists it.
+  - `cprm` begins with a u8 test and a u8 negated flag, which had been read as one u16.
+  - A chunk type the runtime does not know now fails the music parse (keeping the data verbatim in `FevMusicData::unparsed`) instead of being skipped.
 
 ## Binary Layout
 
@@ -25,7 +30,7 @@ Two music-data structures were corrected while building the writer (both had des
 Offset  Size  Type      Field
 ------  ----  ----      -----
 0x00    4     u32       magic — 0x31564546 ("FEV1")
-0x04    4     u32       version — 0x00004000
+0x04    4     u32       version — 0x00400000
 0x08    8     u32[2]    checksums
 
 --- Manifest ---
@@ -100,80 +105,52 @@ Type  ID    Description
 0x13        Project name size
 ```
 
-## RIFF-wrapped FEV
+## RIFF-wrapped FEV (version 0x00450000)
 
-The RIFF variant (FMT version `0x00450000`) stores the same audio hierarchy as FEV1 but split across RIFF chunks, with several fields moved or re-encoded. `fev_parse_riff()` decodes it into the same `FevFile` (best-effort model) while preserving the raw container so `fev_write()` reproduces every byte.
+FMOD Designer 4.44 writes FEV version `0x00450000` as a RIFF container. It is **not** a different format: the FMOD 4.44 runtime reads FEV1 bodies and RIFF `LGCY` chunks with one loader (EventSystemI, `fmod_eventplayer.exe` 4.44.64 @ `004f7290`) that gates fields on the version. The two containers differ only in where the header lives and in the fields that loader gates between 1.10.64's `0x00400000` and `0x00450000`.
 
-### Container structure
+### Container
 
 ```
 RIFF "FEV " {
-  FMT   — 4-byte format/version word (0x00450000)
+  FMT   — u32 version
   LIST "PROJ" {
-    OBCT — object-count manifest: count(u32) + (type,value) pairs (== FEV1 manifest)
+    OBCT — manifest: count + (type, value) pairs, as in FEV1
     PROP — project name (u32-length-prefixed string)
-    LGCY — the "legacy" body: the whole FEV1 structure minus header/manifest/
-           project-name, re-encoded with the transforms below
-    EPRP — flat envelope-point-coordinate array (see below)
-    STRR — string reference table (names are u32 indices into this)
-    LANG — language list: count(u32) + count u32-prefixed names, padded
+    LGCY — two name-pool sizes, then the FEV1 body that follows the manifest
+    EPRP — envelope-point table: count + count x (position f32, value f32, curve u32)
+    STRR — string table: count + offsets[count] + NUL-terminated pool
+    LANG — language list: count + count u32-prefixed names, padded
   }
 }
 ```
 
-Chunks are word-aligned (odd-sized payloads get one trailing pad byte, not counted in the chunk size). Chunk ordering and padding are preserved verbatim.
+Chunks are word-aligned (an odd-sized payload gets one pad byte not counted in its size).
 
-### STRR string table
+### Version gates between 0x00400000 and 0x00450000
 
-```
-count(u32) + offsets[count](u32) + string pool (NUL-terminated strings)
-```
+| From | Field | Change |
+|------|-------|--------|
+| 0x410000 | event-group, event, parameter, sound-definition names | u32 index into STRR instead of an inline string |
+| 0x410000 | envelope points | u32 indices into EPRP instead of inline (position, value, curve) records |
+| 0x410000 | wavetable bank | u32 index into the bank list instead of the bank name |
+| 0x410000 | banks | a language count after the bank count; per bank, per language: checksum (8 bytes) + one u32 |
+| 0x410000 | sound-definition play mode | stored as a packed playlist word (`fev_play_mode_to_v41`) |
+| 0x440000 | event | `position_randomization_min` (u32) before the position randomization |
+| 0x440000 | sound-definition config | `position_randomization_min` (f32) before the position randomization |
+| 0x450000 | event | `auto_distance_filtering` (u32) and `distance_filter_centre_freq` (f32) before `event_flags` |
 
-Offsets are relative to the start of the pool (just past the offset table). In the RIFF LGCY body, **event-group names, event names, event-parameter names, and sound-definition names are u32 indices into STRR** rather than inline strings. Category names, bank names, and waveform filenames stay inline. The table (offsets + pool) is preserved verbatim and each element's original index is retained, so a rewrite emits the SAME index at each site (STRR may hold duplicate strings at distinct slots — indices are not re-derived from the string value).
+Everything else, including the envelope header (name, DSP index, flags, flags2, mapping, enabled), categories, sound instances, layers, parameters, reverbs and music data, is identical. `fev_parse` decodes every field and throws if LGCY is not consumed exactly; `fev_write` rebuilds every chunk from the model. All 31 RIFF files of the pre-release dump and all 42 FEV1 files of 1.10.64 round-trip byte-for-byte through the model.
 
-### EPRP envelope points
+### Downgrading to 1.10.64
 
-```
-count(u32) + count × (x:f32, y:f32, curve_shape:u32)
-```
+`fev_downgrade_to_v40` (`fev_convert.h`) turns a `0x00410000`-`0x00450000` file into a `0x00400000` FEV1 that 1.10.64's FMOD Ex 4.32.06 loads. It resolves STRR names, EPRP points and bank indices, maps the play mode back, picks one language's bank checksums, and recomputes the header name-pool sizes and manifest entries `0x1a`/`0x1f` the way Designer 4.32 does (`Project::writeBinary`, `fmod_designercl.exe` 4.32.09 @ `0044f32b`). Settings `0x00400000` has no field for (the 4.44 play modes, position randomization minimums, auto distance filtering, per-language checksum differences) make it throw unless `allow_lossy` is set, in which case each is listed in the report.
 
-A single flat array of every effect-envelope point's curve coordinates, in envelope-traversal order. `x` is the normalized position (0..1) and `y` the value; the LGCY body stores only the integer point *positions*, so the curve shape and (x, y) live here. Preserved verbatim; the reader also surfaces the coordinates onto `FevEffectEnvelopePoint::eprp_x` / `value` / `curve_shape` where the counts line up.
-
-### Per-language bank checksums
-
-RIFF banks replace FEV1's single `(ck0, ck1)` pair with a per-language array:
-
-```
-bank_count(u32), lang_count(u32) [present only if bank_count > 0],
-per bank: load_mode(u32), max_streams(s32),
-          lang_count × (ck0:u32, ck1:u32, unk:u32),
-          name (inline string)
-```
-
-`FevBank::lang_checksums` holds the full array; `fsb_checksum` mirrors language 0's `(ck0, ck1)` for the shared verify path.
-
-### LGCY vs FEV1 field differences (fully reverse-engineered from the corpus)
-
-The LGCY body follows the FEV1 layout with these additions/changes (all confirmed by full-consumption of the 31-file corpus; the reader applies them and the round-trip is verified byte-exact):
-
-| Record | FEV1 | RIFF LGCY |
-|--------|------|-----------|
-| project name | header, once | inline in LGCY **and** in PROP (both emitted) |
-| group / event / parameter / sound-def name | inline string | u32 STRR index |
-| bank checksums | 1 × (ck0, ck1) | lang_count × (ck0, ck1, unk) |
-| **event header** | — | +2 u32 between `event_flags` and speaker levels; +1 u32 after `threed_position_randomization`, before the layer list (all 0 in the corpus — version-gated 3D-rolloff words) |
-| **effect envelope** | ctrl, name, dsp, flags, flags2, count, points(pos,val,curve), mapping[4], enabled | ctrl, dsp, extra0, flags, extra1, count, positions(u32 each), tail0, tail1 (tail1 = enabled); no name / flags2 / mapping; point val/curve in EPRP |
-| **sound-def config** | 15 u32/f32 + 3 u16 | + 2 trailing u32 (0 in the corpus) |
-
-The `extra`/`tail` words and the event-header additions are version-gated fields introduced by the newer FEV revision; they are 0 across the entire corpus but are read, modeled (`riff_extra*` / `riff_tail*` fields), and re-emitted so nothing is guessed.
-
-### Round-trip design
-
-`fev_parse_riff()` captures each chunk's raw bytes (LGCY, EPRP, STRR, LANG, plus FMT/OBCT/PROP and chunk ordering) into `FevFile::riff`, then runs the semantic LGCY decode as a **best-effort** pass to populate the model. `fev_write()` emits the preserved LGCY/EPRP bytes verbatim and reconstructs OBCT/PROP/STRR/LANG and the RIFF framing — so round-trip fidelity never depends on the semantic decode being complete for every file (matching the raw-block preservation pattern used for FSB sample data and PSB payloads). Hand-built `FevFile`s with no preserved bytes (unit tests) fall back to re-serializing LGCY/EPRP from the model, which the RIFF element writers support.
+Verified: Designer 4.44.64 and Designer 4.32.09 builds of the same project (the Designer `examples` project) differ as RIFF/FEV1; downgrading the 4.44 build gives a file byte-identical to the 4.32 build. All 31 RIFF files of the pre-release dump downgrade with nothing lost, load in the 1.10.64 client's own `fmod_event.dll`/`fmodex.dll` (4.32.06, run under Wine), and every one of their 3,107 events instantiates with its sample data from the dump's FSBs.
 
 ## Version
 
-LU client FEV1 files use version `0x00004000` (stored at offset 0x04). The version field controls which fields are present during deserialization:
+LU client FEV1 files use version `0x00400000` (stored at offset 0x04). The version field controls which fields are present during deserialization:
 
 | Version threshold | Feature |
 |-------------------|---------|
@@ -183,12 +160,12 @@ LU client FEV1 files use version `0x00004000` (stored at offset 0x04). The versi
 | >= 0x00320000 | `waveform_names_pool_size` field present (header bytes 12-15) |
 | >= 0x00390000 | Extended envelope flags present |
 
-LU's version (0x00004000) exceeds all known thresholds, so all conditional fields are present.
+LU's version (0x00400000) exceeds all known thresholds, so all conditional fields are present.
 
 ## Key Details
 
 - Little-endian byte order
-- Magic: `0x31564546` ("FEV1"); version: `0x00004000`
+- Magic: `0x31564546` ("FEV1"); version: `0x00400000`
 - Also accepts RIFF-wrapped FEV (magic `0x46464952`)
 - Events are either simple (single layer) or complex (multiple layers with parameters)
 - Effect envelopes control DSP properties (volume, pitch, pan) over parameter ranges

@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 #include "fmod/fev/fev_reader.h"
 #include "fmod/fev/fev_writer.h"
+#include "fmod/fev/fev_convert.h"
 
+#include <bit>
 #include <cstring>
 #include <vector>
 
@@ -69,7 +71,7 @@ public:
 
     // Write the version
     void write_version() {
-        write_u32(0x00004000);
+        write_u32(0x00400000);
     }
 
     // Write a 4-char chunk tag
@@ -198,9 +200,24 @@ std::vector<uint8_t> build_minimal_fev() {
     b.write_f32(1.0f);   // threed_pan_level
     b.write_u32(0);      // threed_position_randomization
 
-    // Simple event layer (no layer header, just counts + instances/envelopes)
-    b.write_u16(0);      // sound_instance_count
-    b.write_u16(0);      // effect_envelope_count
+    // Simple event body: one u32 word, then exactly one sound instance
+    b.write_u32(1);      // simple_event_word
+    b.write_u16(0);      // sound_definition_index
+    b.write_f32(0.0f);   // start_position
+    b.write_f32(0.0f);   // length
+    b.write_u32(0);      // start_mode
+    b.write_u16(0);      // loop_mode
+    b.write_u16(0);      // autopitch_parameter
+    b.write_s32(-1);     // loop_count
+    b.write_u32(0);      // autopitch_enabled
+    b.write_f32(0.0f);   // autopitch_reference
+    b.write_f32(0.0f);   // autopitch_at_min
+    b.write_f32(0.0f);   // fine_tune
+    b.write_f32(1.0f);   // volume
+    b.write_f32(0.0f);   // volume_randomization
+    b.write_f32(0.0f);   // pitch
+    b.write_u32(0);      // fade_in_type
+    b.write_u32(0);      // fade_out_type
 
     // category_instance_count
     b.write_u32(0);
@@ -229,7 +246,7 @@ TEST(FEV, ParseMinimalFile) {
     auto fev = fev_parse(data);
 
     // Header
-    EXPECT_EQ(fev.version, 0x00004000u);
+    EXPECT_EQ(fev.version, 0x00400000u);
     EXPECT_EQ(fev.sound_def_names_pool_size, 0xAABBCCDDu);
     EXPECT_EQ(fev.waveform_names_pool_size, 0x11223344u);
 
@@ -291,7 +308,9 @@ TEST(FEV, ParseMinimalFile) {
 
     // Simple event has exactly 1 layer
     ASSERT_EQ(ev.layers.size(), 1u);
-    EXPECT_EQ(ev.layers[0].sound_instances.size(), 0u);
+    ASSERT_EQ(ev.layers[0].sound_instances.size(), 1u);
+    EXPECT_EQ(ev.simple_event_word, 1u);
+    EXPECT_EQ(ev.layers[0].sound_instances[0].loop_count, -1);
     EXPECT_EQ(ev.layers[0].effect_envelopes.size(), 0u);
 
     // Simple event has no parameters or user properties
@@ -559,7 +578,7 @@ TEST(FEV, SoundDefinitionWithWavetable) {
     // Wavetable params
     b.write_string("sound.wav");
     b.write_string("TestBank");
-    b.write_u32(0);    // percentage_locked
+    b.write_u32(0);    // bank_sample_index
     b.write_u32(5000); // length_ms
 
     // 0 reverb definitions
@@ -758,10 +777,10 @@ TEST(FEV, EffectEnvelopeFields) {
 
     // 2 envelope points
     b.write_u32(2);
-    b.write_u32(0);              // point 0: position
+    b.write_f32(0.0f);             // point 0: position
     b.write_f32(0.0f);           // value
     b.write_u32(2);              // curve_shape = linear
-    b.write_u32(1000);           // point 1: position
+    b.write_f32(1.0f);            // point 1: position
     b.write_f32(1.0f);           // value
     b.write_u32(4);              // curve_shape = log
 
@@ -789,20 +808,19 @@ TEST(FEV, EffectEnvelopeFields) {
     ASSERT_EQ(ev.layers[0].effect_envelopes.size(), 1u);
 
     const auto& env = ev.layers[0].effect_envelopes[0];
-    EXPECT_EQ(env.control_parameter_index, 2);
+    EXPECT_EQ(env.parent_envelope_index, 2);
     EXPECT_EQ(env.name, "Volume");
     EXPECT_EQ(env.dsp_effect_index, 3);
     EXPECT_EQ(env.envelope_flags, 0x04u);
     EXPECT_EQ(env.envelope_flags2, 0x01u);
     ASSERT_EQ(env.points.size(), 2u);
-    EXPECT_EQ(env.points[0].position, 0u);
+    EXPECT_FLOAT_EQ(env.points[0].position, 0.0f);
     EXPECT_FLOAT_EQ(env.points[0].value, 0.0f);
     EXPECT_EQ(env.points[0].curve_shape, FevCurveShape::LINEAR);
-    EXPECT_EQ(env.points[1].position, 1000u);
+    EXPECT_FLOAT_EQ(env.points[1].position, 1.0f);
     EXPECT_FLOAT_EQ(env.points[1].value, 1.0f);
     EXPECT_EQ(env.points[1].curve_shape, FevCurveShape::LOG);
-    EXPECT_EQ(env.mapping_data[0], 0x01);
-    EXPECT_EQ(env.mapping_data[3], 0x04);
+    EXPECT_EQ(env.control_parameter_index, 0x04030201);
     EXPECT_EQ(env.enabled, 1u);
 }
 
@@ -1011,9 +1029,10 @@ TEST(FEV, ReverbDefinitionFields) {
     b.write_f32(7.5f);           // env_size
     b.write_f32(1.0f);           // env_diffusion
     b.write_s32(0);              // room_lf_b
-    // 48-byte extended block: reflections_pan[3], reverb_pan[3],
-    // echo_time, echo_depth, modulation_time, modulation_depth,
-    // air_absorption_hf, lf_reference_ext
+    // Then, as the 1.10.64 runtime reads them: DecayLFRatio, ReflectionsPan[3],
+    // ReverbPan[3], EchoTime, EchoDepth, ModulationTime, ModulationDepth,
+    // AirAbsorptionHF, LFReference again.
+    b.write_f32(0.9f);           // decay_lf_ratio
     b.write_f32(1.0f); b.write_f32(0.0f); b.write_f32(0.0f); // reflections_pan
     b.write_f32(0.0f); b.write_f32(1.0f); b.write_f32(0.0f); // reverb_pan
     b.write_f32(0.25f);          // echo_time
@@ -1021,7 +1040,6 @@ TEST(FEV, ReverbDefinitionFields) {
     b.write_f32(0.1f);           // modulation_time
     b.write_f32(0.2f);           // modulation_depth
     b.write_f32(-3.0f);          // air_absorption_hf
-    b.write_f32(0.0f);           // lf_reference_ext
     b.write_f32(250.0f);         // lf_reference_b
     b.write_u32(0x33F);          // flags
 
@@ -1048,6 +1066,7 @@ TEST(FEV, ReverbDefinitionFields) {
     EXPECT_FLOAT_EQ(rv.env_size, 7.5f);
     EXPECT_FLOAT_EQ(rv.env_diffusion, 1.0f);
     EXPECT_EQ(rv.room_lf_b, 0);
+    EXPECT_FLOAT_EQ(rv.decay_lf_ratio, 0.9f);
     EXPECT_FLOAT_EQ(rv.reflections_pan[0], 1.0f);
     EXPECT_FLOAT_EQ(rv.reflections_pan[1], 0.0f);
     EXPECT_FLOAT_EQ(rv.reverb_pan[1], 1.0f);
@@ -1159,10 +1178,10 @@ TEST(FEV, EventParameterWithExtraData) {
     EXPECT_FLOAT_EQ(param.maximum_value, 100.0f);
     EXPECT_TRUE(param.flags.primary);
     EXPECT_FLOAT_EQ(param.seek_speed, 10.0f);
-    EXPECT_EQ(param.unknown_value, 0u);
-    ASSERT_EQ(param.unknown_extra.size(), 2u);
-    EXPECT_EQ(param.unknown_extra[0], 42u);
-    EXPECT_EQ(param.unknown_extra[1], 99u);
+    EXPECT_EQ(param.envelope_count, 0u);
+    ASSERT_EQ(param.sustain_points.size(), 2u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(param.sustain_points[0]), 42u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(param.sustain_points[1]), 99u);
 }
 
 TEST(FEV, BankLoadModes) {
@@ -1403,8 +1422,8 @@ TEST(FEV, WriteRoundTripsSmpmSampleMap) {
     ASSERT_EQ(fev.music_data.items.size(), 1u);
     auto& smpm = std::get<FevMdSmpm>(fev.music_data.items[0].chunks[0].body);
     ASSERT_EQ(smpm.entries.size(), 2u);
-    EXPECT_EQ(smpm.entries[0].a, 110u);
-    EXPECT_EQ(smpm.entries[1].c, 41u);
+    EXPECT_EQ(smpm.entries[0].segment_id, 110u);
+    EXPECT_EQ(smpm.entries[1].name_index, 41u);
     auto out = fev_write(fev);
     EXPECT_EQ(out, data);
 }
@@ -1446,12 +1465,14 @@ void put_fev_string(std::vector<uint8_t>& v, const std::string& s) {
 // Build a minimal but structurally complete RIFF FEV:
 //   one bank, a "master" root category, one event group (STRR-indexed name)
 //   holding one complex event (STRR-indexed name) with a single layer carrying
-//   one effect envelope (2 points), plus the matching EPRP records. Exercises
-//   every RIFF-specific transform: STRR indices, per-language bank checksums,
-//   the +3 event-header extra words, and the 5+tail envelope layout.
-std::vector<uint8_t> build_minimal_riff_fev() {
-    // STRR pool: index 0 = "" , 1 = "Root", 2 = "Waterfall".
-    std::vector<std::string> strings = {"", "Root", "Waterfall"};
+//   one effect envelope (2 points, as EPRP indices), one sound-definition config
+//   and one sound definition with a wavetable. Exercises every version gate
+//   between 0x400000 and 0x450000: STRR names, EPRP point indices, per-language
+//   bank checksums, the wavetable bank index, the packed play mode, the 0x440000
+//   position_randomization_min fields and the 0x450000 auto distance filtering.
+std::vector<uint8_t> build_minimal_riff_fev(uint32_t auto_distance_filtering = 0) {
+    // STRR pool: index 0 = "" , 1 = "Root", 2 = "Waterfall", 3 = "Splash".
+    std::vector<std::string> strings = {"", "Root", "Waterfall", "Splash"};
     std::vector<uint8_t> pool;
     std::vector<uint32_t> offsets;
     for (const auto& s : strings) {
@@ -1517,16 +1538,18 @@ std::vector<uint8_t> build_minimal_riff_fev() {
     put_u32(lgcy, 10000);       // steal_priority
     put_u32(lgcy, 0x10000804);  // 3d flags
     put_f32(lgcy, 0.0f); put_f32(lgcy, 400.0f); // 3d min/max
-    put_u32(lgcy, 0);           // event flags
-    put_u32(lgcy, 0); put_u32(lgcy, 0); // RIFF: 2 extra after event_flags
+    put_u32(lgcy, auto_distance_filtering); // v>=0x450000: auto_distance_filtering
+    put_f32(lgcy, 1500.0f);     // v>=0x450000: distance_filter_centre_freq
+    put_u32(lgcy, 0x00080000);  // event flags
     for (int i = 0; i < 8; ++i) put_f32(lgcy, i < 2 ? 1.0f : 0.0f); // speakers
     put_f32(lgcy, 360.0f); put_f32(lgcy, 360.0f); put_f32(lgcy, 1.0f); // cone
     put_u32(lgcy, 1);           // max_playbacks_behavior
     put_f32(lgcy, 1.0f); put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f); // dopp,rdry,rwet,spread
     lgcy.push_back(0); lgcy.push_back(0); lgcy.push_back(0); lgcy.push_back(0); // fade in
     lgcy.push_back(0); lgcy.push_back(0); lgcy.push_back(0); lgcy.push_back(0); // fade out
-    put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f); put_f32(lgcy, 1.0f); put_u32(lgcy, 0); // spawn,spawnrand,pan,posrand
-    put_u32(lgcy, 0);           // RIFF: 1 extra before layers
+    put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f); put_f32(lgcy, 1.0f); // spawn,spawnrand,pan
+    put_u32(lgcy, 0);           // v>=0x440000: position_randomization_min
+    put_u32(lgcy, 0);           // position randomization (max)
     put_u32(lgcy, 1);           // layer_count
     // Layer: flags(2), priority(s16), control(s16), sic(u16), eec(u16).
     lgcy.push_back(0); lgcy.push_back(0);   // layer flags
@@ -1534,33 +1557,51 @@ std::vector<uint8_t> build_minimal_riff_fev() {
     lgcy.push_back(0); lgcy.push_back(0);   // control param 0
     lgcy.push_back(0); lgcy.push_back(0);   // sic = 0
     lgcy.push_back(1); lgcy.push_back(0);   // eec = 1
-    // Envelope: ctrl,dsp,extra,flags,extra,pc,positions[2],tail0,tail1.
+    // Envelope: ctrl, name, dsp, flags, flags2, point count, EPRP indices, mapping, enabled.
     put_u32(lgcy, 0xFFFFFFFF);  // ctrl = -1
+    put_fev_string(lgcy, "");   // name
     put_u32(lgcy, 0);           // dsp
-    put_u32(lgcy, 0);           // extra0
     put_u32(lgcy, 0x2004);      // flags
-    put_u32(lgcy, 0);           // extra1
+    put_u32(lgcy, 0);           // flags2
     put_u32(lgcy, 2);           // point_count
-    put_u32(lgcy, 0);           // position 0
-    put_u32(lgcy, 1);           // position 1
-    put_u32(lgcy, 0);           // tail0
-    put_u32(lgcy, 1);           // tail1 (enabled)
+    put_u32(lgcy, 1);           // EPRP index (points may be shared and in any order)
+    put_u32(lgcy, 0);           // EPRP index
+    put_u32(lgcy, 1);           // mapping bytes
+    put_u32(lgcy, 1);           // enabled
     // Parameters: 0. User properties: 0.
     put_u32(lgcy, 0);           // param_count
     put_u32(lgcy, 0);           // user_property_count
     put_u32(lgcy, 0);           // category_instance_count
     put_fev_string(lgcy, "");   // category name
-    // Sound def configs, sound defs, reverbs: all 0.
-    put_u32(lgcy, 0);
-    put_u32(lgcy, 0);
-    put_u32(lgcy, 0);
+    // One sound-definition config.
+    put_u32(lgcy, 1);
+    put_u32(lgcy, 9);           // play mode, packed: sequential
+    put_u32(lgcy, 0); put_u32(lgcy, 0); put_u32(lgcy, 1); // spawn min/max, max spawned
+    put_f32(lgcy, 1.0f); put_u32(lgcy, 0); put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f);
+    put_f32(lgcy, 0.0f); put_u32(lgcy, 0); put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f); put_f32(lgcy, 0.0f);
+    put_u32(lgcy, 0);           // pitch randomization behavior
+    put_f32(lgcy, 0.0f);        // v>=0x440000: position_randomization_min
+    put_f32(lgcy, 0.0f);        // position randomization (max)
+    lgcy.insert(lgcy.end(), {0, 0, 0, 0, 1, 0}); // trigger delay min/max, spawn count
+    // One sound definition: STRR name, config 0, one wavetable in bank 0.
+    put_u32(lgcy, 1);
+    put_u32(lgcy, 3);           // name STRR index -> "Splash"
+    put_u32(lgcy, 0);           // config index
+    put_u32(lgcy, 1);           // waveform count
+    put_u32(lgcy, 0);           // wavetable
+    put_u32(lgcy, 100);         // weight
+    put_fev_string(lgcy, "splash.wav");
+    put_u32(lgcy, 0);           // v>=0x410000: bank index
+    put_u32(lgcy, 0);           // percentage locked
+    put_u32(lgcy, 1000);        // length (ms)
+    put_u32(lgcy, 0);           // reverbs
     // No music data.
 
-    // EPRP: 2 point records (x,y,curve) matching the envelope's 2 points.
+    // EPRP: the point table (position, value, curve).
     std::vector<uint8_t> eprp;
     put_u32(eprp, 2);
-    put_f32(eprp, 0.0f); put_f32(eprp, 0.0f); put_u32(eprp, 2);
-    put_f32(eprp, 1.0f); put_f32(eprp, 1.0f); put_u32(eprp, 2);
+    put_f32(eprp, 1.0f); put_f32(eprp, 0.25f); put_u32(eprp, 2);
+    put_f32(eprp, 0.0f); put_f32(eprp, 1.0f); put_u32(eprp, 2);
 
     // Assemble PROJ body (chunk order: OBCT, PROP, LGCY, EPRP, STRR, LANG).
     std::vector<uint8_t> proj;
@@ -1610,21 +1651,91 @@ TEST(FevRiff, ParsesContainerAndModel) {
     EXPECT_EQ(ev.name, "Waterfall");
     EXPECT_EQ(ev.name_strr_index, 2);
 
-    // Envelope decoded with the RIFF layout (2 points), EPRP coords married on.
+    // The 0x450000 fields sit before event_flags.
+    EXPECT_EQ(fev.version, 0x00450000u);
+    EXPECT_FLOAT_EQ(ev.distance_filter_centre_freq, 1500.0f);
+    EXPECT_EQ(ev.event_flags.raw[2], 0x08);
+
+    // Envelope points come from EPRP by index.
     ASSERT_EQ(ev.layers.size(), 1u);
     ASSERT_EQ(ev.layers[0].effect_envelopes.size(), 1u);
     const auto& env = ev.layers[0].effect_envelopes[0];
     EXPECT_EQ(env.envelope_flags, 0x2004u);
     ASSERT_EQ(env.points.size(), 2u);
-    EXPECT_FLOAT_EQ(env.points[1].eprp_x, 1.0f);
-    EXPECT_FLOAT_EQ(env.points[1].value, 1.0f);
+    EXPECT_EQ(env.point_indices, (std::vector<uint32_t>{1, 0}));
+    EXPECT_FLOAT_EQ(env.points[0].position, 0.0f);
+    EXPECT_FLOAT_EQ(env.points[0].value, 1.0f);
+    EXPECT_FLOAT_EQ(env.points[1].position, 1.0f);
+    EXPECT_EQ(env.control_parameter_index, 1);
+    EXPECT_EQ(env.enabled, 1u);
 
-    // Raw container pieces preserved.
+    // Sound definition: STRR name, bank by index.
+    ASSERT_EQ(fev.sound_definitions.size(), 1u);
+    EXPECT_EQ(fev.sound_definitions[0].name, "Splash");
+    const auto& wp = std::get<FevWavetableParams>(fev.sound_definitions[0].waveforms[0].params);
+    EXPECT_EQ(wp.bank_index, 0);
+    EXPECT_EQ(wp.bank_name, "MiniBank");
+    EXPECT_EQ(static_cast<uint32_t>(fev.sound_definition_configs[0].play_mode), 9u);
+
     EXPECT_EQ(fev.riff.lang_count, 1u);
-    ASSERT_EQ(fev.riff.strr_strings.size(), 3u);
+    ASSERT_EQ(fev.riff.strr_strings.size(), 4u);
     EXPECT_EQ(fev.riff.strr_strings[2], "Waterfall");
-    EXPECT_FALSE(fev.riff.lgcy_bytes.empty());
-    EXPECT_FALSE(fev.riff.eprp_bytes.empty());
+}
+
+TEST(FevRiff, BadStrrIndexThrows) {
+    auto data = build_minimal_riff_fev();
+    // Point a name at an STRR slot that does not exist: the reader must refuse it.
+    auto fev = fev_parse(data);
+    fev.event_groups[0].name_strr_index = 99;
+    EXPECT_THROW(fev_parse(fev_write(fev)), FevError);
+}
+
+TEST(FevDowngrade, ProducesVersion40Fev1) {
+    auto riff = fev_parse(build_minimal_riff_fev());
+    FevDowngradeReport rep;
+    auto v40 = fev_downgrade_to_v40(riff, {}, &rep);
+    EXPECT_TRUE(rep.lossy.empty());
+    auto bytes = fev_write(v40);
+    ASSERT_EQ(std::string(bytes.begin(), bytes.begin() + 4), "FEV1");
+    auto back = fev_parse(bytes);
+    EXPECT_FALSE(back.is_riff);
+    EXPECT_EQ(back.version, 0x00400000u);
+    EXPECT_EQ(back.event_groups[0].name, "Root");
+    EXPECT_EQ(back.event_groups[0].events[0].name, "Waterfall");
+    const auto& env = back.event_groups[0].events[0].layers[0].effect_envelopes[0];
+    ASSERT_EQ(env.points.size(), 2u);
+    EXPECT_FLOAT_EQ(env.points[0].value, 1.0f);   // copied in from EPRP, in envelope order
+    EXPECT_FLOAT_EQ(env.points[1].value, 0.25f);
+    EXPECT_EQ(back.sound_definition_configs[0].play_mode, FevPlayMode::SEQUENTIAL);
+    EXPECT_EQ(std::get<FevWavetableParams>(back.sound_definitions[0].waveforms[0].params).bank_name,
+              "MiniBank");
+    EXPECT_EQ(back.banks[0].fsb_checksum[0], 0xAABBCCDDu);
+    // Name pools as Designer 4.32 sizes them: align4("Splash"+NUL) + 24 / 32 per waveform.
+    EXPECT_EQ(back.sound_def_names_pool_size, 8u + 24u);
+    EXPECT_EQ(back.waveform_names_pool_size, 8u + 32u);
+    EXPECT_EQ(fev_write(back), bytes);
+}
+
+TEST(FevDowngrade, RefusesSettingsVersion40CannotHold) {
+    auto riff = fev_parse(build_minimal_riff_fev(/*auto_distance_filtering=*/1));
+    EXPECT_THROW(fev_downgrade_to_v40(riff), FevError);
+    FevDowngradeOptions opt;
+    opt.allow_lossy = true;
+    FevDowngradeReport rep;
+    auto v40 = fev_downgrade_to_v40(riff, opt, &rep);
+    ASSERT_EQ(rep.lossy.size(), 1u);
+    EXPECT_NE(rep.lossy[0].find("auto distance filtering"), std::string::npos);
+    EXPECT_EQ(v40.event_groups[0].events[0].auto_distance_filtering, 0u);
+}
+
+TEST(FevDowngrade, PlayModeMappingMatchesTheRuntime) {
+    for (uint32_t m = 0; m < 8; ++m) {
+        FevPlayMode back;
+        ASSERT_TRUE(fev_play_mode_from_v41(fev_play_mode_to_v41(static_cast<FevPlayMode>(m)), back));
+        EXPECT_EQ(static_cast<uint32_t>(back), m);
+    }
+    FevPlayMode unused;
+    EXPECT_FALSE(fev_play_mode_from_v41(1, unused));
 }
 
 TEST(FevRiff, WriteRoundTripsByteExact) {
@@ -1636,8 +1747,7 @@ TEST(FevRiff, WriteRoundTripsByteExact) {
 
 TEST(FevRiff, StrrIndicesPreservedAcrossRoundTrip) {
     // The event group and event names are STRR indices 1 and 2; a byte-exact
-    // round-trip proves the writer re-emits the SAME indices (not re-derived
-    // strings), and the STRR table itself is reproduced verbatim.
+    // round-trip proves the writer re-emits the same indices and STRR table.
     auto data = build_minimal_riff_fev();
     auto fev = fev_parse(data);
     ASSERT_FALSE(fev.event_groups.empty());
