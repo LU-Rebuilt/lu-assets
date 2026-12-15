@@ -312,7 +312,42 @@ struct Writer {
         }
     }
 
+    // Designer 4.32 still writes sound definitions no event uses, but builds only
+    // the audio of used ones into the banks. Older Designers built it all, so a
+    // file only unused definitions play drops out and later samples move up.
+    void note_unused_audio() {
+        std::vector<bool> used(fev.sound_definitions.size(), false);
+        std::function<void(const std::vector<FevEventGroup>&)> walk = [&](const std::vector<FevEventGroup>& gs) {
+            for (const auto& g : gs) {
+                for (const auto& ev : g.events)
+                    for (const auto& l : ev.layers)
+                        for (const auto& si : l.sound_instances)
+                            if (si.sound_definition_index < used.size()) used[si.sound_definition_index] = true;
+                walk(g.subgroups);
+            }
+        };
+        walk(fev.event_groups);
+        std::set<std::string> played;
+        for (size_t i = 0; i < used.size(); ++i)
+            if (used[i])
+                for (const auto& wf : fev.sound_definitions[i].waveforms)
+                    if (const auto* wp = std::get_if<FevWavetableParams>(&wf.params)) played.insert(wp->filename);
+        size_t dropped = 0;
+        std::set<std::string> seen;
+        for (size_t i = 0; i < used.size(); ++i)
+            if (!used[i])
+                for (const auto& wf : fev.sound_definitions[i].waveforms)
+                    if (const auto* wp = std::get_if<FevWavetableParams>(&wf.params);
+                        wp && !played.count(wp->filename) && seen.insert(wp->filename).second)
+                        ++dropped;
+        if (dropped) {
+            note(std::to_string(dropped) + " waveform(s) are played only by sound definitions no event uses; "
+                 "Designer 4.32 leaves them out of the banks, so later bank sample indices shift");
+        }
+    }
+
     void sounddefs() {
+        note_unused_audio();
         name_sounddefs();
         Folder root;
         for (size_t i = 0; i < fev.sound_definitions.size(); ++i) {
