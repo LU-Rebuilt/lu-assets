@@ -115,6 +115,23 @@ std::vector<uint8_t> fsb_encrypt(std::span<const uint8_t> decrypted_data, std::s
     return out;
 }
 
+std::vector<uint8_t> fsb_write_samples(const FsbFile& fsb, const std::vector<std::vector<uint8_t>>& samples) {
+    if (samples.size() != fsb.samples.size()) throw FsbError("FSB write: one audio buffer per sample is needed");
+    std::vector<uint8_t> audio;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        if (samples[i].size() != fsb.samples[i].compressed_size)
+            throw FsbError("FSB write: sample " + std::to_string(i) + " audio is not compressed_size bytes");
+        audio.insert(audio.end(), samples[i].begin(), samples[i].end());
+        audio.resize((audio.size() + 31) & ~size_t(31), 0);
+    }
+    if (audio.size() != fsb.data_size) throw FsbError("FSB write: the samples do not add up to data_size");
+    FsbFile copy = fsb;
+    copy.data_missing_bytes = 0;
+    std::vector<uint8_t> whole(fsb.data_offset, 0);
+    whole.insert(whole.end(), audio.begin(), audio.end());
+    return fsb_write(copy, whole);
+}
+
 std::string fsb_sample_name(std::string_view source_file) {
     size_t start = source_file.find_last_of("/\\");
     start = start == std::string_view::npos ? 0 : start + 1;

@@ -32,6 +32,13 @@ std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> orig
 std::vector<uint8_t> fsb_encrypt(std::span<const uint8_t> decrypted_data,
                                   std::string_view key = FSB_LU_KEY);
 
+// Serialize an FsbFile whose audio comes as one buffer per sample (each sample's
+// encoded bytes, as fsb_sample_data returns them): each is padded with zeros to a
+// multiple of 32 bytes, as Designer lays them out. compressed_size and data_size
+// must already agree with the buffers (checked). With the header fields as read and
+// the samples from fsb_sample_data, the output equals fsb_write's.
+std::vector<uint8_t> fsb_write_samples(const FsbFile& fsb, const std::vector<std::vector<uint8_t>>& samples);
+
 // The checksums FMOD Designer 4.32 writes into an FSB4 header, from its FSB
 // writer (fsbank_file.cpp in fmod_designercl.exe: FUN_00402840 builds the bank,
 // FUN_004039b0 the bank checksum, FUN_00403420 the header).

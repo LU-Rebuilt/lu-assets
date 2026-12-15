@@ -1766,3 +1766,13 @@ TEST(FevRiff, Fev1FilesRemainNonRiff) {
     auto out = fev_write(fev);
     EXPECT_EQ(out, data);
 }
+
+#include "fmod/fev/fev_source_path.h"
+
+TEST(FevSourcePath, AllThreeFormsMeetBelowAudioSource) {
+    EXPECT_EQ(fev_source_path("ambience/avant gardens/wind_1.wav"), "ambience/avant gardens/wind_1.wav");
+    EXPECT_EQ(fev_source_path("..\\..\\source\\pets\\bison\\a.wav"), "pets/bison/a.wav");
+    EXPECT_EQ(fev_source_path("Z:\\lwo\\3_working\\Audio\\Source\\ambience\\ninjago\\b.wav"), "ambience/ninjago/b.wav");
+    EXPECT_EQ(fev_source_path("D:\\elsewhere\\c.wav"), "");
+    EXPECT_EQ(fev_source_path("../other/c.wav"), "");
+}

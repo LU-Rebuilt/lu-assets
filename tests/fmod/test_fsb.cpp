@@ -607,3 +607,16 @@ TEST(FSB, HeaderMd5CoversSampleHeadersThenHeader) {
     fsb.bank_checksums = {7, 8};   // checksum fields do not feed the digest
     EXPECT_EQ(fsb_header_md5(fsb), Md5::of(input));
 }
+
+TEST(FSB, SourceFramesFromLoopEndOrLength) {
+    FsbSampleHeader s;
+    s.default_freq = 44100;
+    s.length_samples = 839808;   // whole MP2 frames
+    s.loop_end = 838999;         // the source's last frame
+    EXPECT_EQ(fsb_source_frames(s), 839000u);
+    EXPECT_EQ(fsb_source_frames(s, 19024), 839000u);   // 839000 frames = 19024 ms
+    // loop_end at the padded end, the FEV length shorter: the length decides.
+    s.length_samples = 124416;
+    s.loop_end = 124415;
+    EXPECT_EQ(fsb_source_frames(s, 2820), 124362u);
+}

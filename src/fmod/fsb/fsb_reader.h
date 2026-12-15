@@ -27,6 +27,26 @@ FsbFile fsb_parse(std::span<const uint8_t> data);
 std::span<const uint8_t> fsb_sample_data(const FsbFile& fsb, std::span<const uint8_t> decrypted,
                                          size_t index);
 
+// How many frames the source file of a sample had. The encoder pads a sample to
+// whole codec frames (length_samples), but Designer sets loop_end to the source's
+// last frame, so loop_end + 1 is the source length. In some banks loop_end is
+// length_samples - 1 while the FEV's waveform length (length_ms, the source's
+// length in whole milliseconds) is shorter; then the length comes from length_ms.
+// Pass length_ms when a FEV waveform plays the sample (0 otherwise: interactive
+// music, unreferenced samples). Checked on the 11,323 waveforms of the 1.10.64 FEVs.
+uint32_t fsb_source_frames(const FsbSampleHeader& sample, uint32_t length_ms = 0);
+
+// An MPEG sample's audio as standalone MPEG streams, one per channel pair. A
+// sample of one or two channels is one stream (its frames back to back). A sample
+// of more channels holds one stream per pair, their frames alternating (pair 0,
+// pair 1, ..., pair 0, ...) and each frame padded with zeros to a multiple of 16
+// bytes (seen on the 4- and 6-channel samples of pre-release clients). Trailing zero
+// padding is dropped. Throws FsbError on data that is not whole frames.
+std::vector<std::vector<uint8_t>> fsb_mpeg_streams(std::span<const uint8_t> sample_data, uint16_t channels);
+
+// The size of the MPEG audio frame whose header starts data[at], or 0 if none does.
+size_t fsb_mpeg_frame_size(std::span<const uint8_t> data, size_t at);
+
 // The first MPEG audio frame header of an MPEG sample (FSB sample mode bit 0x200):
 // layer (1-3) and bitrate in kbit/s. Returns false if the data starts with no frame.
 struct FsbMpegInfo { int layer = 0; int bitrate_kbps = 0; int version = 0; };

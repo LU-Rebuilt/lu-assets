@@ -45,6 +45,63 @@ std::span<const uint8_t> fsb_sample_data(const FsbFile& fsb, std::span<const uin
     return decrypted.subspan(offset, size);
 }
 
+size_t fsb_mpeg_frame_size(std::span<const uint8_t> d, size_t at) {
+    if (at + 4 > d.size() || d[at] != 0xFF || (d[at + 1] & 0xE0) != 0xE0) return 0;
+    const int version = (d[at + 1] >> 3) & 3;   // 3 MPEG-1, 2 MPEG-2, 0 MPEG-2.5
+    const int layer = 4 - ((d[at + 1] >> 1) & 3);
+    const int bi = d[at + 2] >> 4, si = (d[at + 2] >> 2) & 3, pad = (d[at + 2] >> 1) & 1;
+    if (version == 1 || layer == 4 || bi == 0 || bi == 15 || si == 3) return 0;
+    static const int rates[2][3][16] = {
+        {{0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0},
+         {0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0},
+         {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}},
+        {{0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0},
+         {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0},
+         {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}}};
+    static const int srs[4][3] = {{11025, 12000, 8000}, {0, 0, 0}, {22050, 24000, 16000}, {44100, 48000, 32000}};
+    const int kbps = rates[version == 3 ? 0 : 1][layer - 1][bi];
+    const int sr = srs[version][si];
+    if (layer == 1) return static_cast<size_t>((12 * kbps * 1000 / sr + pad) * 4);
+    if (layer == 2 || version == 3) return static_cast<size_t>(144 * kbps * 1000 / sr + pad);
+    return static_cast<size_t>(72 * kbps * 1000 / sr + pad);
+}
+
+std::vector<std::vector<uint8_t>> fsb_mpeg_streams(std::span<const uint8_t> d, uint16_t channels) {
+    const size_t pairs = channels > 2 ? (channels + 1) / 2 : 1;
+    std::vector<std::vector<uint8_t>> out(pairs);
+    size_t at = 0, n = 0;
+    while (at < d.size()) {
+        size_t size = fsb_mpeg_frame_size(d, at);
+        if (!size) {
+            // Zero padding: to the next 16-byte boundary between frames, or the rest.
+            size_t next = pairs > 1 ? (at + 15) & ~size_t(15) : d.size();
+            if (next == at) next = d.size();
+            bool zeros = std::all_of(d.begin() + at, d.begin() + std::min(next, d.size()), [](uint8_t b) { return b == 0; });
+            if (!zeros) throw FsbError("FSB: MPEG sample has data that is not a frame at byte " + std::to_string(at));
+            at = next;
+            continue;
+        }
+        if (at + size > d.size()) throw FsbError("FSB: MPEG frame runs past the sample at byte " + std::to_string(at));
+        auto& s = out[n++ % pairs];
+        s.insert(s.end(), d.begin() + at, d.begin() + at + size);
+        at += size;
+    }
+    return out;
+}
+
+uint32_t fsb_source_frames(const FsbSampleHeader& s, uint32_t length_ms) {
+    uint32_t frames = s.loop_end + 1 <= s.length_samples && s.loop_end ? s.loop_end + 1 : s.length_samples;
+    if (length_ms && s.default_freq) {
+        // Designer stores the length in whole milliseconds (rounded down).
+        auto ms = static_cast<uint32_t>(uint64_t(frames) * 1000 / s.default_freq);
+        if (ms != length_ms) {
+            frames = static_cast<uint32_t>((uint64_t(length_ms) * s.default_freq + 999) / 1000);
+            if (frames > s.length_samples) frames = s.length_samples;
+        }
+    }
+    return frames;
+}
+
 bool fsb_mpeg_info(std::span<const uint8_t> d, FsbMpegInfo& out) {
     // kbit/s by [MPEG-1 ? 0 : 1][layer 1..3][index]
     static const int rates[2][3][16] = {
