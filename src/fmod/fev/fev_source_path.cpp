@@ -32,4 +32,31 @@ std::string fev_source_path(std::string_view name) {
     return p;
 }
 
+namespace {
+
+using SampleSet = std::set<std::pair<std::string, uint32_t>>;
+
+void modes_in(const FevFile& fev, const FevEventGroup& g, SampleSet& looped, SampleSet& oneshot) {
+    for (const auto& e : g.events)
+        for (const auto& l : e.layers)
+            for (const auto& si : l.sound_instances) {
+                if (si.sound_definition_index >= fev.sound_definitions.size()) continue;
+                // The low byte is the mode; 0x200 marks autopitch on the layer parameter.
+                bool loops = (static_cast<uint16_t>(si.loop_mode) & 0xff) != static_cast<uint16_t>(FevSoundLoopMode::ONESHOT);
+                for (const auto& wf : fev.sound_definitions[si.sound_definition_index].waveforms)
+                    if (const auto* wp = std::get_if<FevWavetableParams>(&wf.params))
+                        (loops ? looped : oneshot).insert({lower(wp->bank_name), wp->bank_sample_index});
+            }
+    for (const auto& sg : g.subgroups) modes_in(fev, sg, looped, oneshot);
+}
+
+} // namespace
+
+std::set<std::pair<std::string, uint32_t>> fev_looped_samples(const FevFile& fev) {
+    SampleSet looped, oneshot;
+    for (const auto& g : fev.event_groups) modes_in(fev, g, looped, oneshot);
+    for (const auto& s : oneshot) looped.erase(s);
+    return looped;
+}
+
 } // namespace lu::assets

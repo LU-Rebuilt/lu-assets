@@ -1,3 +1,4 @@
+#include <cmath>
 #include <gtest/gtest.h>
 #include "fmod/fsb/fsb_reader.h"
 #include "fmod/fsb/fsb_writer.h"
@@ -608,15 +609,49 @@ TEST(FSB, HeaderMd5CoversSampleHeadersThenHeader) {
     EXPECT_EQ(fsb_header_md5(fsb), Md5::of(input));
 }
 
-TEST(FSB, SourceFramesFromLoopEndOrLength) {
+TEST(FSB, SourceFromLoopPointsAndLength) {
+    // Values from fmod_designercl.exe 4.32.09 builds of a 141,700-frame 48 kHz WAV.
     FsbSampleHeader s;
+    s.mode = 0x200;   // MPEG
+    s.default_freq = 48000;
+    s.length_samples = 142848;   // padded to whole MP2 frames
+    // One-shot, no loop region: loop_end is the source's last frame.
+    s.loop_end = 141699;
+    auto a = fsb_source(s, 2952);
+    EXPECT_EQ(a.frames, 141700u);
+    EXPECT_FALSE(a.has_loop);
+    // One-shot with a region 115..141000: kept as it is; the length comes from length_ms.
+    s.loop_start = 115;
+    s.loop_end = 141000;
+    a = fsb_source(s, 2952);
+    EXPECT_TRUE(a.has_loop);
+    EXPECT_EQ(a.loop_start, 115u);
+    EXPECT_EQ(a.loop_end, 141000u);
+    EXPECT_GE(a.frames, 141697u);
+    EXPECT_LE(a.frames, 141743u);
+    // Looping, no region: 0..length_samples-1 whatever the source length.
+    s.loop_start = 0;
+    s.loop_end = 142847;
+    a = fsb_source(s, 2952, true);
+    EXPECT_EQ(a.frames, 141697u);
+    EXPECT_FALSE(a.has_loop);
+    // Same bank values with no looping sound known: the end can't be the source's.
+    a = fsb_source(s, 2952);
+    EXPECT_EQ(a.frames, 141697u);
+    EXPECT_FALSE(a.has_loop);
+    // Looping with a region (built as 115..141000 -> 116..142142): the source
+    // points found scale back to the bank's.
+    s.loop_start = 116;
+    s.loop_end = 142142;
+    a = fsb_source(s, 2952, true);
+    ASSERT_TRUE(a.has_loop);
+    EXPECT_EQ(std::llround(double(a.loop_start) * 142848 / a.frames), 116);
+    EXPECT_EQ(std::llround(double(a.loop_end) * 142848 / a.frames), 142142);
+    // Interactive music (no length_ms), one-shot: loop_end + 1.
     s.default_freq = 44100;
-    s.length_samples = 839808;   // whole MP2 frames
-    s.loop_end = 838999;         // the source's last frame
-    EXPECT_EQ(fsb_source_frames(s), 839000u);
-    EXPECT_EQ(fsb_source_frames(s, 19024), 839000u);   // 839000 frames = 19024 ms
-    // loop_end at the padded end, the FEV length shorter: the length decides.
-    s.length_samples = 124416;
-    s.loop_end = 124415;
-    EXPECT_EQ(fsb_source_frames(s, 2820), 124362u);
+    s.length_samples = 839808;
+    s.loop_start = 0;
+    s.loop_end = 838999;
+    EXPECT_EQ(fsb_source(s).frames, 839000u);
+    EXPECT_EQ(fsb_source(s, 19024).frames, 839000u);
 }

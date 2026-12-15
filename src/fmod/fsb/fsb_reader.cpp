@@ -2,6 +2,7 @@
 #include "common/binary_reader/binary_reader.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace lu::assets {
@@ -89,17 +90,57 @@ std::vector<std::vector<uint8_t>> fsb_mpeg_streams(std::span<const uint8_t> d, u
     return out;
 }
 
-uint32_t fsb_source_frames(const FsbSampleHeader& s, uint32_t length_ms) {
-    uint32_t frames = s.loop_end + 1 <= s.length_samples && s.loop_end ? s.loop_end + 1 : s.length_samples;
+FsbSource fsb_source(const FsbSampleHeader& s, uint32_t length_ms, bool looped) {
+    const uint64_t L = s.length_samples;
+    FsbSource out;
+    if (L == 0) return out;
+    // Frames the encoder may have padded: MPEG-1 layer II/III frames are 1152 samples,
+    // MPEG-2 layer III 576; other codecs keep the length.
+    uint64_t unit = 1;
+    if (s.mode & 0x200) unit = L % 1152 == 0 ? 1152 : L % 576 == 0 ? 576 : 1;
+    uint64_t lo = L - unit + 1, hi = L;
     if (length_ms && s.default_freq) {
-        // Designer stores the length in whole milliseconds (rounded down).
-        auto ms = static_cast<uint32_t>(uint64_t(frames) * 1000 / s.default_freq);
-        if (ms != length_ms) {
-            frames = static_cast<uint32_t>((uint64_t(length_ms) * s.default_freq + 999) / 1000);
-            if (frames > s.length_samples) frames = s.length_samples;
+        uint64_t f = s.default_freq;
+        uint64_t mlo = (uint64_t(length_ms) * f + 999) / 1000;
+        uint64_t mhi = ((uint64_t(length_ms) + 1) * f + 999) / 1000 - 1;
+        if (std::max(lo, mlo) <= std::min(hi, mhi)) {
+            lo = std::max(lo, mlo);
+            hi = std::min(hi, mhi);
         }
     }
-    return frames;
+    const uint64_t ls = s.loop_start, le = s.loop_end;
+    // A one-shot sample's loop end lies inside the source; one past it means the
+    // points were scaled after all (a looping sound plays it too).
+    if (le + 1 > hi) looped = true;
+    uint64_t F;
+    if (!looped) {
+        if (le + 1 >= lo) {
+            F = le + 1;
+        } else {
+            F = lo;
+            out.has_loop = true;
+        }
+        if (ls != 0) out.has_loop = true;
+        out.loop_start = static_cast<uint32_t>(ls);
+        out.loop_end = static_cast<uint32_t>(le);
+    } else {
+        F = length_ms ? lo : hi;
+        if (ls != 0 || le != L - 1) {
+            out.has_loop = true;
+            // The source points that scale to the bank's.
+            auto scaled = [&](uint64_t p) { return static_cast<uint64_t>(std::llround(double(p) * double(L) / double(F))); };
+            auto unscale = [&](uint64_t t) {
+                uint64_t p0 = t * F / L;
+                for (uint64_t p = p0 > 1 ? p0 - 1 : 0; p <= p0 + 2 && p < F; ++p)
+                    if (scaled(p) == t) return p;
+                return std::min(p0, F - 1);
+            };
+            out.loop_start = static_cast<uint32_t>(unscale(ls));
+            out.loop_end = static_cast<uint32_t>(unscale(le));
+        }
+    }
+    out.frames = static_cast<uint32_t>(F);
+    return out;
 }
 
 bool fsb_mpeg_info(std::span<const uint8_t> d, FsbMpegInfo& out) {

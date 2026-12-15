@@ -27,14 +27,29 @@ FsbFile fsb_parse(std::span<const uint8_t> data);
 std::span<const uint8_t> fsb_sample_data(const FsbFile& fsb, std::span<const uint8_t> decrypted,
                                          size_t index);
 
-// How many frames the source file of a sample had. The encoder pads a sample to
-// whole codec frames (length_samples), but Designer sets loop_end to the source's
-// last frame, so loop_end + 1 is the source length. In some banks loop_end is
-// length_samples - 1 while the FEV's waveform length (length_ms, the source's
-// length in whole milliseconds) is shorter; then the length comes from length_ms.
-// Pass length_ms when a FEV waveform plays the sample (0 otherwise: interactive
-// music, unreferenced samples). Checked on the 11,323 waveforms of the 1.10.64 FEVs.
-uint32_t fsb_source_frames(const FsbSampleHeader& sample, uint32_t length_ms = 0);
+// The source file a sample was built from, as far as the bank and FEV record it:
+// its length, and the loop region it marked (a WAV smpl loop), if any.
+struct FsbSource {
+    uint32_t frames = 0;
+    bool has_loop = false;
+    uint32_t loop_start = 0, loop_end = 0;   // source frames, end inclusive
+};
+
+// What Designer 4.32 did with the source (checked against fmod_designercl.exe 4.32.09):
+// - The encoder pads the audio to whole MPEG frames (1152 samples), so the source had
+//   between length_samples - 1151 and length_samples frames; length_ms, the FEV
+//   waveform's length in whole milliseconds (rounded down), narrows that further.
+// - A sample a one-shot sound plays keeps the source's loop points: its own loop
+//   region, or else 0 to the source's last frame. So loop_end + 1 is the source
+//   length when no region was marked.
+// - A sample a looping sound plays (loop mode 0 or 2) has its loop points scaled to
+//   the padded length: p * length_samples / frames, rounded; no region becomes 0 to
+//   length_samples - 1.
+// Where the bank and FEV leave the length open, the shortest consistent length is
+// used: every choice builds the same bank. `looped` says whether a looping sound
+// plays the sample; pass length_ms when a FEV waveform plays it (0 for interactive
+// music and unreferenced samples). Checked on the 10,506 samples of the 1.10.64 banks.
+FsbSource fsb_source(const FsbSampleHeader& sample, uint32_t length_ms = 0, bool looped = false);
 
 // An MPEG sample's audio as standalone MPEG streams, one per channel pair. A
 // sample of one or two channels is one stream (its frames back to back). A sample

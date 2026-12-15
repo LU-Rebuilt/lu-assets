@@ -8,8 +8,13 @@
 // pre-release client (.lst, "C:\_depot\LWO\3_working\Audio\Source\creatures\...")
 // show the root all three share: the "Audio\Source" folder.
 
+#include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+
+#include "fmod/fev/fev_types.h"
 
 namespace lu::assets {
 
@@ -17,5 +22,11 @@ namespace lu::assets {
 // or "" when the name does not place it there (an absolute path elsewhere, a
 // relative path climbing out of the project to anything but "source").
 std::string fev_source_path(std::string_view waveform_filename);
+
+// The bank samples only looping sounds play (sound instances with loop mode 0, loop
+// and cut off, or 2, loop and play to end; none one-shot), as (bank name lowercased,
+// sample index). Designer scales such a sample's loop points to its padded length
+// (see fsb_source); a sample any one-shot sound also plays keeps them.
+std::set<std::pair<std::string, uint32_t>> fev_looped_samples(const FevFile& fev);
 
 } // namespace lu::assets
