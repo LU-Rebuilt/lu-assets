@@ -10,7 +10,10 @@ Results:
 - FEVs from older clients (versions `0x3a0000`–`0x3f0000`) and the pre-release RIFF files (via `fev_downgrade_to_v40`) build into `0x400000` FEVs with the same content. The exceptions are what Designer 4.32 cannot express; those are listed in the `FdpWriteReport`:
   - a 3D event's max distance below its min distance, which 4.32 refuses to build;
   - 3D flags without a relative or rolloff bit;
-  - a sound-definition order that is not folder order.
+  - a sound-definition order that is not folder order;
+  - two sound definitions with the same path (the later one gets " (2)");
+  - bank sample indices, wherever the older Designer built a different set of samples or ordered them differently (see below).
+- Across the 0.179.12 client, a pre-release client and the 1.11 pre-release RIFF files, 178 FEVs: every one builds, and every remaining difference is one of the reported cases above.
 - Bank checksums are an MD5 of a file name and so always match the rebuilt FSB; they differ from an old FEV's only where that Designer computed them differently.
 
 ## How the mapping was found
@@ -39,7 +42,7 @@ Every FEV field is derived by Designer from some project setting. The mapping wa
 | envelope "enabled" word | `<mappingmethod>` |
 | parameter flags | `<primary>` 0x1; `<loopmode>` 0 → 0x2, 1 → 0x4, 2 → 0x8; `<keyoffonsilence>` 0x40 |
 | parameter envelope count | the number of the event's envelopes on that parameter **including ones disabled for PC** (`<_PC_enable>0`), which the build leaves out of the FEV; the writer adds disabled placeholder envelopes to keep the count |
-| wavetable bank sample index | the waveform's position in its bank's `<waveform>` list; files with identical audio share one sample |
+| wavetable bank sample index | the waveform's place in its bank in file path order (byte order, `\` read as `/`; not the order of the bank's `<waveform>` list); files with identical audio share one sample; only waveforms of sound definitions some event uses are built |
 | bank load mode | `<_PC_banktype>` Stream 0x80, DecompressedSample 0x100, Sample 0x200 |
 | empty music data (one `comp` item, nothing in it) | `<_PC_buildinteractivemusic>No</_PC_buildinteractivemusic>` (Yes adds a default `sett`) |
 | envelope `flags` high bits (Channel Mix channel, 0x30000 << 2k) | the envelope's `<flags>` |
@@ -47,6 +50,16 @@ Every FEV field is derived by Designer from some project setting. The mapping wa
 | user properties | `<userproperty>`: `name`, `guid`, `description`, and `data_int` / `data_float` / `data_string` |
 
 Settings that never reach the FEV (notes, colours, layer heights, mute/solo/lock state, speaker-pan UI, `pitch_units`, range units and spacing, `<percentagelocked>`, GUIDs of anything but events) get Designer's defaults or deterministic GUIDs.
+
+## Bank sample indices
+
+Designer 4.32 decides a bank's samples itself, so three things in an older Designer's FEV cannot be rebuilt as they are. `fdp_write` reports each one; all three only renumber the bank's samples, and the events play the same audio.
+
+- **Order.** 4.32 numbers a bank's samples in file path order. Every bank of the 1.10.64 and 0.179.12 FEVs is in that order; one older FEV (`0x3a0000`) is not, and its rebuild is sorted.
+- **Unused sound definitions.** 4.32 builds only the audio of sound definitions an event uses. Their waveforms are still in the FEV, with the bank index of some other sample. Older Designers built that audio too: such a FEV has a sample named after the file (an FSB sample name is the file name without extension, cut to 29 characters), which the rebuild drops.
+- **Unplayed files.** A bank list can hold files no sound definition plays. Older Designers built those too; 4.32 does not (checked by adding files to a bank list and building), so FSB samples nothing refers to drop out.
+
+Older FEVs keep no music file names (no `smpf`). The writer makes up a name that sorts where the file's sample sits: `<the named file before it, without extension>_sample_<index>.wav`, or `music\<bank>\sample_<index>.wav` when no named file comes first.
 
 ## Waveform paths
 

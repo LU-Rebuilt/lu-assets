@@ -64,8 +64,8 @@ struct FdpMusic {
     std::vector<FdpMusicSegment> segments;
     std::vector<FdpMusicTheme> themes;
     std::vector<FevMdScnd> scenes;
-    // Segment files the FEV has no name for (older FEVs store none); they are named
-    // "music\<bank>\sample_<index>.wav".
+    // Segment files the FEV has no name for (older FEVs store none); each is named
+    // so that it sorts where its sample sits in the bank (see fdp_music_model).
     size_t unnamed_files = 0;
 };
 

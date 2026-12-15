@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
+#include <map>
 
 namespace lu::assets {
 
@@ -176,15 +178,50 @@ FdpMusic fdp_music_model(const FevFile& fev) {
         }
         it->second->files[e.file_index] = file_names[e.name_index];
     }
-    // Older FEVs (no smpf) keep no music file names: name each file after the bank
-    // sample it was built into.
-    for (auto& s : m.segments)
+    // Older FEVs (no smpf) keep no music file names, so each gets one. Designer 4.32
+    // numbers a bank's samples in file path order (see fdp_writer.cpp,
+    // note_bank_order), so a made-up name must sort where its sample sits. A name
+    // derived from the named file just before it in the bank does (a sample a sound
+    // definition plays takes that waveform's name):
+    // "<that file without extension>_sample_<index>.wav", and
+    // "music\<bank>\sample_<index>.wav" when no named file comes first. Indices are
+    // zero-padded so that the made-up names sort among themselves.
+    std::map<std::string, std::map<uint32_t, std::string>> named;   // bank -> index -> file
+    for (const auto& sd : fev.sound_definitions)
+        for (const auto& wf : sd.waveforms)
+            if (const auto* wp = std::get_if<FevWavetableParams>(&wf.params))
+                named[wp->bank_name].emplace(wp->bank_sample_index, wp->filename);
+    for (const auto& s : m.segments)
         for (size_t i = 0; i < s.files.size(); ++i)
-            if (s.files[i].empty()) {
-                s.files[i] = "music\\" + s.samples[i].bank_name + "\\sample_" +
-                             std::to_string(s.samples[i].index) + ".wav";
-                ++m.unnamed_files;
+            if (!s.files[i].empty()) named[s.samples[i].bank_name].emplace(s.samples[i].index, s.files[i]);
+    std::map<std::string, std::map<uint32_t, std::string>> made;    // bank -> index -> made-up file
+    for (auto& s : m.segments)
+        for (size_t i = 0; i < s.files.size(); ++i) {
+            if (!s.files[i].empty()) continue;
+            const auto& smp = s.samples[i];
+            auto& mine = made[smp.bank_name];
+            if (auto it = mine.find(smp.index); it != mine.end()) {
+                s.files[i] = it->second;
+                continue;
             }
+            const auto& bank = named[smp.bank_name];
+            if (auto it = bank.find(smp.index); it != bank.end()) {   // a sound definition plays the same sample
+                s.files[i] = mine[smp.index] = it->second;
+                ++m.unnamed_files;
+                continue;
+            }
+            std::string index = std::to_string(smp.index);
+            index.insert(0, index.size() < 4 ? 4 - index.size() : 0, '0');
+            std::string stem = "music\\" + smp.bank_name + "\\";
+            if (auto it = bank.lower_bound(smp.index); it != bank.begin()) {
+                const std::string& prev = std::prev(it)->second;
+                const size_t dot = prev.find_last_of('.');
+                const size_t sep = prev.find_last_of("/\\");
+                stem = (dot != std::string::npos && (sep == std::string::npos || dot > sep) ? prev.substr(0, dot) : prev) + "_";
+            }
+            s.files[i] = mine[smp.index] = stem + "sample_" + index + ".wav";
+            ++m.unnamed_files;
+        }
     return m;
 }
 

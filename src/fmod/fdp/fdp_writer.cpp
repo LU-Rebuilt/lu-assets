@@ -312,9 +312,31 @@ struct Writer {
         }
     }
 
+    // Whether the bank's FSB sample at the waveform's index carries the waveform's
+    // file name (FSB names are the file name without extension, cut to 29 characters).
+    bool own_sample(const FevWavetableParams& wp) const {
+        auto it = opt.bank_samples.find(wp.bank_name);
+        if (it == opt.bank_samples.end() || wp.bank_sample_index >= it->second.size()) return false;
+        std::string stem = wp.filename;
+        if (size_t sep = stem.find_last_of("/\\"); sep != std::string::npos) stem.erase(0, sep + 1);
+        if (size_t dot = stem.find_last_of('.'); dot != std::string::npos) stem.erase(dot);
+        std::string name = it->second[wp.bank_sample_index].name;
+        stem = stem.substr(0, 29);
+        name = name.substr(0, 29);
+        auto low = [](std::string v) {
+            for (char& c : v) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            return v;
+        };
+        return !stem.empty() && low(stem) == low(name);
+    }
+
     // Designer 4.32 still writes sound definitions no event uses, but builds only
-    // the audio of used ones into the banks. Older Designers built it all, so a
-    // file only unused definitions play drops out and later samples move up.
+    // the audio of used ones into the banks (their waveforms keep a bank index of a
+    // sample that is not theirs; seen throughout the 1.10.64 FEVs). Older Designers
+    // built it all, so in a FEV of theirs a file only unused definitions play has
+    // its own FSB sample, which a rebuild drops, and later samples move up. Whether
+    // the sample is the file's own is told by its FSB name (the file name without
+    // extension, cut to 29 characters); without the bank's FSB it cannot be told.
     void note_unused_audio() {
         std::vector<bool> used(fev.sound_definitions.size(), false);
         std::function<void(const std::vector<FevEventGroup>&)> walk = [&](const std::vector<FevEventGroup>& gs) {
@@ -338,16 +360,70 @@ struct Writer {
             if (!used[i])
                 for (const auto& wf : fev.sound_definitions[i].waveforms)
                     if (const auto* wp = std::get_if<FevWavetableParams>(&wf.params);
-                        wp && !played.count(wp->filename) && seen.insert(wp->filename).second)
+                        wp && !played.count(wp->filename) && own_sample(*wp) && seen.insert(wp->filename).second)
                         ++dropped;
         if (dropped) {
             note(std::to_string(dropped) + " waveform(s) are played only by sound definitions no event uses; "
                  "Designer 4.32 leaves them out of the banks, so later bank sample indices shift");
         }
+        // FSB samples no sound definition and no music segment refers to: the project
+        // the FEV was built from listed files in a bank that nothing played, which an
+        // older Designer still built. Designer 4.32 leaves such files out (checked by
+        // adding them to a bank's list and building), so they cannot be kept.
+        size_t orphans = 0;
+        for (const auto& [bank, hdrs] : opt.bank_samples) {
+            std::vector<bool> ref(hdrs.size());
+            for (const auto& sd : fev.sound_definitions)
+                for (const auto& wf : sd.waveforms)
+                    if (const auto* wp = std::get_if<FevWavetableParams>(&wf.params);
+                        wp && wp->bank_name == bank && wp->bank_sample_index < ref.size())
+                        ref[wp->bank_sample_index] = true;
+            for (const auto& mf : music_files)
+                if (mf.bank_name == bank && mf.bank_sample_index < ref.size()) ref[mf.bank_sample_index] = true;
+            orphans += static_cast<size_t>(std::count(ref.begin(), ref.end(), false));
+        }
+        if (orphans) {
+            note(std::to_string(orphans) + " FSB sample(s) are not played by any sound definition or music "
+                 "segment; Designer 4.32 builds only what is played, so later bank sample indices shift");
+        }
+    }
+
+    // Designer 4.32 numbers a bank's samples in the byte order of their file paths,
+    // with '\\' read as '/', whatever the order of the bank's list: every bank of the
+    // 1.10.64 and 0.179.12 FEVs is in that order ("vehicles/car/..." before
+    // "vehicles/car2/..."), rebuilding a FEV whose bank is not (an older Designer's)
+    // sorts it, and made-up music file names under "music\\" sort among "music/" ones. A FEV in another order cannot be kept. Only samples
+    // that are their waveform's own count (an unused definition's waveform keeps an
+    // index that is not its own; see note_unused_audio).
+    void note_bank_order() {
+        std::map<std::string, std::map<uint32_t, std::string>> banks;   // bank -> index -> first path
+        auto add = [&](const std::string& bank, uint32_t index, std::string file) {
+            std::replace(file.begin(), file.end(), '\\', '/');
+            auto& at = banks[bank];
+            if (auto it = at.find(index); it == at.end() || file < it->second) at[index] = std::move(file);
+        };
+        for (const auto& sd : fev.sound_definitions)
+            for (const auto& wf : sd.waveforms)
+                if (const auto* wp = std::get_if<FevWavetableParams>(&wf.params);
+                    wp && (!opt.bank_samples.count(wp->bank_name) || own_sample(*wp)))
+                    add(wp->bank_name, wp->bank_sample_index, wp->filename);
+        for (const auto& mf : music_files) add(mf.bank_name, mf.bank_sample_index, mf.filename);
+        for (const auto& [bank, files] : banks) {
+            const std::string* last = nullptr;
+            for (const auto& [index, file] : files) {
+                if (last && file < *last) {
+                    note("bank " + bank + " is not in file path order; Designer 4.32 numbers a bank's samples in "
+                         "that order, so its bank sample indices change");
+                    break;
+                }
+                last = &file;
+            }
+        }
     }
 
     void sounddefs() {
         note_unused_audio();
+        note_bank_order();
         name_sounddefs();
         Folder root;
         for (size_t i = 0; i < fev.sound_definitions.size(); ++i) {
@@ -821,7 +897,7 @@ struct Writer {
         const auto& m = music;
         if (m.unnamed_files) {
             note("interactive music: the FEV keeps no names for its " + std::to_string(m.unnamed_files) +
-                 " music file(s); they are named music\\<bank>\\sample_<index>.wav");
+                 " music file(s); each is named after the bank sample it was built into");
         }
         auto next_id = [](uint32_t max_id) { return max_id + 1; };
 

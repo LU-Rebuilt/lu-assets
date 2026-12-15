@@ -174,6 +174,28 @@ TEST(FdpMusic, SharedFileTakesTheShortestSegmentLength) {
     EXPECT_FLOAT_EQ(files[1].length_seconds, 4.0f);   // also in the 4 s segment 2
 }
 
+TEST(FdpMusic, UnnamedFilesSortWhereTheirSamplesSit) {
+    // Older FEVs have no smpf: names are made up so that path order (Designer 4.32's
+    // bank order) keeps each sample's index.
+    FevFile fev = music_fev();
+    auto& comp = std::get<std::vector<FevMusicDataItem>>(fev.music_data.items[0].chunks[0].body);
+    auto& sgms = std::get<std::vector<FevMusicDataItem>>(comp[5].chunks[0].body);
+    sgms.pop_back();   // the smpf
+    FevSoundDefinition sd;
+    FevWaveform wf;
+    FevWavetableParams wp;
+    wp.filename = "music/Intro.wav";
+    wp.bank_name = "music_bank";
+    wp.bank_sample_index = 0;
+    wf.params = wp;
+    sd.waveforms.push_back(wf);
+    fev.sound_definitions.push_back(sd);
+    FdpMusic m = fdp_music_model(fev);
+    EXPECT_EQ(m.unnamed_files, 2u);
+    EXPECT_EQ(m.segments[0].files, (std::vector<std::string>{"music/Intro.wav", "music/Intro_sample_0001.wav"}));
+    EXPECT_EQ(m.segments[1].files, (std::vector<std::string>{"music/Intro_sample_0001.wav"}));
+}
+
 TEST(FdpMusic, BadSampleMapThrows) {
     FevFile fev = music_fev();
     auto& comp = std::get<std::vector<FevMusicDataItem>>(fev.music_data.items[0].chunks[0].body);
