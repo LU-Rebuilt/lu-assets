@@ -88,11 +88,9 @@ std::vector<uint8_t> terrain_write(const TerrainFile& terrain) {
         }
 
         // Scene map (RAWReadSceneMap) — mirrors the reader's three version bands.
-        if (terrain.version < 31) {
-            w.write_u8(chunk.scene_map_skip_byte);
-        } else if (terrain.version == 31) {
+        if (terrain.version < 32) {
             w.write_bytes(chunk.scene_map_full.data(), chunk.scene_map_full.size());
-        } else if (chunk.color_map_res > 0) {
+        } else {
             w.write_bytes(chunk.scene_map.data(), chunk.scene_map.size());
         }
 

@@ -71,11 +71,8 @@ struct LvlLightingInfo {
     float ambient[3]    = {};       // Ambient light color (RGB)
     float specular[3]   = {};       // Specular light color (RGB)
     float upper_hemi[3] = {};       // Upper hemisphere light color (RGB)
-    Vec3  position;                 // Main light source position (absent in v35/36 files)
-    // v35/36 only: the light is stored as two direction angles instead of a position
-    // (observed in early-build LUP maps; every other version has the vec3).
-    bool  has_light_angles = false;
-    float light_angles[2] = {0.0f, 0.0f};
+    Vec3  position;                 // Main light source position (a vec3 in every version;
+                                    // SceneLoader::ReadLightingInfo @ 0102f8f0)
 
     // version >= 39
     bool            has_draw_distances = false;
@@ -110,7 +107,8 @@ struct LvlSkydomeInfo {
     std::string ring_layer[4];      // Ring/cloud layer NIFs (0-3)
 };
 
-// Editor color palette (version >= 37).
+// Editor color palette (version >= 37, and in old unchunked files only when the
+// header's no_editor_settings byte is 0; SceneLoader::ReadEditorSettings @ 0101b090).
 struct LvlEditorColor { float r, g, b; };
 struct LvlEditorSettings {
     std::vector<LvlEditorColor> saved_colors;
@@ -118,6 +116,9 @@ struct LvlEditorSettings {
 
 // Top-level environment data (chunk 2000).
 struct LvlEnvironmentData {
+    // Chunked files only: false when the environment chunk's lighting offset is 0. The
+    // client then reads none of the three parts (EnvironmentChunk has no lighting).
+    bool             has_lighting = true;
     LvlLightingInfo  lighting;
     LvlSkydomeInfo   skydome;
     LvlEditorSettings editor;
@@ -126,24 +127,33 @@ struct LvlEnvironmentData {
 
 // ── Object (chunk 2001) ───────────────────────────────────────────────────────
 
-// A single render attribute on an object's render technique.
-// Each attr has a 64-byte name, a float count (always 4), an is_color flag,
-// and 4 float values. Verified from lu_formats/files/lvl.ksy render_attr type.
+// A single render attribute on an object's render technique, as
+// SceneLoader::ReadLvlObjectData @ 0103ba20 reads it: a 64-byte name, a u32, a byte
+// and SIXTEEN floats (ReadFloats with count 0x10 at 0x0103bced). lu_formats' lvl.ksy
+// has 4 floats here; the client reads 16 (its struct holds 4 and the rest overrun into
+// the next entry). No known file has a render technique, so the two have never been
+// told apart by data; this reader follows the client.
 struct LvlRenderAttr {
-    std::string name;           // Shader parameter name (64-byte null-terminated ASCII)
-    uint32_t    num_floats = 0; // Usually 4 — stored verbatim from file
-    bool        is_color   = false;
-    float       values[4]  = {};
+    std::string name;           // Shader parameter name (64-byte field, up to its first NUL)
+    std::vector<uint8_t> name_field; // the whole 64-byte field as stored
+    uint32_t    num_floats = 0; // stored verbatim; nothing in the client reads it
+    bool        is_color   = false;  // the byte after it; nothing in the client reads it
+    uint8_t     is_color_byte = 0;   // that byte as stored
+    float       values[16] = {};
 };
 
 // Render technique block attached to objects (version >= 7).
 // Verified from lu_formats/files/lvl.ksy render_technique type.
 struct LvlRenderTechnique {
-    std::string              name;  // Technique name (64-byte ASCII; only valid when attrs non-empty)
+    std::string              name;  // Technique name (64-byte field; only present when attrs non-empty)
+    std::vector<uint8_t>     name_field; // the whole 64-byte field as stored
     std::vector<LvlRenderAttr> attrs;
 };
 
 // Node type enum values from lu_formats/files/lvl.ksy node_type enum.
+// The reader keeps the u32 exactly as stored (any value, not only these). The client
+// itself (SceneLoader::ReadLvlObjectData @ 0103ba20) uses a stored value only when it
+// is 0..10 and treats anything else as 1 (Building); see lvl_client_node_type().
 enum class LvlNodeType : uint32_t {
     EnvironmentObj    = 0,
     Building          = 1,
@@ -166,19 +176,30 @@ enum class LvlNodeType : uint32_t {
 struct LvlObject {
     uint64_t    object_id  = 0;
     uint32_t    lot        = 0;             // LEGO Object Template ID
-    LvlNodeType node_type  = LvlNodeType::Building; // version >= 38 only
+    LvlNodeType node_type  = LvlNodeType::Building; // version >= 38 only; raw stored value
     uint32_t    glom_id    = 0;             // Agglomeration group ID (version >= 32)
     Vec3        position;
     Quat        rotation;                   // Stored as XYZW; file is WXYZ, converted
     float       scale      = 1.0f;
 
     // Config string: u32 char_count, then char_count × UTF-16LE chars.
-    // Decoded to ASCII and parsed as text LDF (key=type:value\n pairs).
+    // config_text is that string decoded losslessly to UTF-8 (WTF-8 for unpaired
+    // surrogates); config is config_text parsed the way the client parses it
+    // (ldf_parse_name_value). lvl_write writes config_text verbatim while it still
+    // parses to `config`, and rebuilds the text from `config` once `config` is edited.
+    std::string           config_text;
     std::vector<LdfEntry> config;           // Parsed LDF key-value config
 
     // Render technique (version >= 7, only when num_render_attrs > 0)
     LvlRenderTechnique render_technique;
 };
+
+// The node type the client actually uses for a stored value: 0..10 as stored, anything
+// else 1 (Building). SceneLoader::ReadLvlObjectData @ 0103ba20.
+inline LvlNodeType lvl_client_node_type(LvlNodeType stored) {
+    uint32_t v = static_cast<uint32_t>(stored);
+    return static_cast<int32_t>(v) >= 0 && v <= 10 ? stored : LvlNodeType::Building;
+}
 
 // ── Particles (chunk 2002) ────────────────────────────────────────────────────
 
@@ -186,59 +207,72 @@ struct LvlObject {
 // effect_names is a semicolon-separated list of PSB effect paths (u4_wstr).
 // config is an optional LDF config string (u4_wstr).
 // Verified from lu_formats/files/lvl.ksy particle type.
+// SceneLoader::LoadParticles @ 01048320.
 struct LvlParticle {
-    uint16_t    priority     = 0;   // Spawn priority (version >= 43)
+    int16_t     priority     = 0;   // Spawn priority (version >= 43); the client reads it as a signed short
     Vec3        position;
     Quat        rotation;           // File is WXYZ; stored as XYZW
-    std::string effect_names;       // ASCII-decoded PSB path(s), semicolon-separated
+    std::string effect_names;       // PSB path(s), ';'-separated, UTF-8 (lossless)
+    // version < 46: one u16 the client reads and ignores (0 in every known file).
+    uint16_t    unused_u16   = 0;
+    // version >= 46: the config string, UTF-8, and parsed (see LvlObject::config_text).
+    std::string config_text;
     std::vector<LdfEntry> config;   // Parsed LDF config (may be empty)
 };
 
 // ── Top-level file ─────────────────────────────────────────────────────────────
 
-// Old (pre-CHNK) files only: axis-less environment volume. The chunked format dropped
-// this section entirely; nothing equivalent exists in CHNK files. Two on-disk shapes,
-// keyed by the same has_revision_field boundary as the file header (see LvlFile):
-//   version >= 36 (retail): position + LDF config string (friction, interaction_distance,
-//                  soundFalloffFar, ...) as u32 char_count + UTF-16LE, same encoding as
-//                  object configs.
-//   version < 36 (leaked pre-release, 1 attested sample with non-empty blocks): position
-//                  + a fixed 260-WCHAR (520-byte) null-padded ambient-sound-name buffer —
-//                  no length prefix, no LDF key=type:value encoding, just a bare name
-//                  (e.g. "amb_birds_heavy_piratemap03"). 260 matches Win32 MAX_PATH,
-//                  suggesting this predates the switch to a generic LDF config string.
+// Old (pre-CHNK) files only: the sound section (SceneLoader::LoadSounds @ 0103c110,
+// version >= 5). The chunked format has no such section. Only an editor's load of the
+// client makes objects of these (LOT "HF sound", node type 11). Two on-disk shapes:
+//   version >= 35: position + a config string (u32 char_count + UTF-16LE), parsed like
+//                  an object's config.
+//   version < 35:  position + a fixed MAX_PATH (260 WCHAR, 520-byte) name buffer, which
+//                  the client stores as the sound's name (e.g. "amb_birds_heavy_piratemap03").
 struct LvlEnvBlock {
     Vec3 position;
-    std::vector<LdfEntry> config;       // version >= 36 only
-    std::string old_name;               // version < 36 only (fixed 260-WCHAR buffer)
+    std::string config_text;            // version >= 35 (UTF-8, lossless)
+    std::vector<LdfEntry> config;       // version >= 35, parsed from config_text
+    std::string old_name;               // version < 35: the name up to its first U+0000
+    // version < 35: the whole 520-byte buffer as stored, so bytes after the name's
+    // terminator survive a write; lvl_write uses it while it still decodes to old_name.
+    std::vector<uint8_t> old_name_buffer;
 };
 
 struct LvlFile {
     uint32_t version  = 0;          // From fib chunk (chunk 1000)
-    uint32_t revision = 0;          // Build revision from fib chunk
+    uint32_t revision = 0;          // Build revision from fib chunk (old format: version >= 37)
 
-    // Old pre-chunked container (no CHNK framing; shipped alongside chunked files even
-    // in 1.10.64). Layout: u16 version ×2, then lighting/skydome/editor(v>=37)/objects/
-    // env-blocks/particles laid out sequentially. Every RETAIL sample (versions 36-43,
-    // 616 files) has a u8 + u32 revision between the version pair and the lighting data.
-    // A small corpus of pre-release LEAKED files (versions 31-34, absent from every
-    // retail client tree) has a shorter header with no discoverable format-version
-    // pattern in any Ghidra-reachable binary (this predates any client build we have
-    // Ghidra RE access to) — confirmed empirically byte-for-byte, by parsing the fields
-    // that follow (ambient/specular/fog colors, world-space positions) and checking which
-    // header size produces sane values instead of denormalized-float garbage:
-    //   version == 31:        no old_unknown_byte, no revision (0 extra bytes)
-    //   version 32-35:        old_unknown_byte present (always 0 in every sample), but
-    //                         no revision field (1 extra byte, not 5) — only 32/33/34
-    //                         are attested in the corpus, no version-35 sample exists
-    //   version >= 36:        both fields present (5 extra bytes) — matches retail;
-    //                         every leaked sample at 36-40 also round-trips under this
-    //                         rule, so the boundary is exactly the retail/leak split
+    // Old pre-chunked container (no CHNK framing; the 1.10.64 client still reads it).
+    // Layout, as SceneLoader::ReadLvlHeader @ 010117d0 and LoadLvlFile @ 01048a90 read it:
+    //   u16 version, u16 (read and ignored; equal to version in every known file)
+    //   version >= 32: u8 no_editor_settings
+    //   version >= 37: u32 revision
+    //   lighting, skydome
+    //   version >= 37 and no_editor_settings == 0: editor settings
+    //   version >= 3:  objects
+    //   version >= 5:  sounds (old_env_blocks), then particles (before version 44 the
+    //                  particle section may be missing: the file just ends)
     bool old_format = false;
-    uint8_t old_unknown_byte = 0;   // header byte after the version pair; 0 in all files
-    bool has_old_unknown_byte = true;  // false only for the leaked version==31 samples
-    bool has_revision_field = true;    // false for leaked versions 31-33 (see above)
-    std::vector<LvlEnvBlock> old_env_blocks;
+    uint16_t old_second_version = 0;  // the header's second u16
+    uint8_t no_editor_settings = 0;   // version >= 32; non-zero: no editor settings follow
+    std::vector<LvlEnvBlock> old_env_blocks;  // the sound section (version >= 5)
+
+    // Old format only: a file that ends inside its object list. The client reads on past
+    // its buffer there; the readers that follow it (and this one) keep the objects read
+    // before the end and stop. objects_declared_count is the count the file gives;
+    // objects_truncated_tail holds the partial object's bytes so the file still
+    // round-trips. Any other short read throws LvlError.
+    bool objects_truncated = false;
+    uint32_t objects_declared_count = 0;
+    std::vector<uint8_t> objects_truncated_tail;
+
+    // The client stops reading particles at the first one whose effect-names string is
+    // empty (that particle is kept here, the rest are not read). particles_declared_count
+    // is the count the file gives, particles_unread_tail the bytes the client never
+    // reads, kept verbatim. Empty in every known file.
+    uint32_t particles_declared_count = 0;
+    std::vector<uint8_t> particles_unread_tail;
 
     LvlEnvironmentData environment;  // From chunk 2000 (may be empty/default)
     bool               has_environment = false;

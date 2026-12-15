@@ -384,7 +384,7 @@ TEST(LUZ, ParseVersion40) {
 
 TEST(LUZ, EmptyDataThrows) {
     std::vector<uint8_t> empty;
-    EXPECT_THROW(luz_parse(empty), std::out_of_range);
+    EXPECT_THROW(luz_parse(empty), LuzError);
 }
 
 // ── Round-trip (luz_write) and version-30 zone_name exception ─────────────────
@@ -404,16 +404,19 @@ TEST(LUZ, RoundTripV40ByteIdentical) {
     EXPECT_EQ(luz_write(luz), data);
 }
 
-TEST(LUZ, Version30ExceptionParsesZoneName) {
+TEST(LUZ, Version30TrailingZoneNameIsUnreadData) {
+    // The client reads zone names only after version 30: the editor's trailing name is
+    // kept as unread bytes, not as the zone name.
     auto data = build_v30_luz_with_zone_name("Gnarled_assetsMIKET");
     auto luz = luz_parse(data);
 
     EXPECT_EQ(luz.version, 30u);
     EXPECT_EQ(luz.raw_path, "Zone.raw");
-    EXPECT_TRUE(luz.has_zone_name);
-    EXPECT_EQ(luz.zone_name, "Gnarled_assetsMIKET");
+    EXPECT_FALSE(luz.has_zone_name);
+    EXPECT_TRUE(luz.zone_name.empty());
     EXPECT_FALSE(luz.has_zone_description);
-    EXPECT_TRUE(luz.zone_description.empty());
+    ASSERT_EQ(luz.unread_tail.size(), 1u + 19u);
+    EXPECT_EQ(luz.unread_tail[0], 19);
 }
 
 TEST(LUZ, Version30ExceptionRoundTripByteIdentical) {
@@ -454,16 +457,11 @@ TEST(LUZ, Version30TrailingBytesThatArentAStringThrows) {
     EXPECT_THROW(luz_parse(b.data), LuzError);
 }
 
-TEST(LUZ, JsonRoundTripPreservesZoneNamePresence) {
+TEST(LUZ, JsonRoundTripPreservesUnreadTail) {
     auto luz = luz_parse(build_v30_luz_with_zone_name("Gnarled_assetsMIKET"));
-    ASSERT_TRUE(luz.has_zone_name);
-
     nlohmann::json j = luz;
     auto restored = j.get<lu::assets::LuzFile>();
-
-    EXPECT_TRUE(restored.has_zone_name);
-    EXPECT_EQ(restored.zone_name, "Gnarled_assetsMIKET");
-    EXPECT_FALSE(restored.has_zone_description);
+    EXPECT_EQ(restored.unread_tail, luz.unread_tail);
     EXPECT_EQ(luz_write(restored), luz_write(luz));
 }
 
@@ -486,4 +484,101 @@ TEST(LUZ, JsonWithoutPresenceFlagsDefaultsFromVersion) {
     EXPECT_TRUE(restored.has_zone_name);
     EXPECT_TRUE(restored.has_zone_description);
     EXPECT_EQ(luz_write(restored), build_v40_luz());
+}
+
+// ── Client-accurate path versions and scenes ─────────────────────────────────
+
+namespace {
+// A version-35 zone (no spawn point, u8 scene count, 5-point transitions) holding `paths`.
+std::vector<uint8_t> build_v35_luz(const std::vector<uint8_t>& path_bytes, uint32_t num_paths) {
+    LuzBuilder b;
+    b.u32(35);
+    b.u32(1);          // world id
+    b.u8(0);           // scenes
+    b.u8(0);           // boundaries
+    b.str8("z.raw");
+    b.str8("name");
+    b.str8("desc");
+    b.u32(0);          // transitions
+    std::vector<uint8_t> chunk;
+    LuzBuilder c;
+    c.u32(1);          // path chunk version
+    c.u32(num_paths);
+    c.data.insert(c.data.end(), path_bytes.begin(), path_bytes.end());
+    b.u32(static_cast<uint32_t>(c.data.size()));
+    b.data.insert(b.data.end(), c.data.begin(), c.data.end());
+    return b.data;
+}
+} // namespace
+
+TEST(LUZ, PathVersion2TypeComesFromItsName) {
+    LuzBuilder p;
+    p.u32(2);                 // path version
+    p.wstr8("lift");
+    p.wstr8("platform");      // type name -> MovingPlatform
+    p.u32(0x11);              // flags
+    p.u32(1);                 // behavior (bounce)
+    p.u32(1);                 // one waypoint: platform block + config
+    p.f32(1); p.f32(2); p.f32(3);
+    p.quat(1, 0, 0, 0);
+    p.u8(1); p.f32(4); p.f32(5);
+    p.ldf({{"k", "0:v"}});
+    auto data = build_v35_luz(p.data, 1);
+    auto luz = luz_parse(data);
+    ASSERT_EQ(luz.paths.size(), 1u);
+    const auto& path = luz.paths[0];
+    EXPECT_EQ(path.path_type, LuzPathType::MovingPlatform);
+    EXPECT_EQ(path.flags, 0x11u);
+    EXPECT_EQ(path.behavior, LuzPathBehavior::Bounce);
+    ASSERT_EQ(path.waypoints.size(), 1u);
+    EXPECT_FLOAT_EQ(path.waypoints[0].platform_wait, 5.0f);
+    ASSERT_EQ(path.waypoints[0].config.size(), 1u);
+    EXPECT_EQ(luz_write(luz), data);
+}
+
+TEST(LUZ, PathVersion3CameraAndSpawnerHaveNoPathData) {
+    LuzBuilder p;
+    p.u32(3); p.wstr8("cam"); p.u32(3); p.u32(0); p.u32(0);  // camera: nothing before v4
+    p.u32(0);                                                // no waypoints
+    p.u32(3); p.wstr8("sp"); p.u32(4); p.u32(0); p.u32(0);   // spawner: nothing before v4
+    p.u32(0);
+    auto data = build_v35_luz(p.data, 2);
+    auto luz = luz_parse(data);
+    ASSERT_EQ(luz.paths.size(), 2u);
+    EXPECT_TRUE(luz.paths[0].camera.next_path.empty());
+    EXPECT_EQ(luz.paths[1].path_type, LuzPathType::Spawner);
+    EXPECT_EQ(luz_write(luz), data);
+}
+
+TEST(LUZ, PathVersion19IsRejected) {
+    LuzBuilder p;
+    p.u32(19); p.wstr8("x"); p.u32(0); p.u32(0); p.u32(0); p.u32(0);
+    EXPECT_THROW(luz_parse(build_v35_luz(p.data, 1)), LuzError);
+}
+
+TEST(LUZ, WideStringsAreLossless) {
+    LuzBuilder p;
+    p.u32(18);
+    // "é" and an unpaired surrogate, written as raw UTF-16 code units.
+    p.u8(2); p.data.push_back(0xE9); p.data.push_back(0x00); p.data.push_back(0x00); p.data.push_back(0xD8);
+    p.u32(0); p.u32(0); p.u32(0); p.u32(0);
+    auto data = build_v35_luz(p.data, 1);
+    auto luz = luz_parse(data);
+    EXPECT_EQ(luz.paths[0].name, "\xC3\xA9\xED\xA0\x80");
+    EXPECT_EQ(luz_write(luz), data);
+}
+
+TEST(LUZ, ScenesBeforeVersion30AreSceneTableIds) {
+    LuzBuilder b;
+    b.u32(25);
+    b.u32(1);          // world id
+    b.u8(2);           // two scenes: u32 ids only
+    b.u32(7); b.u32(9);
+    b.u8(0);           // boundaries
+    b.str8("z.raw");
+    auto luz = luz_parse(b.data);
+    ASSERT_EQ(luz.scenes.size(), 2u);
+    EXPECT_EQ(luz.scenes[1].id, 9u);
+    EXPECT_TRUE(luz.scenes[1].filename.empty());
+    EXPECT_EQ(luz_write(luz), b.data);
 }

@@ -71,13 +71,18 @@ Offset  Size  Type      Field
 
 --- Path Chunk (version >= 35) ---
   +0x00  4    u32       path_chunk_size
-  Per path:
+  +0x04  4    u32       path_chunk_version (the client rejects >= 2)
+  +0x08  4    u32       num_paths (the client rejects >= 10000)
+  Per path (LevelPath::FromBuffer @ 0108b150; path_version must be < 19):
   +0x00  4    u32       path_version
   +0x04  var  u1_wstr   name
-  +var   4    u32       path_type (see LuzPathType enum)
+  path_version < 3:  u1_wstr type_name ("platform" -> MovingPlatform, else NPC)
+  path_version >= 3: u32 path_type (see LuzPathType enum)
   +var   4    u32       flags
-  +var   4    u32       behavior (0=Loop, 1=Bounce, 2=Once)
-  ... type-specific path data and waypoints follow
+  +var   4    u32       behavior (0=Loop, 1=Bounce, 2=Once) — every path version
+  Type data: Property from path_version 3, Spawner and Camera from 4,
+  MovingPlatform from 13. Waypoints: below path_version 3 every waypoint is
+  the platform form (rotation, lock, speed, wait) followed by a config list.
 ```
 
 ### LuzPathType Enum
@@ -101,6 +106,7 @@ The LU client ships LUZ files in versions 30 through 41. The version field (u32 
 
 | Version threshold | Feature |
 |-------------------|---------|
+| < 30 | Each scene is only a u32 SceneTable id (no file name) |
 | > 30 | `zone_name` and `zone_description` strings present |
 | >= 32 | Transition data section present |
 | only v33 | Scene position, radius, and color fields (removed in later versions) |

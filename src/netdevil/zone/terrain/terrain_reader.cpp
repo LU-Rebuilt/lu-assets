@@ -2,244 +2,198 @@
 #include "common/binary_reader/binary_reader.h"
 
 #include <algorithm>
+#include <cstring>
+#include <string>
 
 namespace lu::assets {
+
+// Reads .raw terrain the way the 1.10.64 client does (legouniverse.exe):
+//   ReadNewTerrainFormat     @ 0103b920  (header)
+//   RAWReadChunk             @ 0103b770  (one chunk: the functions below, in order)
+//   RAWReadTextureIDs        @ 010108c0
+//   RAWReadHeightmap         @ 010143e0
+//   RAWReadColorandLightMaps @ 0102e3e0
+//   RAWReadTextureMap        @ 0103aaf0
+//   RAWReadFlairData         @ 0101af20
+//   RAWReadSceneMap          @ 01014200
+//   RAWReadMeshData          @ 01014010
+// No sanity caps and no early exits: every count is used as stored, and a read past the
+// end of the file throws TerrainError naming the chunk.
+static void parse_chunk(BinaryReader& r, uint16_t version, TerrainChunk& chunk) {
+    chunk.chunk_id = r.read_u32();
+    chunk.width    = r.read_u32();
+    chunk.height   = r.read_u32();
+    chunk.offset_x = r.read_f32();
+    chunk.offset_z = r.read_f32();
+
+    if (version < 32) chunk.shader_id = r.read_u32();
+    for (auto& id : chunk.texture_ids) id = r.read_u32();
+    chunk.scale = r.read_f32();
+
+    size_t hm_count = static_cast<size_t>(chunk.width) * chunk.height;
+    auto hm = r.read_bytes(hm_count * 4);
+    chunk.heightmap.resize(hm_count);
+    std::memcpy(chunk.heightmap.data(), hm.data(), hm.size());
+
+    // Colour map. version < 32: no resolution field; the client uses width - 1 (as a
+    // 32-bit int) and, when width > 0, reads width*width BGRA texels, keeping the inner
+    // (width-1)^2 swizzled to RGBA. version >= 32: u32 resolution, then res^2 RGBA texels
+    // (none when it is 0).
+    if (version < 32) {
+        chunk.color_map_res = chunk.width - 1;  // wraps to 0xFFFFFFFF for width 0, like the client's int
+        if (chunk.width > 0) {
+            size_t w = chunk.width;
+            auto raw = r.read_bytes(w * w * 4);
+            chunk.color_map_full.assign(raw.begin(), raw.end());
+            size_t res = w - 1;
+            chunk.color_map.resize(res * res * 4);
+            size_t out = 0;
+            for (size_t y = 0; y < res; ++y) {
+                for (size_t x = 0; x < res; ++x) {
+                    size_t src = (y * w + x) * 4;
+                    chunk.color_map[out + 0] = raw[src + 2]; // R
+                    chunk.color_map[out + 1] = raw[src + 1]; // G
+                    chunk.color_map[out + 2] = raw[src + 0]; // B
+                    chunk.color_map[out + 3] = raw[src + 3]; // A
+                    out += 4;
+                }
+            }
+        }
+    } else {
+        chunk.color_map_res = r.read_u32();
+        size_t res = chunk.color_map_res;
+        auto cm = r.read_bytes(res * res * 4);
+        chunk.color_map.assign(cm.begin(), cm.end());
+    }
+
+    // Light map (a DDS file in memory): version >= 32 only.
+    if (version >= 32) {
+        uint32_t lm_size = r.read_u32();
+        auto lm = r.read_bytes(lm_size);
+        chunk.light_map.assign(lm.begin(), lm.end());
+    }
+
+    // Texture map: every version; res^2 texels, BGRA on disk before version 32.
+    chunk.tex_map_res = r.read_u32();
+    {
+        size_t res = chunk.tex_map_res;
+        auto raw = r.read_bytes(res * res * 4);
+        if (version < 32) {
+            chunk.texture_map.resize(raw.size());
+            for (size_t i = 0; i + 3 < raw.size(); i += 4) {
+                chunk.texture_map[i + 0] = raw[i + 2]; // R
+                chunk.texture_map[i + 1] = raw[i + 1]; // G
+                chunk.texture_map[i + 2] = raw[i + 0]; // B
+                chunk.texture_map[i + 3] = raw[i + 3]; // A
+            }
+        } else {
+            chunk.texture_map.assign(raw.begin(), raw.end());
+        }
+    }
+    // Texture settings byte + blend map (a DDS file in memory): version >= 32 only.
+    if (version >= 32) {
+        chunk.texture_settings = r.read_u8();
+        uint32_t blend_size = r.read_u32();
+        auto bm = r.read_bytes(blend_size);
+        chunk.blend_map.assign(bm.begin(), bm.end());
+    }
+
+    // Flairs: u32 count, 36 bytes each.
+    uint32_t flair_count = r.read_u32();
+    r.check_remaining(static_cast<size_t>(flair_count) * 36);
+    chunk.flairs.reserve(flair_count);
+    for (uint32_t f = 0; f < flair_count; ++f) {
+        TerrainFlair flair;
+        flair.id = r.read_u32();
+        flair.scale = r.read_f32();
+        flair.position.x = r.read_f32();
+        flair.position.y = r.read_f32();
+        flair.position.z = r.read_f32();
+        flair.rotation.x = r.read_f32();
+        flair.rotation.y = r.read_f32();
+        flair.rotation.z = r.read_f32();
+        flair.r = r.read_u8();
+        flair.g = r.read_u8();
+        flair.b = r.read_u8();
+        flair.a = r.read_u8();
+        chunk.flairs.push_back(flair);
+    }
+
+    // Scene map (see TerrainChunk::scene_map / scene_map_full). (res+1) is 32-bit, like
+    // the client's, so width 0 (res 0xFFFFFFFF) gives an empty map.
+    if (version < 32) {
+        uint32_t full = chunk.color_map_res + 1;
+        size_t full_bytes = static_cast<size_t>(full) * full;
+        auto raw = r.read_bytes(full_bytes);
+        chunk.scene_map_full.assign(raw.begin(), raw.end());
+        if (version < 31) {
+            // Read and skipped; the client's map is all zeros.
+            chunk.scene_map.assign(full_bytes, 0);
+        } else {
+            uint32_t res = chunk.color_map_res;
+            chunk.scene_map.reserve(static_cast<size_t>(res) * res);
+            for (uint32_t y = 0; y < res; ++y) {
+                for (uint32_t x = 0; x < res; ++x) {
+                    chunk.scene_map.push_back(chunk.scene_map_full[static_cast<size_t>(y) * full + x]);
+                }
+            }
+        }
+    } else {
+        size_t res = chunk.color_map_res;
+        auto sm = r.read_bytes(res * res);
+        chunk.scene_map.assign(sm.begin(), sm.end());
+    }
+
+    // Mesh LOD data: version >= 32 only, and only when the vertex count is not 0.
+    if (version >= 32) {
+        chunk.mesh_vert_count = r.read_u32();
+        if (chunk.mesh_vert_count != 0) {
+            r.check_remaining(static_cast<size_t>(chunk.mesh_vert_count) * 2);
+            chunk.mesh_vert_usage.resize(chunk.mesh_vert_count);
+            for (auto& u : chunk.mesh_vert_usage) u = r.read_u16();
+            for (auto& sz : chunk.mesh_vert_size) sz = r.read_u16();
+            for (auto& tris : chunk.mesh_tris) {
+                uint16_t tri_count = r.read_u16();
+                tris.resize(tri_count);
+                for (auto& t : tris) t = r.read_u16();
+            }
+        }
+    }
+}
 
 TerrainFile terrain_parse(std::span<const uint8_t> data) {
     BinaryReader r(data);
     TerrainFile terrain;
-
-    terrain.version = r.read_u16();
-    terrain.dev_flag = r.read_u8();
-    terrain.chunk_count = r.read_u32();
-    terrain.chunks_width = r.read_u32();
-    terrain.chunks_height = r.read_u32();
-
-    terrain.chunks.reserve(terrain.chunk_count);
-
-    for (uint32_t c = 0; c < terrain.chunk_count; ++c) {
-        if (r.remaining() < 20) break;
-
-        TerrainChunk chunk;
-        chunk.chunk_id = r.read_u32();
-        chunk.width = r.read_u32();
-        chunk.height = r.read_u32();
-        chunk.offset_x = r.read_f32();
-        chunk.offset_z = r.read_f32();
-
-        // Shader ID (version < 32 only)
-        if (terrain.version < 32) {
-            chunk.shader_id = r.read_u32();
-        }
-
-        // Texture layer IDs (4 terrain texture indices)
-        for (int i = 0; i < 4; ++i) {
-            chunk.texture_ids[i] = r.read_u32();
-        }
-
-        chunk.scale = r.read_f32();
-
-        // Heightmap: width * height float values
-        size_t hm_count = static_cast<size_t>(chunk.width) * chunk.height;
-        if (r.remaining() < hm_count * 4) break;
-        chunk.heightmap.resize(hm_count);
-        for (size_t i = 0; i < hm_count; ++i) {
-            chunk.heightmap[i] = r.read_f32();
-        }
-
-        // Color map resolution
-        // Ghidra RE (RAWReadColorandLightMaps @ 0102e3e0):
-        //   version < 32: colorMapResolution = width - 1
-        //   version >= 32: colorMapResolution = read_u32()
-        if (terrain.version >= 32) {
-            chunk.color_map_res = r.read_u32();
-        } else {
-            chunk.color_map_res = (chunk.width > 0) ? chunk.width - 1 : 0;
-        }
-
-        // Color map: 4 bytes per texel
-        // version < 32: stored as BGRA in file, client swizzles to RGBA
-        //   (Ghidra: R=byte[2], G=byte[1], B=byte[0], A=byte[3])
-        //   Also reads width*width entries but only stores (width-1)^2
-        // version >= 32: stored as RGBA, direct read of colorMapRes^2 entries
-        if (terrain.version < 32) {
-            // Read width*width BGRA entries. Keep the on-disk bytes verbatim in
-            // color_map_full (for terrain_write round-trips), and build the client's
-            // in-memory view in color_map: swizzled to RGBA, cropped to (width-1)^2.
-            size_t read_count = static_cast<size_t>(chunk.width) * chunk.width;
-            size_t store_res = chunk.color_map_res; // width - 1
-            if (r.remaining() >= read_count * 4) {
-                auto raw = r.read_bytes(read_count * 4);
-                chunk.color_map_full.assign(raw.begin(), raw.end());
-                if (store_res > 0 && store_res <= 4096) {
-                    chunk.color_map.resize(store_res * store_res * 4);
-                    size_t store_idx = 0;
-                    for (uint32_t y = 0; y < store_res; ++y) {
-                        for (uint32_t x = 0; x < store_res; ++x) {
-                            size_t src = (static_cast<size_t>(y) * chunk.width + x) * 4;
-                            chunk.color_map[store_idx + 0] = chunk.color_map_full[src + 2]; // R
-                            chunk.color_map[store_idx + 1] = chunk.color_map_full[src + 1]; // G
-                            chunk.color_map[store_idx + 2] = chunk.color_map_full[src + 0]; // B
-                            chunk.color_map[store_idx + 3] = chunk.color_map_full[src + 3]; // A
-                            store_idx += 4;
-                        }
-                    }
-                }
-            }
-        } else if (chunk.color_map_res > 0 && chunk.color_map_res <= 4096) {
-            size_t cm_bytes = static_cast<size_t>(chunk.color_map_res) * chunk.color_map_res * 4;
-            if (r.remaining() >= cm_bytes) {
-                auto cm = r.read_bytes(cm_bytes);
-                chunk.color_map.assign(cm.begin(), cm.end());
-            }
-        }
-
-        // Light map: u32 size + raw data (baked lighting)
-        // Light map: only present for version >= 32 (RAWReadColorandLightMaps gates the
-        // whole size+data read on `31 < version`; Ghidra RE of legouniverse.exe 1.10.64).
-        if (terrain.version >= 32 && r.remaining() >= 4) {
-            uint32_t lm_size = r.read_u32();
-            if (lm_size > 0 && lm_size <= 64 * 1024 * 1024 && r.remaining() >= lm_size) {
-                auto lm = r.read_bytes(lm_size);
-                chunk.light_map.assign(lm.begin(), lm.end());
-            }
-        }
-
-        // Texture map: present for every version (RAWReadChunk's next call, sub_0103aaf0 in
-        // Ghidra). v<32 uses the same width*width-read/(width-1)^2-store BGRA swizzle as the
-        // color map, with no on-disk resolution field of its own — texturemapsize IS the
-        // read/store width directly (unlike color_map_res, there's no -1 crop here).
-        if (r.remaining() >= 4) {
-            chunk.tex_map_res = r.read_u32();
-            if (chunk.tex_map_res > 0 && chunk.tex_map_res <= 4096) {
-                size_t tex_bytes = static_cast<size_t>(chunk.tex_map_res) * chunk.tex_map_res * 4;
-                if (r.remaining() >= tex_bytes) {
-                    if (terrain.version < 32) {
-                        auto raw = r.read_bytes(tex_bytes);
-                        chunk.texture_map.resize(tex_bytes);
-                        for (size_t i = 0; i + 3 < tex_bytes; i += 4) {
-                            chunk.texture_map[i + 0] = raw[i + 2]; // R
-                            chunk.texture_map[i + 1] = raw[i + 1]; // G
-                            chunk.texture_map[i + 2] = raw[i + 0]; // B
-                            chunk.texture_map[i + 3] = raw[i + 3]; // A
-                        }
-                    } else {
-                        auto tm = r.read_bytes(tex_bytes);
-                        chunk.texture_map.assign(tm.begin(), tm.end());
-                    }
-                }
-            }
-
-            // Texture settings byte + blend map: version >= 32 only (sub_0103aaf0's `else`
-            // branch on `version < 0x20`; v<32 has neither field on disk at all).
-            if (terrain.version >= 32) {
-                if (r.remaining() >= 1) {
-                    chunk.texture_settings = r.read_u8();
-                }
-                if (r.remaining() >= 4) {
-                    uint32_t blend_size = r.read_u32();
-                    if (blend_size > 0 && r.remaining() >= blend_size) {
-                        auto bm = r.read_bytes(blend_size);
-                        chunk.blend_map.assign(bm.begin(), bm.end());
-                    }
-                }
-            }
-        }
-
-        // Flairs: terrain decoration objects (RAWReadFlairData, present in all versions).
-        if (r.remaining() >= 4) {
-            uint32_t flair_count = r.read_u32();
-            if (flair_count <= 100000) {
-                chunk.flairs.reserve(flair_count);
-                for (uint32_t f = 0; f < flair_count; ++f) {
-                    if (r.remaining() < 36) break;
-                    TerrainFlair flair;
-                    flair.id = r.read_u32();
-                    flair.scale = r.read_f32();
-                    flair.position.x = r.read_f32();
-                    flair.position.y = r.read_f32();
-                    flair.position.z = r.read_f32();
-                    flair.rotation.x = r.read_f32();
-                    flair.rotation.y = r.read_f32();
-                    flair.rotation.z = r.read_f32();
-                    flair.r = r.read_u8();
-                    flair.g = r.read_u8();
-                    flair.b = r.read_u8();
-                    flair.a = r.read_u8();
-                    chunk.flairs.push_back(flair);
-                }
-            }
-        }
-
-        // Scene map: per-texel scene ID (RAWReadSceneMap). Every version has a real byte
-        // (or grid of bytes) on disk here — nothing is ever skipped/junk on the file side,
-        // only the client's in-memory scene_map differs in size/content from what's
-        // stored. Three version bands (all preserved verbatim, see TerrainChunk fields):
-        //   version < 31:  ONE real on-disk byte per chunk (pre-per-texel-map era); the
-        //                   client reads it, discards it, and builds its own zeroed
-        //                   (colorMapRes+1)^2 in-memory map instead of using it.
-        //   version == 31: (colorMapRes+1)^2 real bytes on disk; the client's in-memory
-        //                   view keeps only the inner colorMapRes^2 (border row/col
-        //                   cropped, same pattern as the color map).
-        //   version >= 32: colorMapRes^2 bytes on disk, matching the in-memory view
-        //                   exactly (no crop).
-        if (terrain.version < 31) {
-            if (r.remaining() >= 1) chunk.scene_map_skip_byte = r.read_u8();
-        } else if (terrain.version == 31) {
-            uint32_t res = chunk.color_map_res;
-            uint32_t full = res + 1;
-            size_t full_bytes = static_cast<size_t>(full) * full;
-            if (r.remaining() >= full_bytes) {
-                auto raw = r.read_bytes(full_bytes);
-                chunk.scene_map_full.assign(raw.begin(), raw.end());
-                chunk.scene_map.reserve(static_cast<size_t>(res) * res);
-                for (uint32_t y = 0; y < full; ++y) {
-                    for (uint32_t x = 0; x < full; ++x) {
-                        if (y < res && x < res) {
-                            chunk.scene_map.push_back(chunk.scene_map_full[
-                                static_cast<size_t>(y) * full + x]);
-                        }
-                    }
-                }
-            }
-        } else if (chunk.color_map_res > 0) {
-            size_t sm_bytes = static_cast<size_t>(chunk.color_map_res) * chunk.color_map_res;
-            if (r.remaining() >= sm_bytes) {
-                auto sm = r.read_bytes(sm_bytes);
-                chunk.scene_map.assign(sm.begin(), sm.end());
-            }
-        }
-
-        // Mesh vertex/triangle data: version >= 32 only (RAWReadMeshData gates the entire
-        // section on `31 < version`; v<32 files have no mesh section on disk whatsoever).
-        if (terrain.version >= 32 && r.remaining() >= 4) {
-            chunk.mesh_vert_count = r.read_u32();
-            if (chunk.mesh_vert_count > 0 && chunk.mesh_vert_count < 1000000) {
-                // meshVertUsage[vertSize] (uint16 array)
-                chunk.mesh_vert_usage.reserve(chunk.mesh_vert_count);
-                for (uint32_t v = 0; v < chunk.mesh_vert_count && r.remaining() >= 2; ++v) {
-                    chunk.mesh_vert_usage.push_back(r.read_u16());
-                }
-
-                // meshVertSize[16] (always 16 uint16s)
-                for (int mv = 0; mv < 16 && r.remaining() >= 2; ++mv) {
-                    chunk.mesh_vert_size[mv] = r.read_u16();
-                }
-
-                // meshTri[16] — each: triCount(u16) + triIndices[triCount](u16)
-                for (int mt = 0; mt < 16 && r.remaining() >= 2; mt++) {
-                    uint16_t triCount = r.read_u16();
-                    chunk.mesh_tris[mt].reserve(triCount);
-                    for (uint16_t t = 0; t < triCount && r.remaining() >= 2; ++t) {
-                        chunk.mesh_tris[mt].push_back(r.read_u16());
-                    }
-                }
-            }
-        }
-
-        terrain.chunks.push_back(std::move(chunk));
+    try {
+        terrain.version  = r.read_u16();
+        terrain.dev_flag = r.read_u8();
+    } catch (const std::out_of_range& e) {
+        throw TerrainError(std::string("RAW: header: ") + e.what());
+    }
+    // The client reads nothing more when this byte is set (ReadNewTerrainFormat): such
+    // a file holds no terrain for it. Not something to load as terrain, so it is refused.
+    if (terrain.dev_flag != 0) {
+        throw TerrainError("RAW: the byte after the version is " + std::to_string(terrain.dev_flag) +
+                           "; the client reads no terrain from such a file");
     }
 
+    uint32_t chunk_index = 0;
+    try {
+        terrain.chunk_count   = r.read_u32();
+        terrain.chunks_width  = r.read_u32();
+        terrain.chunks_height = r.read_u32();
+        for (; chunk_index < terrain.chunk_count; ++chunk_index) {
+            TerrainChunk chunk;
+            parse_chunk(r, terrain.version, chunk);
+            terrain.chunks.push_back(std::move(chunk));
+        }
+    } catch (const std::out_of_range& e) {
+        throw TerrainError("RAW: chunk " + std::to_string(chunk_index) + " of " +
+                           std::to_string(terrain.chunk_count) + ": " + e.what());
+    }
+    if (r.remaining() != 0) {
+        throw TerrainError("RAW: " + std::to_string(r.remaining()) + " unread byte(s) after the last chunk");
+    }
     return terrain;
 }
 

@@ -20,9 +20,9 @@ namespace lu::assets {
 //   →  transition_data (version >= 32)
 //   →  path_chunk_size u32 + path_chunk (version >= 35)
 //
-// version == 30 exception: a small number of internal/editor map dumps (not from any
-// shipped runtime client) carry a zone_name string at exactly version 30, past where
-// ReadLUZFile's `revision > 30` gate would read one — see LuzFile::has_zone_name.
+// version == 30 exception: a few editor map files carry a zone name at exactly version
+// 30, which the client never reads (it reads names only after 30). Those bytes are kept
+// as LuzFile::unread_tail, not as the zone name.
 //
 // RE sources (legouniverse.exe):
 //   ReadLUZFile          @ 010438a0
@@ -51,6 +51,11 @@ struct Quat {
 
 // ── Scenes ────────────────────────────────────────────────────────────────────
 
+// LuzFile::ReadScenes @ 01043400.
+//   version < 30:  a scene is only a u32 SceneTable id (in `id`; no file name).
+//   30..32:        a file name only; the client numbers the scenes 0, 1, 2... (`id` = index).
+//   >= 33:         file name, u32 id, u32 layer, name, 3 bytes the client skips
+//                  (and in version 33 only, 16 more skipped bytes before them).
 struct LuzScene {
     std::string filename;  // Relative path to .lvl file (backslashes normalized to /)
     uint32_t id = 0;
@@ -60,6 +65,8 @@ struct LuzScene {
     // Identified via community RE'd SceneData::m_point + Ghidra RE of all 3 client builds.
     Vec3 scene_position = {0, 0, 0};
     float scene_radius = 0.0f;
+    // The 3 bytes after the scene name, which the client skips. Thought to be an editor
+    // colour; the field names follow the R,B,G order the community uses for them.
     uint8_t color_r = 0, color_g = 0, color_b = 0;
 };
 
@@ -102,6 +109,8 @@ struct LuzTransition {
 // LdfConfig is defined in ldf_types.h — raw string key-value pairs.
 
 // Path type enum (ePathType). Values from lu_formats/luz.ksy and community RE'd.
+// Before path version 3 a path has no type number: the client derives it from the type
+// name ("platform" -> MovingPlatform, anything else -> NPC).
 enum class LuzPathType : uint32_t {
     NPC            = 0,  // NPC/creature movement paths
     MovingPlatform = 1,  // Moving platform paths (elevators, swinging bridges)
@@ -197,10 +206,28 @@ struct LuzWaypoint {
 };
 
 // A single path in the path chunk.
+// LevelPath::FromBuffer @ 0108b150 (path versions 0..18; 19 and up are rejected):
+//   name; version < 3: type name (type from it), else u32 type; u32 flags; u32 behavior
+//   Property    (version > 2):  u32 path type, price, rental time, u64 zone;
+//                               > 4: name, description; > 5: type; > 6: clone limit,
+//                               reputation multiplier, period; > 7: achievement,
+//                               zone position, max build height
+//   Spawner     (version > 3):  lot, respawn time, max to spawn, num to maintain, object id;
+//                               > 8: activate-on-load byte
+//   Camera      (version > 3):  next path; > 13: rotate-player byte
+//   Platform    (version > 12): < 18: travel sound; else time-based-movement byte
+//   Waypoints: position, then
+//     version < 3 or Platform: rotation, lock, speed, wait; > 12: depart/arrive sounds
+//     version < 3 or NPC:      config (at most 99 entries)
+//     Camera: rotation, time, fov, tension, continuity, bias
+//     Racing: rotation, reset node, non-horizontal camera, plane width/height, distance
+//     Rail:   rotation; > 16: speed; config
+//     Spawner: rotation, config
+// Strings are UTF-16 on disk and UTF-8 here (lossless).
 struct LuzPath {
     uint32_t       path_version = 0;
     std::string    name;
-    std::string    type_name;   // path_version <= 2 only: legacy type name string
+    std::string    type_name;   // path_version < 3 only: the type name the type comes from
     LuzPathType    path_type = LuzPathType::NPC;
     uint32_t       flags = 0;
     LuzPathBehavior behavior = LuzPathBehavior::Loop;
@@ -228,13 +255,9 @@ struct LuzFile {
 
     std::string raw_path;  // terrain heightmap file path (.raw)
 
-    // zone_name/zone_description: normally gated on `version > 30` (legouniverse.exe
-    // 1.10.64's ReadLUZFile — Ghidra RE-verified) and always present together at that
-    // gate. has_zone_name/has_zone_description instead record what this specific file
-    // actually contained, because a handful of internal/editor map dumps carry a
-    // zone_name at exactly version 30 (with no zone_description) that the shipped
-    // runtime client's own gate would never produce or read. Check the has_* flag before
-    // trusting the string; luz_write emits each string iff its flag is set.
+    // zone_name/zone_description: present when version > 30 (ReadLUZFile @ 010438a0);
+    // has_zone_name/has_zone_description are set exactly then. (A version-30 file's
+    // trailing editor zone name is not a zone name to the client: see unread_tail.)
     bool has_zone_name = false;
     std::string zone_name;
     bool has_zone_description = false;
@@ -243,5 +266,10 @@ struct LuzFile {
     std::vector<LuzTransition> transitions;  // version >= 32
     uint32_t path_chunk_version = 0;         // version >= 35: path chunk version (rejected if >= 2)
     std::vector<LuzPath>       paths;        // version >= 35
+
+    // Bytes after the last field the client reads. Only one shape is accepted: a version
+    // 30 editor file ending in one u8-length string (its zone name, which the client does
+    // not read at version 30). Any other leftover bytes make luz_parse throw.
+    std::vector<uint8_t> unread_tail;
 };
 } // namespace lu::assets

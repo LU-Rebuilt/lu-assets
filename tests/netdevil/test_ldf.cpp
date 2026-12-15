@@ -1,4 +1,5 @@
 #include "netdevil/common/ldf/ldf_reader.h"
+#include "netdevil/common/ldf/ldf_writer.h"
 #include <gtest/gtest.h>
 
 using namespace lu::assets;
@@ -106,4 +107,39 @@ TEST(LDF, BinaryParseSingleEntry) {
     ASSERT_EQ(config.size(), 1u);
     EXPECT_EQ(config[0].first, "hi");
     EXPECT_EQ(config[0].second, "ok");
+}
+
+// ── ldf_parse_name_value: the client's LwoNameValue::FromString rules ──────────
+
+TEST(LDF, NameValueSplitsAtCommaAndNewlineKeepingCR) {
+    auto e = ldf_parse_name_value("a=1:5,b=0:x\r\nc=7:1");
+    ASSERT_EQ(e.size(), 3u);
+    EXPECT_EQ(e[0].key, "a");
+    EXPECT_EQ(std::get<int32_t>(e[0].value), 5);
+    EXPECT_EQ(e[1].raw_value, "x\r");
+    EXPECT_EQ(e[2].type, LdfType::Bool);
+}
+
+TEST(LDF, NameValueTypeIsWtoiOfThePrefix) {
+    auto e = ldf_parse_name_value("a=o:text,b= 1x:7,c=6:z");
+    ASSERT_EQ(e.size(), 3u);
+    EXPECT_EQ(e[0].type, LdfType::WString);   // _wtoi("o") == 0
+    EXPECT_EQ(e[0].raw_value, "text");
+    EXPECT_EQ(e[1].type, LdfType::S32);       // _wtoi(" 1x") == 1
+    EXPECT_EQ(e[2].type, LdfType::Unknown);
+    EXPECT_EQ(e[2].type_id, 6);
+    EXPECT_EQ(ldf_write_text({e[2]}), "c=6:z\n");
+}
+
+TEST(LDF, NameValueNoColonHasNoTypeAndNoValue) {
+    auto e = ldf_parse_name_value("a=plain,noequals,b=");
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].type_id, -1);
+    EXPECT_TRUE(e[0].raw_value.empty());
+    EXPECT_EQ(e[1].key, "b");
+}
+
+TEST(LDF, NameValueStopsAtNul) {
+    auto e = ldf_parse_name_value(std::string_view("a=0:x\0b=0:y", 11));
+    ASSERT_EQ(e.size(), 1u);
 }

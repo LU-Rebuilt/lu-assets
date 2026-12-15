@@ -134,7 +134,7 @@ TEST(Terrain, HeightmapCornerValues) {
 
 TEST(Terrain, EmptyDataThrows) {
     std::vector<uint8_t> empty;
-    EXPECT_THROW(terrain_parse(empty), std::out_of_range);
+    EXPECT_THROW(terrain_parse(empty), TerrainError);
 }
 
 // ---- Round-trip (terrain_write) ----
@@ -208,12 +208,10 @@ TEST(Terrain, V31SceneMapCroppedWithBorderPreserved) {
     EXPECT_EQ(chunk.scene_map[8], 10);       // view[2][2] == full[2][2] == full row2*4+2
 }
 
-// Version < 31: no scene map, just a single skipped byte (RAWReadSceneMap's oldest branch).
-std::vector<uint8_t> build_v30_chunk_terrain() {
-    TerrainBuilder b;
-    b.u16(30); b.u8(0);
-    b.u32(1); b.u32(1); b.u32(1);
-    b.u32(0); b.u32(2); b.u32(2);
+// Version < 31: the scene map is (color_map_res+1)^2 bytes on disk (width 2 -> res 1 ->
+// 4 bytes), which RAWReadSceneMap skips, leaving the client a zeroed map of that size.
+void append_v30_chunk(TerrainBuilder& b, uint32_t id, uint8_t scene_seed) {
+    b.u32(id); b.u32(2); b.u32(2);
     b.f32(0.0f); b.f32(0.0f);
     b.u32(0);                     // shader_id (version < 32)
     b.u32(0); b.u32(0); b.u32(0); b.u32(0);
@@ -223,16 +221,53 @@ std::vector<uint8_t> build_v30_chunk_terrain() {
     b.u32(1);                     // tex_map_res = 1
     b.u8(1); b.u8(2); b.u8(3); b.u8(255);
     b.u32(0);                     // flair_count
-    b.u8(0xAB);                   // the single skipped scene-map byte
+    for (int i = 0; i < 4; ++i) b.u8(static_cast<uint8_t>(scene_seed + i)); // skipped scene map
+}
+
+std::vector<uint8_t> build_v30_chunk_terrain(uint32_t chunks = 1) {
+    TerrainBuilder b;
+    b.u16(30); b.u8(0);
+    b.u32(chunks); b.u32(chunks); b.u32(1);
+    for (uint32_t c = 0; c < chunks; ++c) append_v30_chunk(b, c, static_cast<uint8_t>(0xA0 + 4 * c));
     return b.data;
 }
 
-TEST(Terrain, V30SkipsSingleSceneMapByte) {
+TEST(Terrain, V30SkipsFullSceneMap) {
     auto data = build_v30_chunk_terrain();
     auto terrain = terrain_parse(data);
     ASSERT_EQ(terrain.chunks.size(), 1u);
-    EXPECT_EQ(terrain.chunks[0].scene_map_skip_byte, 0xAB);
-    EXPECT_TRUE(terrain.chunks[0].scene_map.empty());
+    const auto& chunk = terrain.chunks[0];
+    EXPECT_EQ(chunk.scene_map_full, (std::vector<uint8_t>{0xA0, 0xA1, 0xA2, 0xA3}));
+    EXPECT_EQ(chunk.scene_map, std::vector<uint8_t>(4, 0));  // the client's zeroed map
+}
+
+// The old reader took one byte here, so every chunk after the first was misread and the
+// loop quietly stopped. All chunks must come back.
+TEST(Terrain, V30ReadsEveryChunk) {
+    auto data = build_v30_chunk_terrain(3);
+    auto terrain = terrain_parse(data);
+    ASSERT_EQ(terrain.chunks.size(), 3u);
+    EXPECT_EQ(terrain.chunks[2].chunk_id, 2u);
+    EXPECT_EQ(terrain.chunks[2].scene_map_full[0], 0xA8);
+    EXPECT_EQ(terrain_write(terrain), data);
+}
+
+TEST(Terrain, ShortFileThrows) {
+    auto data = build_v30_chunk_terrain(2);
+    data.pop_back();
+    EXPECT_THROW(terrain_parse(data), TerrainError);
+}
+
+TEST(Terrain, TrailingBytesThrow) {
+    auto data = build_v30_chunk_terrain();
+    data.push_back(0);
+    EXPECT_THROW(terrain_parse(data), TerrainError);
+}
+
+TEST(Terrain, DevFlagThrows) {
+    auto data = build_v30_chunk_terrain();
+    data[2] = 1;
+    EXPECT_THROW(terrain_parse(data), TerrainError);
 }
 
 TEST(Terrain, V30RoundTripByteIdentical) {

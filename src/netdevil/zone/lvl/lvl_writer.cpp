@@ -1,5 +1,6 @@
 #include "netdevil/zone/lvl/lvl_writer.h"
 #include "netdevil/common/ldf/ldf_writer.h"
+#include "netdevil/common/ldf/ldf_reader.h"
 #include "common/binary_writer/binary_writer.h"
 
 namespace lu::assets {
@@ -17,26 +18,53 @@ static void write_quat_wxyz(BinaryWriter& w, const Quat& q) {
     w.write_f32(q.z);
 }
 
-static void write_object_config(BinaryWriter& w, const std::vector<LdfEntry>& config) {
-    if (config.empty()) {
-        w.write_u32(0);
-        return;
+static bool same_entries(const std::vector<LdfEntry>& a, const std::vector<LdfEntry>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].key != b[i].key || a[i].type != b[i].type || a[i].raw_value != b[i].raw_value ||
+            (a[i].type == LdfType::Unknown && a[i].type_id != b[i].type_id)) {
+            return false;
+        }
     }
-    std::string text = ldf_write_text(config);
-    if (!text.empty() && text.back() == '\n') text.pop_back();
-    w.write_u32(static_cast<uint32_t>(text.size()));
-    for (char c : text) w.write_u16(static_cast<uint16_t>(static_cast<uint8_t>(c)));
+    return true;
+}
+
+// The config string as it was read (config_text) while it still parses to `config`;
+// once `config` has been edited, text rebuilt from it ("key=type:value" lines).
+static std::string config_text_for(const std::string& text, const std::vector<LdfEntry>& config) {
+    if (same_entries(ldf_parse_name_value(text), config)) return text;
+    std::string rebuilt = ldf_write_text(config);
+    if (!rebuilt.empty() && rebuilt.back() == '\n') rebuilt.pop_back();
+    return rebuilt;
+}
+
+static void write_config(BinaryWriter& w, const std::string& text, const std::vector<LdfEntry>& config) {
+    w.write_wstr32_utf8(config_text_for(text, config));
+}
+
+// A 64-byte name field: the stored field while it still holds `name`, else `name` NUL-padded.
+static void write_name64(BinaryWriter& w, const std::string& name, const std::vector<uint8_t>& field) {
+    if (field.size() == 64) {
+        size_t len = 0;
+        while (len < 64 && field[len] != 0) ++len;
+        if (std::string(reinterpret_cast<const char*>(field.data()), len) == name) {
+            w.write_bytes(field.data(), 64);
+            return;
+        }
+    }
+    w.write_fixed_str(name, 64);
 }
 
 static void write_render_technique(BinaryWriter& w, const LvlRenderTechnique& rt) {
     w.write_u32(static_cast<uint32_t>(rt.attrs.size()));
     if (rt.attrs.empty()) return;
 
-    w.write_fixed_str(rt.name, 64);
+    write_name64(w, rt.name, rt.name_field);
     for (auto& attr : rt.attrs) {
-        w.write_fixed_str(attr.name, 64);
+        write_name64(w, attr.name, attr.name_field);
         w.write_u32(attr.num_floats);
-        w.write_u8(attr.is_color ? 1 : 0);
+        w.write_u8((attr.is_color_byte != 0) == attr.is_color ? attr.is_color_byte
+                                                               : (attr.is_color ? 1 : 0));
         for (float f : attr.values) w.write_f32(f);
     }
 }
@@ -68,18 +96,12 @@ static void finish_chunk(BinaryWriter& w, size_t size_pos, size_t data_start) {
 }
 
 static void write_lighting(BinaryWriter& w, const LvlLightingInfo& li, uint32_t version) {
-    // (position vs light_angles handled below — v35/36 store two direction angles)
     if (version >= 45) w.write_f32(li.blend_time);
 
     for (float f : li.ambient)    w.write_f32(f);
     for (float f : li.specular)   w.write_f32(f);
     for (float f : li.upper_hemi) w.write_f32(f);
-    if (version == 35 || version == 36) {
-        w.write_f32(li.light_angles[0]);
-        w.write_f32(li.light_angles[1]);
-    } else {
-        write_vec3(w, li.position);
-    }
+    write_vec3(w, li.position);
 
     if (version >= 39) {
         auto write_dd = [&](const LvlDrawDistances& dd) {
@@ -152,72 +174,86 @@ static void write_object(BinaryWriter& w, const LvlObject& obj, uint32_t version
     write_vec3(w, obj.position);
     write_quat_wxyz(w, obj.rotation);
     w.write_f32(obj.scale);
-    write_object_config(w, obj.config);
+    write_config(w, obj.config_text, obj.config);
     if (version >= 7) write_render_technique(w, obj.render_technique);
 }
 
 static void write_particle(BinaryWriter& w, const LvlParticle& p, uint32_t version) {
-    if (version >= 43) w.write_u16(p.priority);
+    if (version >= 43) w.write_s16(p.priority);
     write_vec3(w, p.position);
     write_quat_wxyz(w, p.rotation);
-
-    w.write_u32(static_cast<uint32_t>(p.effect_names.size()));
-    for (char c : p.effect_names)
-        w.write_u16(static_cast<uint16_t>(static_cast<uint8_t>(c)));
-
+    w.write_wstr32_utf8(p.effect_names);
     if (version < 46) {
-        w.write_u8(0);
-        w.write_u8(0);
+        w.write_u16(p.unused_u16);
     } else {
-        std::string cfg_str = ldf_write_text(p.config);
-        if (!cfg_str.empty() && cfg_str.back() == '\n') cfg_str.pop_back();
-        w.write_u32(static_cast<uint32_t>(cfg_str.size()));
-        for (char c : cfg_str)
-            w.write_u16(static_cast<uint16_t>(static_cast<uint8_t>(c)));
+        write_config(w, p.config_text, p.config);
     }
+}
+
+// Count, particles, then (if the client stopped early) the bytes it never read.
+static void write_particles(BinaryWriter& w, const LvlFile& lvl) {
+    bool stopped = !lvl.particles_unread_tail.empty();
+    w.write_u32(stopped ? lvl.particles_declared_count : static_cast<uint32_t>(lvl.particles.size()));
+    for (const LvlParticle& p : lvl.particles) write_particle(w, p, lvl.version);
+    w.write_bytes(lvl.particles_unread_tail.data(), lvl.particles_unread_tail.size());
+}
+
+// The 520-byte (260 WCHAR) sound name of versions before 35.
+static void write_old_sound_name(BinaryWriter& w, const LvlEnvBlock& block) {
+    if (block.old_name_buffer.size() == 520) {
+        size_t units = 0;
+        const auto& b = block.old_name_buffer;
+        while (units < 260 && (b[units * 2] | b[units * 2 + 1]) != 0) ++units;
+        if (utf16le_bytes_to_utf8(std::span<const uint8_t>(b.data(), units * 2)) == block.old_name) {
+            w.write_bytes(b.data(), 520);
+            return;
+        }
+    }
+    auto units = utf8_to_utf16(block.old_name);
+    if (units.size() > 259) throw LvlError("lvl_write: sound name longer than 259 characters");
+    for (uint16_t u : units) w.write_u16(u);
+    w.write_zeros(520 - units.size() * 2);
 }
 
 // Old pre-chunked container — sequential sections, mirroring parse_old_lvl.
 static std::vector<uint8_t> write_old_lvl(const LvlFile& lvl) {
     BinaryWriter w;
 
-    w.write_u16(static_cast<uint16_t>(lvl.version));
-    w.write_u16(static_cast<uint16_t>(lvl.version));
-    if (lvl.has_old_unknown_byte) w.write_u8(lvl.old_unknown_byte);
-    if (lvl.has_revision_field)   w.write_u32(lvl.revision);
+    const uint32_t v = lvl.version;
+    w.write_u16(static_cast<uint16_t>(v));
+    w.write_u16(lvl.old_second_version);
+    if (v >= 32) w.write_u8(lvl.no_editor_settings);
+    if (v >= 37) w.write_u32(lvl.revision);
 
-    write_lighting(w, lvl.environment.lighting, lvl.version);
-    write_skydome(w, lvl.environment.skydome, lvl.version);
-    if (lvl.version >= 37) {
+    write_lighting(w, lvl.environment.lighting, v);
+    write_skydome(w, lvl.environment.skydome, v);
+    if (v >= 37 && lvl.no_editor_settings == 0) {
         write_editor(w, lvl.environment.editor);
     }
+    if (v < 3) return std::move(w.data());
 
-    w.write_u32(static_cast<uint32_t>(lvl.objects.size()));
+    w.write_u32(lvl.objects_truncated ? lvl.objects_declared_count
+                                      : static_cast<uint32_t>(lvl.objects.size()));
     for (const LvlObject& obj : lvl.objects) {
-        write_object(w, obj, lvl.version);
+        write_object(w, obj, v);
     }
+    if (lvl.objects_truncated) {
+        w.write_bytes(lvl.objects_truncated_tail.data(), lvl.objects_truncated_tail.size());
+        return std::move(w.data());
+    }
+    if (v < 5) return std::move(w.data());
 
     w.write_u32(static_cast<uint32_t>(lvl.old_env_blocks.size()));
     for (const LvlEnvBlock& block : lvl.old_env_blocks) {
         write_vec3(w, block.position);
-        if (lvl.has_revision_field) {
-            write_object_config(w, block.config);
+        if (v >= 35) {
+            write_config(w, block.config_text, block.config);
         } else {
-            // Fixed 260-WCHAR (520-byte) null-padded name buffer — see lvl_types.h.
-            std::vector<uint8_t> buf(520, 0);
-            for (size_t c = 0; c < block.old_name.size() && c * 2 + 1 < buf.size(); ++c) {
-                buf[c * 2] = static_cast<uint8_t>(block.old_name[c]);
-            }
-            w.write_bytes(buf.data(), buf.size());
+            write_old_sound_name(w, block);
         }
     }
 
-    if (lvl.has_particles) {
-        w.write_u32(static_cast<uint32_t>(lvl.particles.size()));
-        for (const LvlParticle& p : lvl.particles) {
-            write_particle(w, p, lvl.version);
-        }
-    }
+    if (lvl.has_particles || v >= 44) write_particles(w, lvl);
 
     return std::move(w.data());
 }
@@ -236,10 +272,7 @@ std::vector<uint8_t> lvl_write(const LvlFile& lvl) {
     }
 
     BinaryWriter particle_payload;
-    particle_payload.write_u32(static_cast<uint32_t>(lvl.particles.size()));
-    for (auto& p : lvl.particles) {
-        write_particle(particle_payload, p, version);
-    }
+    write_particles(particle_payload, lvl);
 
     // === Chunk 1000 (fib) ===
     size_t fib_size_pos = write_chunk_header(w, 1000, 1, 1);
@@ -262,13 +295,16 @@ std::vector<uint8_t> lvl_write(const LvlFile& lvl) {
         size_t skydome_ofs_pos  = w.pos(); w.write_u32(0);
         size_t editor_ofs_pos   = w.pos(); w.write_u32(0);
 
-        w.patch_u32(lighting_ofs_pos, static_cast<uint32_t>(w.pos()));
-        write_lighting(w, lvl.environment.lighting, version);
+        // With no lighting the client reads none of the three parts; all offsets stay 0.
+        if (lvl.environment.has_lighting) {
+            w.patch_u32(lighting_ofs_pos, static_cast<uint32_t>(w.pos()));
+            write_lighting(w, lvl.environment.lighting, version);
 
-        w.patch_u32(skydome_ofs_pos, static_cast<uint32_t>(w.pos()));
-        write_skydome(w, lvl.environment.skydome, version);
+            w.patch_u32(skydome_ofs_pos, static_cast<uint32_t>(w.pos()));
+            write_skydome(w, lvl.environment.skydome, version);
+        }
 
-        if (version >= 37 && lvl.environment.has_editor) {
+        if (lvl.environment.has_lighting && version >= 37 && lvl.environment.has_editor) {
             w.patch_u32(editor_ofs_pos, static_cast<uint32_t>(w.pos()));
             write_editor(w, lvl.environment.editor);
         }

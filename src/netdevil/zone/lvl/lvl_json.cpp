@@ -130,6 +130,7 @@ void to_json(json& j, const LvlEnvironmentData& e) {
         {"skydome", e.skydome},
         {"editor", e.editor},
         {"has_editor", e.has_editor},
+        {"has_lighting", e.has_lighting},
     };
 }
 void from_json(const json& j, LvlEnvironmentData& e) {
@@ -137,6 +138,7 @@ void from_json(const json& j, LvlEnvironmentData& e) {
     if (j.contains("skydome"))  j.at("skydome").get_to(e.skydome);
     if (j.contains("editor"))   j.at("editor").get_to(e.editor);
     e.has_editor = j.value("has_editor", false);
+    e.has_lighting = j.value("has_lighting", true);
 }
 
 // ── Render ───────────────────────────────────────────────────────────────────
@@ -146,7 +148,7 @@ void to_json(json& j, const LvlRenderAttr& a) {
         {"name", a.name},
         {"num_floats", a.num_floats},
         {"is_color", a.is_color},
-        {"values", json::array({a.values[0], a.values[1], a.values[2], a.values[3]})},
+        {"values", a.values},
     };
 }
 void from_json(const json& j, LvlRenderAttr& a) {
@@ -155,7 +157,7 @@ void from_json(const json& j, LvlRenderAttr& a) {
     a.is_color = j.value("is_color", false);
     if (j.contains("values") && j.at("values").is_array()) {
         auto& arr = j.at("values");
-        for (size_t i = 0; i < 4 && i < arr.size(); ++i)
+        for (size_t i = 0; i < 16 && i < arr.size(); ++i)
             a.values[i] = arr[i].get<float>();
     }
 }
@@ -218,11 +220,14 @@ void to_json(json& j, const LvlObject& o) {
     j = json{
         {"object_id", o.object_id},
         {"lot", o.lot},
-        {"node_type", node_type_str(o.node_type)},
+        {"node_type", static_cast<uint32_t>(o.node_type) <= 15
+                          ? json(node_type_str(o.node_type))
+                          : json(static_cast<uint32_t>(o.node_type))},
         {"glom_id", o.glom_id},
         {"position", o.position},
         {"rotation", o.rotation},
         {"scale", o.scale},
+        {"config_text", o.config_text},
         {"config", o.config},
         {"render_technique", o.render_technique},
     };
@@ -230,11 +235,16 @@ void to_json(json& j, const LvlObject& o) {
 void from_json(const json& j, LvlObject& o) {
     j.at("object_id").get_to(o.object_id);
     j.at("lot").get_to(o.lot);
-    o.node_type = node_type_from_str(j.value("node_type", "Building"));
+    if (j.contains("node_type") && j.at("node_type").is_number_unsigned()) {
+        o.node_type = static_cast<LvlNodeType>(j.at("node_type").get<uint32_t>());
+    } else {
+        o.node_type = node_type_from_str(j.value("node_type", "Building"));
+    }
     o.glom_id = j.value("glom_id", 0u);
     j.at("position").get_to(o.position);
     o.rotation = j.value("rotation", Quat{});
     o.scale = j.value("scale", 1.0f);
+    o.config_text = j.value("config_text", "");
     o.config = j.value("config", std::vector<LdfEntry>{});
     if (j.contains("render_technique")) j.at("render_technique").get_to(o.render_technique);
 }
@@ -247,11 +257,15 @@ void to_json(json& j, const LvlParticle& p) {
         {"position", p.position},
         {"rotation", p.rotation},
         {"effect_names", p.effect_names},
+        {"unused_u16", p.unused_u16},
+        {"config_text", p.config_text},
         {"config", p.config},
     };
 }
 void from_json(const json& j, LvlParticle& p) {
-    p.priority = j.value("priority", uint16_t(0));
+    p.priority = j.value("priority", int16_t(0));
+    p.unused_u16 = j.value("unused_u16", uint16_t(0));
+    p.config_text = j.value("config_text", "");
     j.at("position").get_to(p.position);
     p.rotation = j.value("rotation", Quat{});
     p.effect_names = j.value("effect_names", "");

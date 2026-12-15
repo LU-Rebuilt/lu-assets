@@ -5,6 +5,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <stdexcept>
+
+#include "common/utf16/utf16.h"
 
 namespace lu::assets {
 
@@ -37,6 +40,20 @@ public:
     void write_wstr32(std::string_view s) {
         write_u32(static_cast<uint32_t>(s.size()));
         for (char c : s) write_u16(static_cast<uint16_t>(static_cast<uint8_t>(c)));
+    }
+
+    // Lossless wide strings: UTF-8/WTF-8 in, UTF-16LE out (inverse of
+    // BinaryReader::read_wstr8_utf8 / read_wstr32_utf8). The count is in code units.
+    void write_wstr8_utf8(std::string_view s) {
+        auto units = utf8_to_utf16(s);
+        if (units.size() > 0xFF) throw std::length_error("write_wstr8_utf8: string longer than 255 code units");
+        write_u8(static_cast<uint8_t>(units.size()));
+        for (uint16_t u : units) write_u16(u);
+    }
+    void write_wstr32_utf8(std::string_view s) {
+        auto units = utf8_to_utf16(s);
+        write_u32(static_cast<uint32_t>(units.size()));
+        for (uint16_t u : units) write_u16(u);
     }
 
     void write_u4_str(std::string_view s) {

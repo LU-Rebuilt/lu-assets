@@ -29,6 +29,7 @@ void to_json(json& j, const LdfEntry& e) {
         {"type", static_cast<uint8_t>(e.type)},
         {"type_name", ldf_type_name(e.type)},
         {"raw_value", e.raw_value},
+        {"type_id", e.type_id},
     };
 }
 
@@ -36,6 +37,7 @@ void from_json(const json& j, LdfEntry& e) {
     j.at("key").get_to(e.key);
     e.type = static_cast<LdfType>(j.value("type", uint8_t(255)));
     e.raw_value = j.value("raw_value", "");
+    e.type_id = j.value("type_id", e.type == LdfType::Unknown ? 255 : static_cast<int32_t>(e.type));
     std::string line = e.key + "=" + std::to_string(static_cast<int>(e.type)) + ":" + e.raw_value;
     auto entries = ldf_parse(line);
     if (!entries.empty()) {

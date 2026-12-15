@@ -6,6 +6,8 @@
 #include <string>
 #include <stdexcept>
 
+#include "common/utf16/utf16.h"
+
 namespace lu::assets {
 
 // Lightweight binary reader for little-endian data with bounds checking.
@@ -129,6 +131,18 @@ public:
         }
         pos_ += char_count * 2;
         return result;
+    }
+
+    // Lossless wide strings (UTF-16LE on disk -> UTF-8/WTF-8, see common/utf16/utf16.h).
+    // wstr8: u8 code-unit count; wstr32: u32 code-unit count. No sanity caps: a count
+    // past the end throws std::out_of_range like every other read.
+    std::string read_wstr8_utf8() {
+        uint8_t n = read_u8();
+        return utf16le_bytes_to_utf8(read_bytes(static_cast<size_t>(n) * 2));
+    }
+    std::string read_wstr32_utf8() {
+        uint32_t n = read_u32();
+        return utf16le_bytes_to_utf8(read_bytes(static_cast<size_t>(n) * 2));
     }
 
     // Read raw bytes

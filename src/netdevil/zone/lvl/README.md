@@ -65,18 +65,38 @@ Per object:
   Render technique (version >= 7):
     char[64] technique_name
     Per attribute:
-      char[64] name, u32 num_floats, bool is_color, f32[4] values
+      char[64] name, u32, u8, f32[16]
+      (the client reads 16 floats here — lu_formats' lvl.ksy says 4; no known
+       file has a render technique)
 ```
 
 ### Chunk 2002 — Particles
 
 ```
-Per particle:
-  u16     priority (version >= 43)
+Per particle (SceneLoader::LoadParticles @ 01048320):
+  s16     priority (version >= 43)
   f32[3]  position
   f32[4]  rotation (w, x, y, z — WXYZ in file)
   u4_wstr effect_names — semicolon-separated PSB paths
-  u4_wstr config — optional LDF config string
+  version < 46:  u16 (read and ignored)
+  version >= 46: u4_wstr config — LDF config string
+The client stops at the first particle whose effect_names is empty.
+```
+
+### Old (unchunked) layout
+
+Files that do not start with "CHNK" are read in one pass (SceneLoader::LoadLvlFile):
+
+```
+u16 version, u16 (ignored)
+version >= 32: u8 no_editor_settings
+version >= 37: u32 revision
+lighting, skydome (same layout as in chunk 2000)
+version >= 37 and no_editor_settings == 0: editor settings
+version >= 3:  u32 count, objects
+version >= 5:  u32 count, sounds — f32[3] position, then
+               version >= 35: u4_wstr config; before: wchar[260] name
+version >= 5:  particles (before version 44 the file may end before them)
 ```
 
 ## Versions
@@ -110,8 +130,15 @@ For chunk 2001 (Objects): `node_type` present at version >= 38, `glom_id` at ver
 
 - Little-endian byte order
 - Magic: `0x4B4E4843` ("CHNK") at the start of every chunk
-- Chunks can appear in any order; missing chunks are valid
-- Object config strings are UTF-16LE encoded, decoded to ASCII LDF
+- The FIB chunk (first in the file) gives the other chunks' offsets; 0 means absent
+- Config strings are UTF-16LE on disk and kept losslessly as UTF-8 (`config_text`),
+  then parsed with the client's rules (`ldf_parse_name_value`)
+- Lighting: blend time (>= 45), ambient, specular, upper hemi, light position (a vec3
+  in every version), then from 31 fog near/far (31-38) or draw distances (>= 39, cull
+  groups >= 40) and fog colour, directional colour (>= 36), spawn point (< 42)
+- `node_type` is kept as stored; the client uses values 0-10 and treats others as 1
+- Object and particle chunks end in 1-16 bytes of 0xCD padding; anything else, a short
+  read or bytes after the last chunk make `lvl_parse` throw
 - Rotation quaternions are stored as WXYZ in the file but typically used as XYZW
 - Verified against legouniverse.exe: ReadLvlObjectData @ 0103ba20
 

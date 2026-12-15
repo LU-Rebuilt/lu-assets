@@ -2,46 +2,87 @@
 #include "netdevil/common/ldf/ldf_reader.h"
 #include "common/binary_reader/binary_reader.h"
 
+#include <algorithm>
 #include <cstring>
+#include <string>
+
+// Reads .lvl files the way the 1.10.64 client does (SceneLoader, legouniverse.exe):
+//   LoadLvlFile          @ 01048a90  (old flat layout vs. CHNK layout)
+//   ReadLvlHeader        @ 010117d0
+//   ReadLightingInfo     @ 0102f8f0
+//   ReadSkydomeInfo      @ 0102f550
+//   ReadEditorSettings   @ 0101b090
+//   ReadLvlGameObjects   @ 0103c420 / ReadLvlObjectData @ 0103ba20
+//   LoadSounds           @ 0103c110
+//   LoadParticles        @ 01048320
+//   EnvironmentChunk::ReadLvlChunk2000 @ 01065720
+// Every short read throws LvlError. The one exception is an old-format file that ends
+// inside its object list (see LvlFile::objects_truncated).
 
 namespace lu::assets {
 
-// ── Chunk header ──────────────────────────────────────────────────────────────
+namespace {
+
+// Version thresholds (the client's own gates).
+constexpr uint32_t kMinObjects            = 3;   // objects section from here
+constexpr uint32_t kSoundsFrom            = 5;   // sounds + particles sections
+constexpr uint32_t kRenderTechniquesFrom  = 7;
+constexpr uint32_t kDrawDistancesFrom     = 31;  // fog near/far + fog colour
+constexpr uint32_t kHeaderFlagFrom        = 32;  // header no-editor-settings byte; object glom id
+constexpr uint32_t kSpawnRotationFrom     = 33;
+constexpr uint32_t kSkydomeExtrasFrom     = 34;
+constexpr uint32_t kSoundConfigFrom       = 35;  // before: a 260-WCHAR name
+constexpr uint32_t kDirectionalFrom       = 36;
+constexpr uint32_t kRevisionFrom          = 37;  // header revision; editor settings
+constexpr uint32_t kNodeTypeFrom          = 38;
+constexpr uint32_t kFullDrawDistancesFrom = 39;
+constexpr uint32_t kCullSettingsFrom      = 40;
+constexpr uint32_t kSpawnPointBefore      = 42;
+constexpr uint32_t kParticlePriorityFrom  = 43;
+constexpr uint32_t kParticlesAlwaysFrom   = 44;
+constexpr uint32_t kBlendTimeFrom         = 45;
+constexpr uint32_t kParticleConfigFrom    = 46;
+
+constexpr size_t kChunkHeaderSize = 20;  // magic, id, header_version, data_version, size, data_offset
 
 struct ChunkHeader {
-    uint32_t id;
-    uint16_t header_version;
-    uint16_t data_version;
-    uint32_t total_size;   // Full chunk size including the 20-byte CHNK header
-    uint32_t data_offset;  // Absolute file offset of the chunk payload
-    size_t   chunk_pos;    // File offset where the CHNK magic was found
+    uint32_t id = 0;
+    uint16_t header_version = 0;
+    uint16_t data_version = 0;
+    uint32_t total_size = 0;   // whole chunk, header included
+    uint32_t data_offset = 0;  // absolute offset of the payload
+    size_t   pos = 0;          // absolute offset of the "CHNK" magic
 };
 
-// Scan forward for the next CHNK magic. Returns true on success.
-// `chunk_pos` on the reader is set to the byte after the full header (i.e.,
-// scan continues from there after this call), but CallerMust use chunk_pos
-// to advance to the next chunk boundary.
-static bool find_next_chunk(BinaryReader& r, ChunkHeader& out) {
-    while (r.remaining() >= 20) {
-        size_t scan_pos = r.pos();
-        uint32_t magic = r.read_u32();
-        if (magic == LVL_CHUNK_MAGIC) {
-            out.chunk_pos     = scan_pos;
-            out.id            = r.read_u32();
-            out.header_version= r.read_u16();
-            out.data_version  = r.read_u16();
-            out.total_size    = r.read_u32();
-            out.data_offset   = r.read_u32();
-            return true;
-        }
-        r.seek(scan_pos + 1);
+ChunkHeader read_chunk_header(std::span<const uint8_t> file, size_t at, uint32_t expected_id) {
+    if (at > file.size() || file.size() - at < kChunkHeaderSize) {
+        throw LvlError("LVL: chunk " + std::to_string(expected_id) + " header at " +
+                       std::to_string(at) + " is past the end of the file");
     }
-    return false;
+    BinaryReader r(file.subspan(at, kChunkHeaderSize));
+    if (r.read_u32() != LVL_CHUNK_MAGIC) {
+        throw LvlError("LVL: no CHNK magic at " + std::to_string(at));
+    }
+    ChunkHeader h;
+    h.pos = at;
+    h.id = r.read_u32();
+    h.header_version = r.read_u16();
+    h.data_version = r.read_u16();
+    h.total_size = r.read_u32();
+    h.data_offset = r.read_u32();
+    if (h.id != expected_id) {
+        throw LvlError("LVL: chunk at " + std::to_string(at) + " is " + std::to_string(h.id) +
+                       ", expected " + std::to_string(expected_id));
+    }
+    if (h.total_size < kChunkHeaderSize || h.total_size > file.size() - at ||
+        h.data_offset < at + kChunkHeaderSize || h.data_offset > at + h.total_size) {
+        throw LvlError("LVL: chunk " + std::to_string(h.id) + " at " + std::to_string(at) +
+                       " has a bad size/data offset");
+    }
+    return h;
 }
 
-// ── Common helpers ────────────────────────────────────────────────────────────
-
-static Vec3 read_vec3(BinaryReader& r) {
+Vec3 read_vec3(BinaryReader& r) {
     Vec3 v;
     v.x = r.read_f32();
     v.y = r.read_f32();
@@ -49,8 +90,8 @@ static Vec3 read_vec3(BinaryReader& r) {
     return v;
 }
 
-// Quaternion stored W-first in the file; convert to XYZW for our struct.
-static Quat read_quat_wxyz(BinaryReader& r) {
+// Quaternion stored W-first in the file; our struct is XYZW.
+Quat read_quat_wxyz(BinaryReader& r) {
     Quat q;
     q.w = r.read_f32();
     q.x = r.read_f32();
@@ -59,443 +100,389 @@ static Quat read_quat_wxyz(BinaryReader& r) {
     return q;
 }
 
-// u4_str: u32 byte-length + ASCII bytes (NOT char_count × 2).
-// Used in skydome filenames. The ksy type is ASCII, so length = byte count.
-static std::string read_u4_str(BinaryReader& r) {
+// LuzReader::ReadString32: u32 byte count + narrow bytes. Kept byte-for-byte (the
+// client drops one trailing NUL when it uses the string; we keep the stored bytes).
+std::string read_u4_str(BinaryReader& r) {
     uint32_t len = r.read_u32();
-    if (len == 0 || len > 4096) { r.skip(len); return {}; }
-    std::string s(len, '\0');
     auto bytes = r.read_bytes(len);
-    std::memcpy(s.data(), bytes.data(), len);
-    return s;
+    return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
 
-// u4_wstr: u32 char_count + char_count × UTF-16LE chars → ASCII.
-// Used in effect_names and particle config_data.
-static std::string read_u4_wstr(BinaryReader& r) {
-    uint32_t char_count = r.read_u32();
-    if (char_count == 0) return {};
-    if (char_count > 65536) { r.skip(char_count * 2); return {}; }
-    std::string result;
-    result.reserve(char_count);
-    for (uint32_t i = 0; i < char_count; ++i) {
-        uint16_t wc = r.read_u16();
-        result += static_cast<char>(wc < 128 ? wc : '?');
-    }
-    return result;
-}
-
-// Read a null-terminated ASCII string from a fixed-size field.
-static std::string read_fixed_str(BinaryReader& r, size_t field_size) {
-    auto bytes = r.read_bytes(field_size);
+// A fixed 64-byte narrow field: the string is everything up to the first NUL.
+std::string fixed_str(std::span<const uint8_t> bytes) {
     size_t len = 0;
-    while (len < field_size && bytes[len] != 0) ++len;
+    while (len < bytes.size() && bytes[len] != 0) ++len;
     return std::string(reinterpret_cast<const char*>(bytes.data()), len);
 }
 
-// ── Chunk 2000: Environment ───────────────────────────────────────────────────
+// u32 char count + UTF-16LE config text: decoded losslessly, then parsed like the client.
+void read_config(BinaryReader& r, std::string& text, std::vector<LdfEntry>& entries) {
+    text = r.read_wstr32_utf8();
+    entries = ldf_parse_name_value(text);
+}
 
-// lighting_info — version-gated per lu_formats/files/lvl.ksy.
-// Offsets are absolute within the file, so we create a fresh BinaryReader for each sub-section.
-static LvlLightingInfo parse_lighting_seq(BinaryReader& r, uint32_t version) {
+// ── Environment ───────────────────────────────────────────────────────────────
+
+LvlLightingInfo parse_lighting(BinaryReader& r, uint32_t version) {
     LvlLightingInfo li;
 
-    // blend_time (version >= 45)
-    if (version >= 45) li.blend_time = r.read_f32();
+    if (version >= kBlendTimeFrom) li.blend_time = r.read_f32();
 
-    // ambient, specular, upper_hemi (3 floats each, always present)
     for (float& f : li.ambient)    f = r.read_f32();
     for (float& f : li.specular)   f = r.read_f32();
     for (float& f : li.upper_hemi) f = r.read_f32();
+    li.position = read_vec3(r);
 
-    // v35/36: two light-direction angles instead of the position vec3.
-    if (version == 35 || version == 36) {
-        li.has_light_angles = true;
-        li.light_angles[0] = r.read_f32();
-        li.light_angles[1] = r.read_f32();
-    } else {
-        li.position = read_vec3(r);
-    }
-
-    // Draw distances (version >= 39)
-    if (version >= 39) {
-        li.has_draw_distances = true;
-        auto& mn = li.min_draw;
-        mn.fog_near = r.read_f32(); mn.fog_far = r.read_f32();
-        mn.post_fog_solid = r.read_f32(); mn.post_fog_fade = r.read_f32();
-        mn.static_obj_distance = r.read_f32(); mn.dynamic_obj_distance = r.read_f32();
-
-        auto& mx = li.max_draw;
-        mx.fog_near = r.read_f32(); mx.fog_far = r.read_f32();
-        mx.post_fog_solid = r.read_f32(); mx.post_fog_fade = r.read_f32();
-        mx.static_obj_distance = r.read_f32(); mx.dynamic_obj_distance = r.read_f32();
-    }
-
-    // Cull data (version >= 40)
-    if (version >= 40) {
-        uint32_t num = r.read_u32();
-        li.cull_vals.reserve(num);
-        for (uint32_t i = 0; i < num && r.remaining() >= 12; ++i) {
-            LvlCullVal cv;
-            cv.group_id = r.read_u32();
-            cv.min      = r.read_f32();
-            cv.max      = r.read_f32();
-            li.cull_vals.push_back(cv);
+    if (version >= kDrawDistancesFrom) {
+        if (version < kFullDrawDistancesFrom) {
+            // Fog near/far only (the client copies them to both min and max).
+            li.fog_near = r.read_f32();
+            li.fog_far  = r.read_f32();
+        } else {
+            li.has_draw_distances = true;
+            auto read_dd = [&](LvlDrawDistances& d) {
+                d.fog_near = r.read_f32();
+                d.fog_far = r.read_f32();
+                d.post_fog_solid = r.read_f32();
+                d.post_fog_fade = r.read_f32();
+                d.static_obj_distance = r.read_f32();
+                d.dynamic_obj_distance = r.read_f32();
+            };
+            read_dd(li.min_draw);
+            read_dd(li.max_draw);
+            if (version >= kCullSettingsFrom) {
+                uint32_t num = r.read_u32();
+                for (uint32_t i = 0; i < num; ++i) {
+                    LvlCullVal cv;
+                    cv.group_id = r.read_u32();
+                    cv.min      = r.read_f32();
+                    cv.max      = r.read_f32();
+                    li.cull_vals.push_back(cv);
+                }
+            }
         }
-    }
-
-    // Fog near/far (version 31–38 only)
-    if (version >= 31 && version < 39) {
-        li.fog_near = r.read_f32();
-        li.fog_far  = r.read_f32();
-    }
-
-    // Fog color (version >= 31)
-    if (version >= 31) {
         for (float& f : li.fog_color) f = r.read_f32();
     }
 
-    // Directional light (version >= 36)
-    if (version >= 36) {
+    if (version >= kDirectionalFrom) {
         for (float& f : li.dir_light) f = r.read_f32();
     }
 
-    // Spawn position (version < 42)
-    if (version < 42) {
-        li.has_spawn    = true;
+    if (version < kSpawnPointBefore) {
+        li.has_spawn = true;
         li.start_position = read_vec3(r);
-        // Spawn rotation (version 33–41)
-        if (version >= 33) li.start_rotation = read_quat_wxyz(r);
+        if (version >= kSpawnRotationFrom) li.start_rotation = read_quat_wxyz(r);
     }
-
     return li;
 }
 
-static LvlLightingInfo parse_lighting(std::span<const uint8_t> file_data,
-                                       uint32_t abs_offset,
-                                       uint32_t version) {
-    if (abs_offset == 0 || abs_offset >= file_data.size()) return {};
-    BinaryReader r(file_data.subspan(abs_offset));
-    return parse_lighting_seq(r, version);
-}
-
-static LvlSkydomeInfo parse_skydome_seq(BinaryReader& r, uint32_t version) {
+LvlSkydomeInfo parse_skydome(BinaryReader& r, uint32_t version) {
     LvlSkydomeInfo si;
     si.filename = read_u4_str(r);
-
-    // sky_layer + ring_layer[0-3] (version >= 34)
-    if (version >= 34 && r.remaining() >= 4) {
+    if (version >= kSkydomeExtrasFrom) {
         si.sky_layer_filename = read_u4_str(r);
-        for (auto& rl : si.ring_layer) {
-            if (r.remaining() >= 4) rl = read_u4_str(r);
-        }
+        for (auto& rl : si.ring_layer) rl = read_u4_str(r);
     }
     return si;
 }
 
-static LvlSkydomeInfo parse_skydome(std::span<const uint8_t> file_data,
-                                     uint32_t abs_offset,
-                                     uint32_t version) {
-    if (abs_offset == 0 || abs_offset >= file_data.size()) return {};
-    BinaryReader r(file_data.subspan(abs_offset));
-    return parse_skydome_seq(r, version);
-}
-
-static LvlEditorSettings parse_editor_seq(BinaryReader& r) {
+// u32 block size, u32 colour count, count × 3 floats. The client reads the colours and
+// not the size (except when it skips the block); we check the two agree.
+LvlEditorSettings parse_editor(BinaryReader& r) {
     LvlEditorSettings es;
-    r.skip(4);  // chunk_size (u32) — size of this sub-block; we read sequentially
+    uint32_t block_size = r.read_u32();
+    size_t start = r.pos();
     uint32_t num_colors = r.read_u32();
-    if (num_colors > 4096) return es;
-    es.saved_colors.reserve(num_colors);
-    for (uint32_t i = 0; i < num_colors && r.remaining() >= 12; ++i) {
+    for (uint32_t i = 0; i < num_colors; ++i) {
         LvlEditorColor c;
         c.r = r.read_f32();
         c.g = r.read_f32();
         c.b = r.read_f32();
         es.saved_colors.push_back(c);
     }
+    if (r.pos() - start != block_size) {
+        throw LvlError("LVL: editor settings size " + std::to_string(block_size) +
+                       " does not match its " + std::to_string(num_colors) + " colours");
+    }
     return es;
 }
 
-static LvlEditorSettings parse_editor(std::span<const uint8_t> file_data,
-                                       uint32_t abs_offset) {
-    if (abs_offset == 0 || abs_offset >= file_data.size()) return {};
-    BinaryReader r(file_data.subspan(abs_offset));
-    return parse_editor_seq(r);
-}
-
-// Chunk 2000 payload: 3 absolute offsets → lighting, skydome, editor.
-static LvlEnvironmentData parse_env_chunk(std::span<const uint8_t> file_data,
-                                           uint32_t data_offset,
-                                           uint32_t version) {
-    LvlEnvironmentData env;
-    if (data_offset + 12 > file_data.size()) return env;
-
-    BinaryReader r(file_data.subspan(data_offset, 12));
-    uint32_t ofs_lighting = r.read_u32();
-    uint32_t ofs_skydome  = r.read_u32();
-    uint32_t ofs_editor   = r.read_u32();
-
-    env.lighting = parse_lighting(file_data, ofs_lighting, version);
-    env.skydome  = parse_skydome(file_data, ofs_skydome, version);
-
-    if (version >= 37 && ofs_editor != 0) {
-        env.editor     = parse_editor(file_data, ofs_editor);
-        env.has_editor = true;
+// A sub-reader starting at an absolute offset (the environment chunk's offsets).
+BinaryReader reader_at(std::span<const uint8_t> file, uint32_t offset, const char* what) {
+    if (offset >= file.size()) {
+        throw LvlError(std::string("LVL: ") + what + " offset " + std::to_string(offset) +
+                       " is past the end of the file");
     }
-
-    return env;
+    return BinaryReader(file.subspan(offset));
 }
 
-// ── Chunk 2001: Objects ───────────────────────────────────────────────────────
+// ── Objects ───────────────────────────────────────────────────────────────────
 
-// Object config string: u32 char_count + char_count × UTF-16LE → ASCII → LDF parse.
-static std::vector<LdfEntry> read_object_config(BinaryReader& r) {
-    uint32_t char_count = r.read_u32();
-    if (char_count == 0) return {};
-    if (char_count > 1000000) { r.skip(char_count * 2); return {}; }
-
-    std::string ascii;
-    ascii.reserve(char_count);
-    for (uint32_t i = 0; i < char_count; ++i) {
-        uint16_t wc = r.read_u16();
-        ascii += static_cast<char>(wc < 128 ? wc : '?');
-    }
-    return ldf_parse(ascii);
-}
-
-// render_technique — lu_formats/files/lvl.ksy render_technique + render_attr.
-// num_render_attrs u32; if > 0: name (64-byte ASCII); then num_render_attrs × render_attr.
-// render_attr: name (64-byte ASCII), num_floats u32, is_color u8, floats[4].
-static LvlRenderTechnique read_render_technique(BinaryReader& r) {
+LvlRenderTechnique read_render_technique(BinaryReader& r) {
     LvlRenderTechnique rt;
     uint32_t num_attrs = r.read_u32();
     if (num_attrs == 0) return rt;
 
-    if (r.remaining() >= 64)
-        rt.name = read_fixed_str(r, 64);
-
-    rt.attrs.reserve(num_attrs);
+    auto name = r.read_bytes(64);
+    rt.name_field.assign(name.begin(), name.end());
+    rt.name = fixed_str(name);
     for (uint32_t i = 0; i < num_attrs; ++i) {
-        if (r.remaining() < 64 + 4 + 1 + 16) break;
         LvlRenderAttr attr;
-        attr.name       = read_fixed_str(r, 64);
-        attr.num_floats = r.read_u32();
-        attr.is_color   = r.read_u8() != 0;
+        auto an = r.read_bytes(64);
+        attr.name_field.assign(an.begin(), an.end());
+        attr.name          = fixed_str(an);
+        attr.num_floats    = r.read_u32();
+        attr.is_color_byte = r.read_u8();
+        attr.is_color      = attr.is_color_byte != 0;
         for (float& f : attr.values) f = r.read_f32();
         rt.attrs.push_back(std::move(attr));
     }
     return rt;
 }
 
-// Parse one scene object. headerVersion is from the fib chunk.
-static LvlObject parse_object(BinaryReader& r, uint32_t version) {
+LvlObject parse_object(BinaryReader& r, uint32_t version) {
     LvlObject obj;
     obj.object_id = r.read_u64();
     obj.lot       = r.read_u32();
-
-    // obj_type: version >= 38 (ksy says >=38, not >37)
-    if (version >= 38) {
-        uint32_t nt = r.read_u32();
-        obj.node_type = static_cast<LvlNodeType>(nt <= 15 ? nt : 1);
-    }
-
-    // glom_id: version >= 32
-    if (version >= 32) obj.glom_id = r.read_u32();
-
+    if (version >= kNodeTypeFrom) obj.node_type = static_cast<LvlNodeType>(r.read_u32());
+    if (version >= kHeaderFlagFrom) obj.glom_id = r.read_u32();
     obj.position = read_vec3(r);
-    obj.rotation = read_quat_wxyz(r);  // File: WXYZ; stored as XYZW (conversion in read_quat_wxyz)
+    obj.rotation = read_quat_wxyz(r);
     obj.scale    = r.read_f32();
-
-    obj.config = read_object_config(r);
-
-    // render_technique (version >= 7)
-    if (version >= 7) {
-        obj.render_technique = read_render_technique(r);
-    }
-
+    read_config(r, obj.config_text, obj.config);
+    if (version >= kRenderTechniquesFrom) obj.render_technique = read_render_technique(r);
     return obj;
 }
 
-// ── Chunk 2002: Particles ─────────────────────────────────────────────────────
+// ── Particles ─────────────────────────────────────────────────────────────────
 
-static LvlParticle parse_particle(BinaryReader& r, uint32_t version) {
+LvlParticle parse_particle(BinaryReader& r, uint32_t version) {
     LvlParticle p;
-
-    // priority (version >= 43)
-    if (version >= 43) p.priority = r.read_u16();
-
+    if (version >= kParticlePriorityFrom) p.priority = r.read_s16();
     p.position = read_vec3(r);
     p.rotation = read_quat_wxyz(r);
-
-    // effect_names: u4_wstr (u32 char_count + UTF-16LE)
-    p.effect_names = read_u4_wstr(r);
-
-    if (version < 46) {
-        // null_terminator: 2 bytes [0x00, 0x00]
-        r.skip(2);
+    p.effect_names = r.read_wstr32_utf8();
+    if (version < kParticleConfigFrom) {
+        p.unused_u16 = r.read_u16();
     } else {
-        // config_data: u4_wstr parsed as LDF (added in v46, replacing null_terminator)
-        std::string cfg_str = read_u4_wstr(r);
-        if (!cfg_str.empty()) p.config = ldf_parse(cfg_str);
+        read_config(r, p.config_text, p.config);
     }
-
     return p;
 }
 
-// ── Main parser ───────────────────────────────────────────────────────────────
+// Reads `count` particles, stopping like the client at the first one with no effect
+// names; whatever the client would not read (up to `end`) goes to particles_unread_tail.
+void parse_particles(BinaryReader& r, size_t end, uint32_t version, LvlFile& lvl) {
+    uint32_t count = r.read_u32();
+    lvl.particles_declared_count = count;
+    for (uint32_t i = 0; i < count; ++i) {
+        lvl.particles.push_back(parse_particle(r, version));
+        if (lvl.particles.back().effect_names.empty()) {
+            if (r.pos() > end) throw LvlError("LVL: particle data runs past its section");
+            auto rest = r.read_bytes(end - r.pos());
+            lvl.particles_unread_tail.assign(rest.begin(), rest.end());
+            break;
+        }
+    }
+}
 
-// Old pre-chunked container: u16 version twice, then (version-gated, see lvl_types.h)
-// u8 old_unknown_byte + u32 revision, then the chunk 2000/2001/2002 payloads laid out
-// sequentially (no offsets), plus an env-block section between objects and particles
-// that the chunked format dropped. Layout verified to exact-EOF against 616 shipped
-// files (versions 36-43) across every client dump, plus 9 leaked pre-release files
-// (versions 31-34) with a shorter header.
-static LvlFile parse_old_lvl(std::span<const uint8_t> data) {
+// Bytes left in an object/particle chunk after its data: the editor pads each chunk with
+// 0xCD (at least one byte) up to a 16-byte boundary. Anything else is an error.
+void check_chunk_padding(BinaryReader& r, size_t chunk_end, const char* what) {
+    if (r.pos() > chunk_end) {
+        throw LvlError(std::string("LVL: ") + what + " data runs past the end of its chunk");
+    }
+    auto rest = r.read_bytes(chunk_end - r.pos());
+    if (rest.size() > 16) {
+        throw LvlError(std::string("LVL: ") + std::to_string(rest.size()) +
+                       " unread bytes at the end of the " + what + " chunk");
+    }
+    for (uint8_t b : rest) {
+        if (b != 0xCD) {
+            throw LvlError(std::string("LVL: non-padding byte left at the end of the ") +
+                           what + " chunk");
+        }
+    }
+}
+
+// ── Old (unchunked) layout ────────────────────────────────────────────────────
+
+LvlFile parse_old_lvl(std::span<const uint8_t> data) {
     BinaryReader r(data);
     LvlFile lvl;
     lvl.old_format = true;
 
-    uint16_t header_version = r.read_u16();
-    uint16_t data_version   = r.read_u16();
-    if (header_version != data_version) {
-        throw LvlError("LVL(old): header/data version mismatch");
-    }
-    lvl.version = header_version;
-    lvl.env_data_version = data_version;
+    lvl.version = r.read_u16();
+    lvl.old_second_version = r.read_u16();
+    lvl.env_data_version = lvl.old_second_version;
+    const uint32_t v = lvl.version;
 
-    lvl.has_old_unknown_byte = lvl.version >= 32;
-    lvl.has_revision_field   = lvl.version >= 36;
-    if (lvl.has_old_unknown_byte) lvl.old_unknown_byte = r.read_u8();
-    if (lvl.has_revision_field)   lvl.revision = r.read_u32();
+    if (v >= kHeaderFlagFrom) lvl.no_editor_settings = r.read_u8();
+    if (v >= kRevisionFrom)   lvl.revision = r.read_u32();
 
-    lvl.environment.lighting = parse_lighting_seq(r, lvl.version);
-    lvl.environment.skydome  = parse_skydome_seq(r, lvl.version);
-    if (lvl.version >= 37) {
-        lvl.environment.editor     = parse_editor_seq(r);
+    lvl.environment.lighting = parse_lighting(r, v);
+    lvl.environment.skydome  = parse_skydome(r, v);
+    if (v >= kRevisionFrom && lvl.no_editor_settings == 0) {
+        lvl.environment.editor     = parse_editor(r);
         lvl.environment.has_editor = true;
     }
     lvl.has_environment = true;
 
-    uint32_t num_objects = r.read_u32();
-    if (num_objects > 1000000) throw LvlError("LVL(old): unreasonable object count");
-    lvl.objects.reserve(num_objects);
-    for (uint32_t i = 0; i < num_objects; ++i) {
-        lvl.objects.push_back(parse_object(r, lvl.version));
+    if (v < kMinObjects) {
+        // The client refuses to read objects (or anything after them) from these.
+        if (r.remaining() != 0) {
+            throw LvlError("LVL(old): " + std::to_string(r.remaining()) +
+                           " bytes after the skydome of a version " + std::to_string(v) +
+                           " file, which has no object section");
+        }
+        return lvl;
     }
-    lvl.has_objects = true;
 
-    uint32_t num_blocks = r.read_u32();
-    if (num_blocks > 100000) throw LvlError("LVL(old): unreasonable env block count");
-    lvl.old_env_blocks.reserve(num_blocks);
-    for (uint32_t i = 0; i < num_blocks; ++i) {
+    lvl.has_objects = true;
+    uint32_t num_objects = r.read_u32();
+    lvl.objects_declared_count = num_objects;
+    for (uint32_t i = 0; i < num_objects; ++i) {
+        size_t start = r.pos();
+        try {
+            lvl.objects.push_back(parse_object(r, v));
+        } catch (const std::out_of_range&) {
+            // The file ends inside this object (see LvlFile::objects_truncated).
+            lvl.objects_truncated = true;
+            auto tail = data.subspan(start);
+            lvl.objects_truncated_tail.assign(tail.begin(), tail.end());
+            return lvl;
+        }
+    }
+
+    if (v < kSoundsFrom) {
+        if (r.remaining() != 0) {
+            throw LvlError("LVL(old): " + std::to_string(r.remaining()) +
+                           " bytes after the objects of a version " + std::to_string(v) + " file");
+        }
+        return lvl;
+    }
+
+    uint32_t num_sounds = r.read_u32();
+    for (uint32_t i = 0; i < num_sounds; ++i) {
         LvlEnvBlock block;
         block.position = read_vec3(r);
-        if (lvl.has_revision_field) {
-            std::string cfg = read_u4_wstr(r);
-            if (!cfg.empty()) block.config = ldf_parse(cfg);
+        if (v >= kSoundConfigFrom) {
+            read_config(r, block.config_text, block.config);
         } else {
-            // Fixed 260-WCHAR (520-byte) null-padded name buffer — see lvl_types.h.
+            // A fixed MAX_PATH (260 WCHAR) name buffer.
             auto buf = r.read_bytes(520);
-            std::string name;
-            for (size_t c = 0; c + 1 < buf.size(); c += 2) {
-                uint16_t wc = static_cast<uint16_t>(buf[c] | (buf[c + 1] << 8));
-                if (wc == 0) break;
-                name += static_cast<char>(wc < 128 ? wc : '?');
-            }
-            block.old_name = std::move(name);
+            block.old_name_buffer.assign(buf.begin(), buf.end());
+            size_t units = 0;
+            while (units < 260 && (buf[units * 2] | buf[units * 2 + 1]) != 0) ++units;
+            block.old_name = utf16le_bytes_to_utf8(buf.subspan(0, units * 2));
         }
         lvl.old_env_blocks.push_back(std::move(block));
     }
 
-    // A few dev-era files end right before the particle section; has_particles records
-    // whether the section exists so writes round-trip.
-    if (r.remaining() >= 4) {
-        uint32_t num_particles = r.read_u32();
-        if (num_particles > 100000) throw LvlError("LVL(old): unreasonable particle count");
-        lvl.particles.reserve(num_particles);
-        for (uint32_t i = 0; i < num_particles; ++i) {
-            lvl.particles.push_back(parse_particle(r, lvl.version));
-        }
-        lvl.has_particles = true;
-    }
+    // Before version 44 the particle section may be missing (the file ends here).
+    if (v < kParticlesAlwaysFrom && r.remaining() == 0) return lvl;
 
+    lvl.has_particles = true;
+    parse_particles(r, data.size(), v, lvl);
+
+    if (r.remaining() != 0) {
+        throw LvlError("LVL(old): " + std::to_string(r.remaining()) +
+                       " unread byte(s) after the particles");
+    }
     return lvl;
 }
 
+} // anonymous namespace
+
 LvlFile lvl_parse(std::span<const uint8_t> data) {
-    // Old pre-chunked files have no CHNK magic at offset 0.
-    if (data.size() >= 4 && memcmp(data.data(), "CHNK", 4) != 0) {
-        return parse_old_lvl(data);
+    if (data.size() < 4) throw LvlError("LVL: file is too short (" + std::to_string(data.size()) + " bytes)");
+
+    // Old flat files have no CHNK magic at offset 0.
+    if (memcmp(data.data(), "CHNK", 4) != 0) {
+        try {
+            return parse_old_lvl(data);
+        } catch (const std::out_of_range& e) {
+            throw LvlError(std::string("LVL(old): ") + e.what());
+        }
     }
 
-    BinaryReader r(data);
     LvlFile lvl;
+    try {
+        // Chunk 1000 (FIB): version, revision and the offsets of the other three chunks
+        // (0 = absent). The client follows these offsets; it does not scan.
+        ChunkHeader fib = read_chunk_header(data, 0, 1000);
+        BinaryReader fr(data.subspan(fib.data_offset, fib.pos + fib.total_size - fib.data_offset));
+        lvl.version  = fr.read_u32();
+        lvl.revision = fr.read_u32();
+        uint32_t ofs_env  = fr.read_u32();
+        uint32_t ofs_obj  = fr.read_u32();
+        uint32_t ofs_part = fr.read_u32();
+        check_chunk_padding(fr, fr.size(), "FIB");
+        size_t file_end = fib.pos + fib.total_size;
 
-    ChunkHeader chunk;
-    while (find_next_chunk(r, chunk)) {
-        // Chunk boundary: chunk_pos + total_size (NOT start_pos + (size-20)).
-        // total_size is the full chunk size including the 20-byte header.
-        // The gap between header end (chunk_pos+20) and data_offset may contain
-        // 0xCD padding bytes; advancing by total_size correctly skips to the next
-        // chunk regardless of padding.
-        size_t chunk_end = chunk.chunk_pos + chunk.total_size;
-        if (chunk_end > data.size()) chunk_end = data.size();
-
-        size_t data_available = (chunk.data_offset < data.size())
-            ? (chunk_end - chunk.data_offset)
-            : 0;
-
-        if (chunk.id == 1000 && data_available >= 4) {
-            // fib_data: version u32, revision u32, ofs_env u32, ofs_obj u32, ofs_particle u32.
-            // Minimum: 4 bytes (version). Full spec: 20 bytes (5 u32s).
-            BinaryReader cr(data.subspan(chunk.data_offset, data_available));
-            lvl.version  = cr.read_u32();
-            if (data_available >= 8)  lvl.revision = cr.read_u32();
-            // Offset fields (ofs_environment, ofs_object, ofs_particle) are absolute
-            // file offsets to the respective CHNK headers. We discover chunks via
-            // find_next_chunk scanning so we don't need to seek to them explicitly.
+        if (ofs_env != 0) {
+            ChunkHeader h = read_chunk_header(data, ofs_env, 2000);
+            file_end = std::max(file_end, h.pos + h.total_size);
+            lvl.has_environment  = true;
+            lvl.env_data_version = h.data_version;
+            BinaryReader er(data.subspan(h.data_offset, h.pos + h.total_size - h.data_offset));
+            uint32_t ofs_lighting = er.read_u32();
+            uint32_t ofs_skydome  = er.read_u32();
+            uint32_t ofs_editor   = er.read_u32();
+            // The client reads all three parts only when there is lighting.
+            lvl.environment.has_lighting = ofs_lighting != 0;
+            if (ofs_lighting != 0) {
+                auto lr = reader_at(data, ofs_lighting, "lighting");
+                lvl.environment.lighting = parse_lighting(lr, lvl.version);
+                auto sr = reader_at(data, ofs_skydome, "skydome");
+                lvl.environment.skydome = parse_skydome(sr, lvl.version);
+                if (lvl.version >= kRevisionFrom && ofs_editor != 0) {
+                    auto edr = reader_at(data, ofs_editor, "editor settings");
+                    lvl.environment.editor     = parse_editor(edr);
+                    lvl.environment.has_editor = true;
+                }
+            } else if (ofs_skydome != 0 || ofs_editor != 0) {
+                throw LvlError("LVL: environment chunk has a skydome/editor offset but no lighting");
+            }
         }
-        else if (chunk.id == 2000 && data_available >= 12) {
-            // Environment chunk
-            lvl.environment     = parse_env_chunk(data, chunk.data_offset, lvl.version);
-            lvl.has_environment = true;
-            lvl.env_data_version = chunk.data_version;
-        }
-        else if (chunk.id == 2001 && data_available >= 4) {
-            // SceneObjectData chunk
+
+        if (ofs_obj != 0) {
+            ChunkHeader h = read_chunk_header(data, ofs_obj, 2001);
+            file_end = std::max(file_end, h.pos + h.total_size);
             lvl.has_objects = true;
-            BinaryReader cr(data.subspan(chunk.data_offset, data_available));
-            uint32_t obj_count = cr.read_u32();
-            lvl.objects.reserve(obj_count);
-            for (uint32_t i = 0; i < obj_count; ++i) {
-                if (cr.remaining() < 8) break;
-                try {
-                    lvl.objects.push_back(parse_object(cr, lvl.version));
-                } catch (const std::out_of_range&) {
-                    break;
-                }
-            }
-        }
-        else if (chunk.id == 2002 && data_available >= 4) {
-            // Particle chunk
-            lvl.has_particles = true;
-            BinaryReader cr(data.subspan(chunk.data_offset, data_available));
+            size_t end = h.pos + h.total_size;
+            BinaryReader cr(data.subspan(0, end));
+            cr.seek(h.data_offset);
             uint32_t count = cr.read_u32();
-            lvl.particles.reserve(count);
+            lvl.objects_declared_count = count;
             for (uint32_t i = 0; i < count; ++i) {
-                if (cr.remaining() < 14) break;
-                try {
-                    lvl.particles.push_back(parse_particle(cr, lvl.version));
-                } catch (const std::out_of_range&) {
-                    break;
-                }
+                lvl.objects.push_back(parse_object(cr, lvl.version));
             }
+            check_chunk_padding(cr, end, "object");
         }
 
-        r.seek(chunk_end);
-    }
+        if (ofs_part != 0) {
+            ChunkHeader h = read_chunk_header(data, ofs_part, 2002);
+            file_end = std::max(file_end, h.pos + h.total_size);
+            lvl.has_particles = true;
+            size_t end = h.pos + h.total_size;
+            BinaryReader cr(data.subspan(0, end));
+            cr.seek(h.data_offset);
+            // Padding is not particle data: give parse_particles the end of the data
+            // proper (trailing 0xCD bytes, at most 16) for any unread tail.
+            size_t data_end = end;
+            while (data_end > cr.pos() && end - data_end < 16 && data[data_end - 1] == 0xCD) --data_end;
+            parse_particles(cr, data_end, lvl.version, lvl);
+            check_chunk_padding(cr, end, "particle");
+        }
 
+        if (file_end != data.size()) {
+            throw LvlError("LVL: " + std::to_string(data.size() - file_end) +
+                           " byte(s) after the last chunk");
+        }
+    } catch (const std::out_of_range& e) {
+        throw LvlError(std::string("LVL: ") + e.what());
+    }
     return lvl;
 }
 

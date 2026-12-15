@@ -63,6 +63,12 @@ struct LdfEntry {
     LdfType     type  = LdfType::Unknown;
     LdfValue    value;              // Parsed value, type matches `type`
     std::string raw_value;         // Original value string (before parsing)
+    // The type number exactly as the text gave it (the client's _wtoi of the part
+    // before ':'), kept so an id with no LdfType (2, 6, 10, ...) survives a write.
+    // -1 = the entry had no ':' at all: the client then stores the key with no type
+    // and an empty value (LwoNameValue::SplitTypeAndValue), and so does
+    // ldf_parse_name_value. 255 = not known (entries built in code before this field).
+    int32_t     type_id = 255;
 };
 // Raw string key-value pairs (no type IDs). Used by LUZ binary LDF in
 // path waypoint configs.

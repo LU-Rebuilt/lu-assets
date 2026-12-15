@@ -11,7 +11,13 @@ LDF is a typed key-value configuration system used pervasively in LEGO Universe.
 
 Each entry is one line with the format: `key=type_id:value`
 
-Lines are separated by `\n` (LF). Keys and values are ASCII (after UTF-16LE decode from the source context).
+Lines are separated by `\n` (LF). The text is UTF-16LE in the source file and UTF-8 here.
+
+For text from client data files (.lvl configs) use `ldf_parse_name_value`, which follows
+the client (LwoNameValue::FromString @ 010fa220): entries split at both `,` and `\n`, a
+`\r` stays in the value, the text ends at the first U+0000, the type is `_wtoi` of the text
+before the first `:` (so `o:x` is type 0), and an entry with no `:` has no type and an
+empty value. `ldf_parse` is the older line-based parser (used for boot.cfg-style text).
 
 ```
 Example:
@@ -57,7 +63,7 @@ No versioning -- both text and binary LDF use a single format with no version fi
 ## Key Details
 
 - Text LDF: type IDs 2, 6, 10-12, 14+ are not used in practice
-- Text LDF strings are encoded as UTF-16LE in the source file, decoded to ASCII for parsing
+- Text LDF strings are encoded as UTF-16LE in the source file, decoded losslessly to UTF-8
 - Binary LDF stores raw string pairs without type ID encoding
 - The format is used in LVL chunk 2001 (object config), LUZ path waypoints, and network replication
 

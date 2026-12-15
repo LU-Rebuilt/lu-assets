@@ -52,7 +52,15 @@ Offset  Size      Type        Field
 +var    36*F      struct[]    flairs — decoration objects (F = flair_count)
 (version >= 32):
 +var    R*R       u8[]        scene_map — per-texel scene ID
+(version < 32):
++var    (R+1)^2   u8[]        scene_map — version 31: the client keeps the inner R*R;
+                              below 31: read and skipped, the client's map is zeros
+                              (RAWReadSceneMap @ 01014200; R = width - 1)
 ```
+
+The header's third byte (`dev_flag`) is 0 in every terrain file. When it is not, the
+client reads nothing else from the file (ReadNewTerrainFormat @ 0103b920); `terrain_parse`
+throws for such a file, and for any short read or leftover bytes.
 
 ### TerrainFlair (36 bytes)
 
@@ -76,6 +84,8 @@ Terrain files have a u16 version field at offset 0x00. Version 32 is a major thr
 | >= 32 | Separate `color_map_res`, `tex_map_res`, `texture_settings`, `blend_map`, and `scene_map` per chunk |
 
 All shipped LU client terrain files use version >= 32 with the extended chunk format.
+Versions 30 and 31 appear in pre-release clients; their scene map is (width)^2 bytes per
+chunk, not one byte.
 
 ## Key Details
 
