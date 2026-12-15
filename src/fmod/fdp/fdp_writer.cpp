@@ -222,8 +222,8 @@ struct Writer {
         const auto& sd = fev.sound_definitions[index];
         const auto& cfg = fev.sound_definition_configs.at(sd.config_index);
         x.open("sounddef");
-        x.tag("name", sd.name);
-        x.tag("guid", guid_for("sounddef", sd.name));
+        x.tag("name", sd_names[index]);
+        x.tag("guid", guid_for("sounddef", sd_names[index]));
         x.tag("type", play_mode_name(cfg.play_mode));
         x.tag("spawntime_min", static_cast<int>(cfg.spawn_time_min));
         x.tag("spawntime_max", static_cast<int>(cfg.spawn_time_max));
@@ -285,10 +285,38 @@ struct Writer {
         x.close("sounddeffolder");
     }
 
+    // Sound definition names as written: events refer to sound definitions by name in
+    // a project, so names must be unique. Older Designers built FEVs with two
+    // definitions of one name; the later ones get a " (2)", " (3)" ... suffix.
+    std::vector<std::string> sd_names;
+
+    void name_sounddefs() {
+        std::map<std::string, int> seen;
+        for (const auto& sd : fev.sound_definitions) {
+            std::string key = sd.name;
+            for (char& c : key) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            int n = ++seen[key];
+            if (n == 1) {
+                sd_names.push_back(sd.name);
+                continue;
+            }
+            std::string unique;
+            for (;; ++n) {
+                unique = sd.name + " (" + std::to_string(n) + ")";
+                std::string k2 = unique;
+                for (char& c : k2) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+                if (!seen.count(k2)) { seen[k2] = 1; break; }
+            }
+            note("sound definition " + sd.name + " is named twice; the later one is renamed " + unique);
+            sd_names.push_back(unique);
+        }
+    }
+
     void sounddefs() {
+        name_sounddefs();
         Folder root;
         for (size_t i = 0; i < fev.sound_definitions.size(); ++i) {
-            const std::string& n = fev.sound_definitions[i].name;
+            const std::string& n = sd_names[i];
             Folder* f = &root;
             size_t start = (!n.empty() && n[0] == '/') ? 1 : 0;
             size_t slash;
@@ -320,7 +348,7 @@ struct Writer {
     }
 
     std::string sounddef_name(uint16_t index) {
-        return index < fev.sound_definitions.size() ? fev.sound_definitions[index].name : "";
+        return index < sd_names.size() ? sd_names[index] : "";
     }
 
     void sound_instance(const FevSoundInstance& s) {
@@ -387,8 +415,9 @@ struct Writer {
     // parameter's envelope_count. Their content is gone; what is written here is a
     // flat Volume envelope on the same parameter, switched off, so the count holds.
     std::vector<std::vector<int>> disabled_envelopes_per_layer(const FevEvent& ev) {
-        std::vector<std::vector<int>> out(ev.layers.size());
-        if (ev.layers.empty()) return out;
+        // An event whose layers are all switched off has none in the FEV: the
+        // envelopes then go on one layer that is switched off too.
+        std::vector<std::vector<int>> out(std::max<size_t>(ev.layers.size(), 1));
         size_t next = 0;
         for (size_t p = 0; p < ev.parameters.size(); ++p) {
             uint32_t present = 0;
@@ -396,7 +425,7 @@ struct Writer {
                 for (const auto& env : l.effect_envelopes)
                     if (env.control_parameter_index == static_cast<int32_t>(p)) ++present;
             for (uint32_t k = present; k < ev.parameters[p].envelope_count; ++k) {
-                out[next % ev.layers.size()].push_back(static_cast<int>(p));
+                out[next % out.size()].push_back(static_cast<int>(p));
                 ++next;
             }
         }
@@ -427,7 +456,7 @@ struct Writer {
     }
 
     void layer(const FevLayer& l, size_t index, const FevEvent& ev, bool simple,
-               const std::vector<int>& disabled) {
+               const std::vector<int>& disabled, bool enabled = true) {
         x.open("layer");
         char nm[16];
         snprintf(nm, sizeof nm, "layer%02zu", index);
@@ -448,7 +477,7 @@ struct Writer {
         for (size_t k = 0; k < disabled.size(); ++k) {
             disabled_envelope(l.effect_envelopes.size() + k, ev.parameters[disabled[k]].name);
         }
-        x.tag("_PC_enable", 1);
+        x.tag("_PC_enable", enabled ? 1 : 0);
         x.close("layer");
     }
 
@@ -481,9 +510,11 @@ struct Writer {
         x.tag("name", ev.name);
         x.tag("guid", guid_str(ev.guid));
         x.tag("parameter_nextid", static_cast<int>(ev.parameters.size()));
-        x.tag("layer_nextid", static_cast<int>(ev.layers.size()));
         auto disabled = disabled_envelopes_per_layer(ev);
+        bool off_layer = ev.layers.empty() && !disabled[0].empty();
+        x.tag("layer_nextid", static_cast<int>(ev.layers.size() + (off_layer ? 1 : 0)));
         for (size_t i = 0; i < ev.layers.size(); ++i) layer(ev.layers[i], i, ev, simple, disabled[i]);
+        if (off_layer) layer(FevLayer{}, 0, ev, simple, disabled[0], false);
         for (const auto& p : ev.parameters) parameter(p, path);
         x.tag("car_rpm", 0);
         x.tag("car_rpmsmooth", "0.075");
@@ -753,6 +784,10 @@ struct Writer {
     // stores links and start segments highest weight first), positions a grid.
     void composition() {
         const auto& m = music;
+        if (m.unnamed_files) {
+            note("interactive music: the FEV keeps no names for its " + std::to_string(m.unnamed_files) +
+                 " music file(s); they are named music\\<bank>\\sample_<index>.wav");
+        }
         auto next_id = [](uint32_t max_id) { return max_id + 1; };
 
         // A link's start segment is the lfsd that lists it; its weight, its place there.

@@ -176,9 +176,15 @@ FdpMusic fdp_music_model(const FevFile& fev) {
         }
         it->second->files[e.file_index] = file_names[e.name_index];
     }
-    for (const auto& s : m.segments)
-        for (const auto& f : s.files)
-            if (f.empty()) bad("segment " + std::to_string(s.sgmd.segment_id) + " has a file with no name");
+    // Older FEVs (no smpf) keep no music file names: name each file after the bank
+    // sample it was built into.
+    for (auto& s : m.segments)
+        for (size_t i = 0; i < s.files.size(); ++i)
+            if (s.files[i].empty()) {
+                s.files[i] = "music\\" + s.samples[i].bank_name + "\\sample_" +
+                             std::to_string(s.samples[i].index) + ".wav";
+                ++m.unnamed_files;
+            }
     return m;
 }
 

@@ -64,6 +64,9 @@ struct FdpMusic {
     std::vector<FdpMusicSegment> segments;
     std::vector<FdpMusicTheme> themes;
     std::vector<FevMdScnd> scenes;
+    // Segment files the FEV has no name for (older FEVs store none); they are named
+    // "music\<bank>\sample_<index>.wav".
+    size_t unnamed_files = 0;
 };
 
 // Throws FevError when the chunk tree does not have the shape above (or the music
