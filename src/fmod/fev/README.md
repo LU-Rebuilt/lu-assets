@@ -168,6 +168,7 @@ LU's version (0x00400000) exceeds all known thresholds, so all conditional field
 - Events are either simple (single layer) or complex (multiple layers with parameters)
 - Effect envelopes control DSP properties (volume, pitch, pan) over parameter ranges
 - FSB bank checksums in the FEV match the paired FSB file's by construction (both are the MD5 of the same sample names; the runtime does not compare them)
+- Waveform file names come in three forms: relative to `Audio/Source`, `../../source/...` relative to the project, and absolute `Z:\lwo\3_working\Audio\Source\...`; `fev_source_path` gives the path below `Audio/Source` for all three
 - Category volume is linear (1.0 = 0 dB); event volume is also linear
 - 3D flags use FMOD_MODE bitfield encoding
 
