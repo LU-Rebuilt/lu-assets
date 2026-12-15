@@ -18,22 +18,62 @@ bool fsb_decrypt(std::vector<uint8_t>& data, std::string_view key) {
     // audio data also requires decryption to produce valid MP3 frames.)
     const size_t key_len = key.size();
 
-    // Decrypt the first 48 bytes to validate the magic before committing
-    // to a full-file decrypt.
-    for (size_t i = 0; i < 48; ++i) {
-        data[i] = fsb_bit_reverse(data[i]) ^ static_cast<uint8_t>(key[i % key_len]);
+    // Check the magic on a decrypted copy first, so a wrong key leaves `data` as it was.
+    uint8_t magic_bytes[4];
+    for (size_t i = 0; i < 4; ++i) {
+        magic_bytes[i] = fsb_bit_reverse(data[i]) ^ static_cast<uint8_t>(key[i % key_len]);
     }
-
     uint32_t magic;
-    std::memcpy(&magic, data.data(), 4);
+    std::memcpy(&magic, magic_bytes, 4);
     if (magic != FSB4_MAGIC && magic != FSB5_MAGIC) return false;
 
-    // Decrypt the rest of the file (bytes 48 onward).
-    for (size_t i = 48; i < data.size(); ++i) {
+    for (size_t i = 0; i < data.size(); ++i) {
         data[i] = fsb_bit_reverse(data[i]) ^ static_cast<uint8_t>(key[i % key_len]);
     }
-
     return true;
+}
+
+std::span<const uint8_t> fsb_sample_data(const FsbFile& fsb, std::span<const uint8_t> decrypted,
+                                         size_t index) {
+    if (index >= fsb.samples.size()) throw FsbError("FSB: sample index out of range");
+    size_t offset = fsb.data_offset;
+    for (size_t i = 0; i < index; ++i) offset += (fsb.samples[i].compressed_size + 31) & ~size_t(31);
+    size_t size = fsb.samples[index].compressed_size;
+    if (offset > decrypted.size() || size > decrypted.size() - offset) {
+        throw FsbError("FSB: sample " + std::to_string(index) + " runs past the end of the data");
+    }
+    return decrypted.subspan(offset, size);
+}
+
+bool fsb_mpeg_info(std::span<const uint8_t> d, FsbMpegInfo& out) {
+    // kbit/s by [MPEG-1 ? 0 : 1][layer 1..3][index]
+    static const int rates[2][3][16] = {
+        {{0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0},
+         {0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0},
+         {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}},
+        {{0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0},
+         {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0},
+         {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}},
+    };
+    for (size_t i = 0; i + 3 < d.size() && i < 4096; ++i) {
+        if (d[i] != 0xFF || (d[i + 1] & 0xE0) != 0xE0) continue;
+        int version = (d[i + 1] >> 3) & 3;  // 3 = MPEG-1, 2 = MPEG-2, 0 = MPEG-2.5
+        int layer_bits = (d[i + 1] >> 1) & 3;
+        int index = d[i + 2] >> 4;
+        if (version == 1 || layer_bits == 0 || index == 0 || index == 15) continue;
+        out.version = version == 3 ? 1 : version == 2 ? 2 : 25;
+        out.layer = 4 - layer_bits;
+        out.bitrate_kbps = rates[version == 3 ? 0 : 1][out.layer - 1][index];
+        return true;
+    }
+    return false;
+}
+
+std::string_view fsb_decrypt_any(std::vector<uint8_t>& data) {
+    for (std::string_view key : FSB_LU_KEYS) {
+        if (fsb_decrypt(data, key)) return key;
+    }
+    return {};
 }
 
 std::array<uint32_t, 2> fsb_read_bank_checksums(std::span<const uint8_t> decrypted_header) {
@@ -178,6 +218,12 @@ FsbFile fsb_parse(std::span<const uint8_t> data) {
         fsb.data_offset        = 60 + fsb.sample_header_size;
     }
 
+    // A header whose audio region runs past the end of the file (seen only in a
+    // community-built Music_Global_Patch_1_12.fsb, 16 bytes short): record how much
+    // is missing rather than refusing the file.
+    if (fsb.data_offset + fsb.data_size > data.size()) {
+        fsb.data_missing_bytes = fsb.data_offset + fsb.data_size - std::max(data.size(), fsb.data_offset);
+    }
     return fsb;
 }
 

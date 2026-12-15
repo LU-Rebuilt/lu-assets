@@ -69,6 +69,15 @@ namespace lu::assets {
 // LU decryption key (decimal ASCII of the FMOD project password integer).
 inline constexpr std::string_view FSB_LU_KEY = "1024442297";
 
+// The key of the pre-release audio: every FSB of the 0.179.12 alpha client, and
+// some of the oldest banks still in later development dumps, use this one instead.
+// Found by known-plaintext ("FSB4", version 0x00040000, and the header sizes adding
+// up to the file size).
+inline constexpr std::string_view FSB_LU_KEY_PRE_RELEASE = "1994246297";
+
+// Every key LU audio is known to use, tried in this order by fsb_decrypt_any.
+inline constexpr std::string_view FSB_LU_KEYS[] = {FSB_LU_KEY, FSB_LU_KEY_PRE_RELEASE};
+
 inline constexpr uint32_t FSB4_MAGIC = 0x34425346; // "FSB4"
 inline constexpr uint32_t FSB5_MAGIC = 0x35425346; // "FSB5"
 
@@ -137,6 +146,9 @@ struct FsbFile {
     // which files get the 16-byte gap. Preserved verbatim rather than assumed.
     std::vector<uint8_t> sample_header_padding;
     size_t   data_offset        = 0;  // offset where audio data begins
+    // Bytes of the audio region (data_offset + data_size) missing from the file: 0
+    // for every Designer-built FSB; non-zero only for a truncated or mis-sized file.
+    size_t   data_missing_bytes = 0;
     bool     encrypted          = false;
 };
 

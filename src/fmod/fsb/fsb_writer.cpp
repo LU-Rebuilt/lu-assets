@@ -68,24 +68,21 @@ std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> orig
     }
 
     // --- Audio sample data ---
-    // Preserved as one opaque blob: the whole [data_offset, data_offset + data_size)
-    // region of the original decrypted buffer, copied verbatim. This is deliberately
-    // NOT reconstructed sample-by-sample from each sample's compressed_size, because
-    // the per-sample on-disk layout includes codec-alignment padding between samples
-    // (an irregular number of zero bytes so each sample's audio starts on a boundary
-    // FMOD's decoder requires) that is not derivable from the header fields alone —
-    // the sum of compressed_size is always slightly less than data_size. Since this
-    // module models only per-sample metadata (not the audio bytes) and its job is
-    // byte-perfect round-trip, replaying the exact original region sidesteps needing
-    // to reproduce that padding rule, matching the raw-block-preservation approach
-    // used for NIF/HKX.
-    if (fsb.data_offset + fsb.data_size > original_decrypted_data.size()) {
+    // The audio region is copied verbatim from the original. (Its layout is known:
+    // each sample's compressed_size bytes, zero-padded to a multiple of 32 — true of
+    // 1,959 of the 1,962 LU FSBs, the other three being community files whose header
+    // overstates data_size by 16; see fsb_sample_data.)
+    // A file whose header claims more audio than it holds (FsbFile::data_missing_bytes)
+    // is written back exactly as it was: header unchanged, the bytes that exist.
+    size_t available = original_decrypted_data.size() > fsb.data_offset
+                           ? original_decrypted_data.size() - fsb.data_offset : 0;
+    if (fsb.data_size - fsb.data_missing_bytes > available) {
         throw FsbError("FSB write: audio data region (data_offset " +
                        std::to_string(fsb.data_offset) + " + data_size " +
                        std::to_string(fsb.data_size) +
                        ") extends past the end of original_decrypted_data");
     }
-    w.write_bytes(original_decrypted_data.data() + fsb.data_offset, fsb.data_size);
+    w.write_bytes(original_decrypted_data.data() + fsb.data_offset, fsb.data_size - fsb.data_missing_bytes);
 
     return std::move(w.data());
 }
