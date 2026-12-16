@@ -1122,8 +1122,10 @@ std::vector<uint8_t> HkxWriter::BuildFile(const WriteOptions& options) {
     wU32(0);                    // contentsClassNameSectionIndex (classnames)
     wU32(rlcName != m_RegisteredClasses.end() ? rlcName->second.nameOffset : 0);
     {
+        // NUL-padded, with 0xFF in the last byte, as in every LU packfile
         char ver[16] = {};
         strncpy(ver, options.havokVersion.c_str(), 15);
+        ver[15] = static_cast<char>(0xFF);
         wBytes(ver, 16);
     }
     // flags, maxPredicate, predicateArraySizePlusPadding: all-ones in LU's files

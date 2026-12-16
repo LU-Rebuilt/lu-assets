@@ -15,8 +15,8 @@
 //      points at an extracted vertex;
 //   5. the header's contents object is an object of the class it names;
 //   6. with --write: the physics read from the file, written by HkxWriter as
-//      a 7.1 packfile, passes checks 1, 2, 3 and 5 and reads back as the same
-//      rigid bodies and shapes.
+//      a 7.1 packfile, passes checks 0, 1, 2, 3 and 5 and reads back as the
+//      same rigid bodies and shapes.
 // For every "tagged" row (counted under "tagged <version>"):
 //   T1. Hkx::HkxTaggedReader reads the root object and it ends exactly at
 //       the end of the file;
@@ -313,6 +313,13 @@ int main(int argc, char** argv) {
             std::vector<uint8_t> wd((std::istreambuf_iterator<char>(win)), {});
             Stats ws; // the written file's counts are not the corpus's
             bool ok = checkStructure(wd, ws, md5 + " (written)");
+            // The written file follows the container conventions of LU's own
+            // packfiles closely enough to round-trip through packfile/.
+            try {
+                if (lu::assets::hkx_write(lu::assets::hkx_parse(wd)) != wd) fail(ws, md5, "written file does not round-trip");
+            } catch (const std::exception& e) {
+                fail(ws, md5, std::string("written file does not parse as a container: ") + e.what());
+            }
             st.failures += ws.failures;
             if (!ok || ws.failures) continue;
             Hkx::HkxFile back;

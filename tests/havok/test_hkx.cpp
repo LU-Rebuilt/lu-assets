@@ -1442,6 +1442,7 @@ TEST(HKXWriter, HeaderNamesRootContainer) {
     EXPECT_EQ(it->second[0], u32(0x1C));
     EXPECT_EQ(u32(0x38), 0xFFFFFFFFu);
     EXPECT_EQ(d[64 + 19], 0xFF);
+    EXPECT_EQ(d[55], 0xFF); // last byte of the version field, as in LU's files
 
     ASSERT_EQ(r.rootContainers.size(), 1u);
     ASSERT_EQ(r.rootContainers[0].namedVariants.size(), 1u);
