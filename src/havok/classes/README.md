@@ -45,11 +45,30 @@ is first used. `gen_hk_classes.py` repeats that computation and writes
      there.
 
   Per-member details:
-  - a struct aligns to its largest member alignment;
-  - an enum or flags member is sized by its subtype. Havok 4.5 tables have no
-    subtype, so the size comes from the ENUM_8/16/32 flags instead;
+  - a struct aligns to its largest member alignment, over its parents'
+    members too (`hkClass::getNumMembers` 0x00ad4ef0 counts the whole chain);
+  - an enum or flags member is sized and aligned by its subtype
+    (`hkClassMember::getSizeInBytes` 0x00ad1550, `getAlignment` 0x00ad1710);
   - the ALIGN_8/ALIGN_16 flags raise a member's alignment;
+  - pointers, arrays, simple/homogeneous arrays and variants take their size
+    from the layout rules' pointer size (4), not from `s_typeProperties`; an
+    in-place array takes 0 bytes;
   - a ZERO (never saved) member is laid out as its subtype.
+
+  For the 5.1, 6.5, 7.0 and 7.1 tables these rules give exactly what the
+  client computes: a literal re-implementation of 0x00a58140 and its two
+  helpers gives the same offset for every member and the same size for every
+  class.
+
+  The 4.5 tables are the exception. Their enum members have no subtype (0,
+  VOID) and carry the old ENUM_8/16/32 flags (8/16/32) instead, and their ZERO
+  members have basic subtypes. The 7.1 helpers send both cases to
+  `getSizeInBytes`/`getAlignment`, which look the type up as VOID or ZERO and
+  return -1, so the client's own pass would give 54 of the 4.5 classes
+  negative or shifted offsets. lu-assets uses the 4.5 rules instead: ENUM_N
+  flags give the storage size, and a ZERO member takes its subtype's size and
+  alignment. Those layouts match every 4.5 signature, and every 4.5 object in
+  the corpus check below fits them.
 - **Signature** is `hkClass::getSignature` (0x00ad54f0): a CRC-32 over
   `writeSignature` (0x00ad52f0) of the class and then each parent, with enum
   signatures from 0x01217330. This is the value files store next to each class
