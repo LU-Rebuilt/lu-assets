@@ -167,8 +167,25 @@ MediaFX's exporter writes 0x00, 0x04 and 0x0c as constants (`FUN_00417570`: `inf
 | 0x190 | f32 | | path_speed | "Emitter speed on path" |
 | 0x194 | i32 | | num_ref_assets | Reference assets: child emitters. 30 files have them |
 | 0x198 | u32 | | ref_assets_offset | Earlier versions of this README read it as an emitter-name pointer. It points at 0x40-byte asset records, whose key is the child emitter's name |
-| 0x19C | f32 | | delay_min | Not read by LU |
-| 0x1A0 | f32 | | delay_max | Not read by LU |
+| 0x19C | f32 | | delay_min | Not read by LU (unreachable; see below) |
+| 0x1A0 | f32 | | delay_max | Not read by LU (unreachable; see below) |
+
+### Why delay_min/delay_max are never used
+
+The Fork SDK code that reads the delay is linked into legouniverse.exe, but
+nothing reaches it:
+- `frkPEmitterRestart` (0x007ce020) is called only from
+  `_frkSEmitterAuxBirth` (call at 0x007c736e).
+- `_frkSEmitterAuxBirth` is called only from `_frkSEmitterProcess`
+  (0x007c6e20, call at 0x007c6e4f).
+- `_frkSEmitterProcess` is referenced only as data, from `frkPEmitterCreate`
+  (0x007cbf30, at 0x007cc1f4). `frkPEmitterCreate` has no callers: LU creates
+  emitters with its own code.
+- `_frkPEmitterPreStart` (0x007cdf30) is called from `frkPEmitterRestart`
+  and from `frkPSystemProcess` (0x007cade0), which has no callers either.
+
+LU's own emitter code (`sub_01092450`, called from `sub_010cdbf0`) copies
+other fields of the info into the instance, but not these two.
 
 ### Data order
 
