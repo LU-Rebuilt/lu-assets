@@ -96,6 +96,9 @@ It writes what the client's `hkBinaryPackfileReader` expects:
   points at a signature rather than a name. They also put the container
   last, so offset 0 named the hkpPhysicsData.
 - 12-byte `{name, className, variant*}` root variants (they were 16).
+- 0xFF as the last byte of the version field and of each section tag, like
+  every LU packfile. Written files then round-trip byte for byte through
+  `packfile/`.
 - `gravityFactor` as an hkHalf (the top 16 bits of the float). It used to be
   written as int16 x 16384.
 - `maxLinearVelocity`/`maxAngularVelocity` as hkUFloat8 codes from the
