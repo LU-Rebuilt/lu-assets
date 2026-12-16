@@ -16,7 +16,8 @@ namespace lu::assets {
 // sequences (.kf files) and defines the transition graph between sequences
 // (blend/morph/crossfade/chain), consumed by NiActorManager.
 //
-// Layout (all LU files are version 2.2.0.0b):
+// Layout (all LU files are version 2.2.0.0b; client loader NiKFMTool::LoadFile
+// 0x011a6188, binary reader 0x011a4360 — see README.md):
 //   ";Gamebryo KFM File Version 2.2.0.0b\n"   — text header line (';' included)
 //   [u8]  endian                               — 1 = little-endian (always)
 //   [u4_str] model_path                        — path to the actor's .nif (backslashes,
@@ -103,7 +104,7 @@ struct KfmSequenceGroup {
 struct KfmFile {
     // Exact text header line including the leading ';' and trailing '\n',
     // preserved verbatim for byte-identical round-trips through kfm_write.
-    std::string header_line;
+    std::string header_line = ";Gamebryo KFM File Version 2.2.0.0b\n";
     uint8_t endian = 1; // 1 = little-endian (the only value LU ships)
 
     std::string model_path; // exact as stored — backslash separators, ".\"-prefix

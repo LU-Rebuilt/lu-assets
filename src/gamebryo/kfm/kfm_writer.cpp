@@ -4,14 +4,16 @@
 namespace lu::assets {
 
 std::vector<uint8_t> kfm_write(const KfmFile& kfm) {
-    if (kfm.header_line.empty() || kfm.header_line.back() != '\n') {
-        throw KfmError("KFM write: header_line must be the original text line ending in \\n");
+    if (kfm.header_line != ";Gamebryo KFM File Version 2.2.0.0b\n") {
+        throw KfmError("KFM write: only version 2.2.0.0b is supported (header_line must be "
+                       "\";Gamebryo KFM File Version 2.2.0.0b\\n\")");
     }
 
     BinaryWriter w;
 
     w.write_bytes(reinterpret_cast<const uint8_t*>(kfm.header_line.data()),
                   kfm.header_line.size());
+    if (kfm.endian != 1) throw KfmError("KFM write: only little-endian files are supported");
     w.write_u8(kfm.endian);
 
     w.write_string32(kfm.model_path);

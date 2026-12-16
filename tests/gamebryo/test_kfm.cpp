@@ -149,3 +149,49 @@ TEST(KFM, TruncatedAfterPathThrows) {
     data.resize(60); // cut inside model_root/defaults
     EXPECT_THROW(kfm_parse(data), std::exception);
 }
+
+namespace {
+void expect_kfm_error(const std::vector<uint8_t>& data, const std::string& needle) {
+    try {
+        kfm_parse(data);
+        FAIL() << "expected KfmError";
+    } catch (const KfmError& e) {
+        EXPECT_NE(std::string(e.what()).find(needle), std::string::npos) << e.what();
+    }
+}
+} // namespace
+
+// NiKFMTool::LoadFile (0x011a6188) only accepts the ";Gamebryo KFM File Version " line;
+// LU ships one CHNK chunk file under a .kfm name.
+TEST(KFM, RejectsNonKfm) {
+    expect_kfm_error({}, "empty");
+    std::vector<uint8_t> chnk = {'C', 'H', 'N', 'K', 0xe8, 0x03, 0, 0, '\n'};
+    expect_kfm_error(chnk, "CHNK");
+}
+
+// Versions other than 2.2.0.0b use other layouts (C strings, extra fields).
+TEST(KFM, RejectsOtherVersions) {
+    std::string h = ";Gamebryo KFM File Version 2.1.0.0b\n";
+    std::vector<uint8_t> data(h.begin(), h.end());
+    data.resize(data.size() + 32, 0);
+    expect_kfm_error(data, "2.1.0.0b is not supported");
+}
+
+TEST(KFM, RejectsTrailingBytes) {
+    auto data = build_kfm(".\\models\\minifig\\body.nif");
+    data.push_back(0);
+    expect_kfm_error(data, "1 bytes follow");
+}
+
+TEST(KFM, WriterRejectsOtherVersions) {
+    auto kfm = kfm_parse(build_kfm(".\\a.nif"));
+    kfm.header_line = ";Gamebryo KFM File Version 2.1.0.0b\n";
+    EXPECT_THROW(kfm_write(kfm), KfmError);
+}
+
+TEST(KFM, NewFileWritesLuHeader) {
+    KfmFile kfm;
+    kfm.model_path = ".\\a.nif";
+    auto bytes = kfm_write(kfm);
+    EXPECT_EQ(kfm_parse(bytes).header_line, ";Gamebryo KFM File Version 2.2.0.0b\n");
+}
