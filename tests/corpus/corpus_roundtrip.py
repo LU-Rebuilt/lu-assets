@@ -32,6 +32,8 @@ def blob_exts(db):
     for md5, path in con.execute("select md5, path from blob_sources"):
         name = path.replace("\\", "/").rsplit("/", 1)[-1]
         ext = "." + name.rsplit(".", 1)[1].lower() if "." in name else ""
+        if ext == ".dat" and name.lower().startswith("ndaudio"):
+            ext = ".ndaudio"  # NDAudioMixer.dat / NDAudioMetaEvents.dat
         votes[md5][ext] += 1
     out = {}
     for md5, c in votes.items():

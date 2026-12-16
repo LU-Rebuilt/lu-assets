@@ -9,6 +9,7 @@ add_executable(test_netdevil
     test_terrain.cpp
     test_lutriggers.cpp
     test_aud.cpp
+    test_ndaudio.cpp
     test_zal.cpp
     test_ast.cpp
     test_scm.cpp

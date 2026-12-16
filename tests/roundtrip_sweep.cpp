@@ -12,11 +12,13 @@
 // every distinct file of the client history database through it.
 //
 // Formats: .nif/.kf/.etk (shared NIF container), .kfm, .settings, .luz, .lvl, .ast, .zal,
-// .scm, .aud, .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
+// .scm, .aud, NDAudio*.dat (or ".ndaudio" in --list), .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
 // (brick geometry), .hkx (binary packfile AND tagged binary — XML HKX is skipped, not
 // round-tripped: zero real client files use it), .fsb (FMOD sound bank, full
 // decrypt+parse+write+encrypt path), .fev (FMOD event project, FEV1 and RIFF variants), and
 // ForkParticle effect scripts (content-sniffed under a plain ".txt" extension).
+
+#include <cctype>
 
 #include "gamebryo/nif/nif_reader.h"
 #include "gamebryo/nif/nif_writer.h"
@@ -39,6 +41,8 @@
 #include "netdevil/zone/zal/zal_writer.h"
 #include "netdevil/zone/aud/aud_reader.h"
 #include "netdevil/zone/aud/aud_writer.h"
+#include "netdevil/audio/ndaudio/ndaudio_reader.h"
+#include "netdevil/audio/ndaudio/ndaudio_writer.h"
 #include "netdevil/zone/lutriggers/lutriggers_reader.h"
 #include "netdevil/zone/lutriggers/lutriggers_writer.h"
 #include "netdevil/macros/scm/scm_reader.h"
@@ -518,6 +522,16 @@ int main(int argc, char* argv[]) {
     const RoundTripFunc aud_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::aud_write(lu::assets::aud_parse(d));
     };
+    // NDAudioMixer.dat / NDAudioMetaEvents.dat share a bare version header, so the
+    // format is told by trying the mixer layout first (both parsers demand the
+    // records end exactly at end of file).
+    const RoundTripFunc ndaudio_rt = [](const std::vector<uint8_t>& d) {
+        try {
+            return lu::assets::ndmixer_write(lu::assets::ndmixer_parse(d));
+        } catch (const lu::assets::NdAudioError&) {
+            return lu::assets::ndmetaevents_write(lu::assets::ndmetaevents_parse(d));
+        }
+    };
     const RoundTripFunc lutriggers_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::lutriggers_write(lu::assets::lutriggers_parse(d));
     };
@@ -564,6 +578,9 @@ int main(int argc, char* argv[]) {
         {".zal", {&zal_rt, {}}},
         {".scm", {&scm_rt, {}}},
         {".aud", {&aud_rt, {}}},
+        // NDAudio tables; ".dat" files are only checked when named NDAudio*.dat
+        // (see dispatch), ".ndaudio" is for --list callers that know the format.
+        {".ndaudio", {&ndaudio_rt, {}}},
         {".lutriggers", {&lutriggers_rt, {}}},
         {".pki", {&pki_rt, {}}},
         {".dds", {&dds_rt, {"DDS "}}},
@@ -621,6 +638,13 @@ int main(int argc, char* argv[]) {
                 return true;
             }
             return false;
+        }
+        if (ext == ".dat") {
+            std::string name = path.filename().string();
+            for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (name.rfind("ndaudio", 0) != 0) return false;
+            check_file(path, ndaudio_rt, stats[".ndaudio"], {});
+            return true;
         }
         auto it = handlers.find(ext);
         if (it == handlers.end()) return false;

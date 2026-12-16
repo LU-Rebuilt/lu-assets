@@ -4,7 +4,7 @@ Format parsers for the LEGO Universe game client, organized by engine/vendor:
 
 | Directory | Engine/Vendor | Formats |
 |-----------|--------------|---------|
-| [netdevil/](netdevil/) | NetDevil (game developer) | PK archives, SD0 compression, PKI pack index, FDB databases, LDF config, LUZ zones, LVL scenes, terrain, triggers, audio config, asset lists, macros |
+| [netdevil/](netdevil/) | NetDevil (game developer) | PK archives, SD0 compression, PKI pack index, FDB databases, LDF config, LUZ zones, LVL scenes, terrain, triggers, audio config, NDAudio mixer/meta event tables, asset lists, macros |
 | [gamebryo/](gamebryo/) | Gamebryo (rendering engine) | NIF meshes, KFM animation, settings |
 | [havok/](havok/) | Havok (physics engine) | HKX collision data — binary packfile, tagged binary, XML |
 | [lego/](lego/) | LEGO Group | LXFML brick models, brick geometry, brick assembly/colors |
