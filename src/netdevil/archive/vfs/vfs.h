@@ -50,8 +50,9 @@ public:
     // Normalize a path to the format used in PK CRC lookups
     static std::string normalize_path(const std::string& path);
 
-    // Compute CRC32 for a normalized path (same algorithm used by PK archives)
-    static uint32_t path_crc(const std::string& normalized_path);
+    // The pack key of a path (pack_catalog_key in pk/pack_catalog.h: the client's
+    // ComputePackCatalogKey over "client\res\<path>" plus four NULs).
+    static uint32_t path_crc(const std::string& path);
 
 private:
     bool init_packed(const std::filesystem::path& pack_dir);
@@ -61,6 +62,7 @@ private:
     std::filesystem::path resolve_unpacked(const std::string& normalized) const;
 
     struct PkHandle {
+        std::string name;                // lowercase file name, e.g. "forkpefx.pk"
         std::vector<uint8_t> file_data;
         std::unique_ptr<PkArchive> archive;
     };
@@ -73,7 +75,13 @@ private:
         size_t archive_idx;
         size_t entry_idx;
     };
-    std::unordered_map<uint32_t, PkLookup> crc_index_;
+    // Key → every record with it, in pack-name order. The same key can be in several packs
+    // (stale copies the catalog never points at); primary.pki says which one the client
+    // reads, as FileExistsInCatalog (0x0103d440) does via FindPackIndexByKey.
+    std::unordered_map<uint32_t, std::vector<PkLookup>> crc_index_;
+    std::unordered_map<uint32_t, std::string> catalog_pack_;  // key → pack name, from primary.pki
+
+    const PkLookup* find(uint32_t key) const;
 };
 
 } // namespace lu::assets

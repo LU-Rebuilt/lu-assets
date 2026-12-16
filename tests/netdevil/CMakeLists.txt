@@ -15,6 +15,7 @@ add_executable(test_netdevil
     test_scm.cpp
     test_ldf.cpp
     test_pki.cpp
+    test_pack_catalog.cpp
 )
 
 target_link_libraries(test_netdevil PRIVATE lu_assets GTest::gtest_main)

@@ -548,7 +548,7 @@ int main(int argc, char* argv[]) {
     };
     const RoundTripFunc psb_rt = [](const std::vector<uint8_t>& d) {
         std::span<const uint8_t> span(d.data(), d.size());
-        return lu::assets::psb_write(lu::assets::psb_parse(span), span);
+        return lu::assets::psb_write(lu::assets::psb_parse(span));
     };
     const RoundTripFunc effect_rt = [](const std::vector<uint8_t>& d) {
         std::string text(reinterpret_cast<const char*>(d.data()), d.size());

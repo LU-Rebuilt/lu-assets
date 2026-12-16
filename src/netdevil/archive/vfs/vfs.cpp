@@ -2,6 +2,7 @@
 
 #include "netdevil/archive/vfs/vfs.h"
 #include "netdevil/archive/pk/pk_reader.h"
+#include "netdevil/archive/pk/pack_catalog.h"
 #include "netdevil/archive/pki/pki_reader.h"
 #include <algorithm>
 #include <fstream>
@@ -31,16 +32,14 @@ std::string Vfs::normalize_path(const std::string& path) {
     return result;
 }
 
-uint32_t Vfs::path_crc(const std::string& normalized_path) {
-    // Standard CRC32 (polynomial 0xEDB88320) matching the LU client's pack file CRCs
-    uint32_t crc = 0xFFFFFFFF;
-    for (unsigned char c : normalized_path) {
-        crc ^= c;
-        for (int i = 0; i < 8; i++) {
-            crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1));
-        }
-    }
-    return crc ^ 0xFFFFFFFF;
+uint32_t Vfs::path_crc(const std::string& path) {
+    return pack_catalog_key(path);
+}
+
+static std::string lower_name(const std::string& s) {
+    std::string r = s;
+    std::transform(r.begin(), r.end(), r.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return r;
 }
 
 bool Vfs::init(const fs::path& client_root) {
@@ -79,20 +78,50 @@ bool Vfs::init_packed(const fs::path& pack_dir) {
 
         size_t archive_idx = archives_.size();
         auto& handle = archives_.emplace_back();
+        handle.name = lower_name(pk_path.filename().string());
         handle.file_data = std::move(file_data);
 
         try {
             handle.archive = std::make_unique<PkArchive>(handle.file_data);
 
             handle.archive->for_each([&](size_t entry_idx, const PackIndexEntry& entry) {
-                crc_index_[entry.crc] = PkLookup{archive_idx, entry_idx};
+                crc_index_[entry.crc].push_back(PkLookup{archive_idx, entry_idx});
             });
         } catch (const std::exception&) {
             archives_.pop_back();
         }
     }
 
+    // The pack catalog: which pack the client reads each key from.
+    // An install keeps it in versions/ beside client/; some copies put versions/ inside.
+    fs::path client_dir = pack_dir.parent_path().parent_path();
+    fs::path pki_path = client_dir.parent_path() / "versions" / "primary.pki";
+    if (!fs::exists(pki_path)) pki_path = client_dir / "versions" / "primary.pki";
+    if (fs::exists(pki_path)) {
+        try {
+            auto raw = read_file_raw(pki_path);
+            PkiFile pki = pki_parse(raw);
+            for (const auto& e : pki.entries) {
+                if (e.pack_index >= pki.pack_paths.size()) continue;
+                std::string name = lower_name(fs::path(pki.pack_path_normalized(e.pack_index)).filename().string());
+                catalog_pack_[e.crc] = std::move(name);
+            }
+        } catch (const std::exception&) {
+            catalog_pack_.clear();
+        }
+    }
+
     return !archives_.empty();
+}
+
+const Vfs::PkLookup* Vfs::find(uint32_t key) const {
+    auto it = crc_index_.find(key);
+    if (it == crc_index_.end() || it->second.empty()) return nullptr;
+    if (auto c = catalog_pack_.find(key); c != catalog_pack_.end()) {
+        for (const auto& l : it->second)
+            if (archives_[l.archive_idx].name == c->second) return &l;
+    }
+    return &it->second.front();
 }
 
 // Game paths are case-insensitive (the original client ran on case-insensitive NTFS, and
@@ -134,14 +163,11 @@ std::optional<std::vector<uint8_t>> Vfs::read(const std::string& path) const {
         return data;
     }
 
-    // Packed mode — look up by CRC
-    uint32_t crc = path_crc(normalized);
-    auto it = crc_index_.find(crc);
-    if (it == crc_index_.end()) return std::nullopt;
-
-    const auto& lookup = it->second;
+    // Packed mode — look up by pack key
+    const PkLookup* lookup = find(path_crc(normalized));
+    if (!lookup) return std::nullopt;
     try {
-        return archives_[lookup.archive_idx].archive->extract(lookup.entry_idx);
+        return archives_[lookup->archive_idx].archive->extract(lookup->entry_idx);
     } catch (const std::exception&) {
         return std::nullopt;
     }
@@ -154,8 +180,7 @@ bool Vfs::exists(const std::string& path) const {
         return !resolve_unpacked(normalized).empty();
     }
 
-    uint32_t crc = path_crc(normalized);
-    return crc_index_.contains(crc);
+    return find(path_crc(normalized)) != nullptr;
 }
 
 } // namespace lu::assets

@@ -20,9 +20,9 @@
 namespace lu::assets {
 
 struct PkiEntry {
-    uint32_t crc;
-    int32_t lower_crc;
-    int32_t upper_crc;
+    uint32_t crc;          // pack key of the path (pk/pack_catalog.h)
+    int32_t lower_crc;     // binary search tree: left child index, -1 none
+    int32_t upper_crc;     // right child index, -1 none
     uint32_t pack_index;
     // Whether the entry is SD0-compressed inside its pack, stored as a bool32 whose upper
     // three bytes are uninitialized garbage from NetDevil's packer — only the low byte is

@@ -44,9 +44,9 @@ inline constexpr uint8_t PK_DATA_DIVIDER[] = {0xFF, 0x00, 0x00, 0xDD, 0x00};
 //   +0x5C (92): u32 data_offset     - Absolute file offset to data in .pk file
 //   +0x60 (96): u32 is_compressed   - Low byte: 1=SD0 compressed, 0=uncompressed
 struct PackIndexEntry {
-    uint32_t crc;
-    int32_t lower_crc;
-    int32_t upper_crc;
+    uint32_t crc;          // pack key of the path (pack_catalog.h)
+    int32_t lower_crc;     // binary search tree over the sorted records: left child index, -1 none
+    int32_t upper_crc;     // right child index, -1 none (FindFileEntryIndexByCrc 0x004b36f0)
     uint32_t uncompressed_size;
     char uncompressed_hash[32];
     uint32_t padding1;

@@ -1,37 +1,49 @@
 # PSB (Particle System Binary) Format
 
 **Extension:** `.psb`
-**Used by:** LEGO Universe client (11,366 files under `forkp/effects/`)
-**Origin:** ForkParticle SDK (no public documentation exists)
+**Used by:** LEGO Universe client, under `forkp/effects/`. A 1.10.64 client has 11,366; there are 13,611 distinct files across all the clients and leaks checked.
+**Origin:** Fork Particle SDK (no public documentation exists)
 
 ## Overview
 
-PSB is ForkParticle's proprietary binary emitter format. Each file defines a single particle emitter with all parameters needed for simulation and rendering. The format was fully reverse-engineered from legouniverse.exe and the ForkParticle MediaFX editor.
+A .psb is one Fork Particle emitter. It is a memory image of the runtime's emitter info, a fixed 0x1a4-byte record. The info's pointers are stored as byte offsets, and the data they point at follows the info. LU loads a file into memory unchanged (`ParticleSystem::sub_010c8f60` @ 0x010c8f60), then calls `frkPPropertyPrepare` (0x007cedf0). That function adds the image's address to each offset whose count is non-zero.
+
+`psb_parse` accounts for every byte of the file, and throws `PsbError` if any byte is left over or any offset runs past the end. `psb_write` places every structure at its stored offset. All 13,611 files round-trip byte for byte (`roundtrip_sweep`). `psb_relayout` recomputes every offset in MediaFX's export order. That reproduces 13,605 of the files exactly; the other 6 are described under [Animation track](#animation-track-at-0x13c).
 
 ## RE Sources
 
-- **mediafx.exe CEmitterStatsDlg** (FUN_0046f890) — Maps every PSB offset to its official ForkParticle UI label
-- **mediafx.exe PSB text serializer** (FUN_004179b0) — Official `*TAG` names for every field
-- **legouniverse.exe FUN_01092450** — PSB-to-emitter-struct field mapping (verified offset-by-offset)
-- **legouniverse.exe FUN_010cdbf0** — Emitter initializer, flag decode, blend mode mapping
-- **legouniverse.exe FUN_0109bb30** — Per-particle update (color/size interpolation, texture animation)
-- **legouniverse.exe FUN_01093fc0** — Physics (drag, gravity, point forces, position)
-- **legouniverse.exe FUN_01097c60** — Particle spawn (lifetime, velocity, spin, size randomization)
-- **legouniverse.exe FUN_010d2f90** — Emitter update (emission rate, accumulator, max_particles cap)
-- **Statistical analysis** of all 11,366 unpacked client PSB files
+| Source | What it shows |
+|--------|---------------|
+| legouniverse.exe `frkPPropertyPrepare` 0x007cedf0 | Every count/offset pair in the info |
+| legouniverse.exe `_frkPAnmPrepare` 0x007cfe20, `_frkAnmParseImage` 0x007cfcd0 | The animation track and its keys, whose offsets are relative to the track and the key |
+| legouniverse.exe `_frkPathPrepare` 0x007c8310 | The path curve's point and segment offsets |
+| legouniverse.exe `frkPAnmProcess` 0x007cef70 | What each track flag interpolates |
+| legouniverse.exe `sub_01092450`, `sub_010cdbf0` | The info fields LU's own emitter copies, and how it decodes the flags |
+| legouniverse.exe `sub_01093fc0` | Point-force physics |
+| legouniverse.exe `sub_01092380`, `sub_010c7a80` (ParticleSubmitBuffer) | Blend mode to render batch, and each batch's NiAlphaProperty |
+| legouniverse.exe `ParticleSystem::sub_010c8610` | The effect .txt parser |
+| mediafx.exe `FUN_00417570` | The PSB exporter: writes 0x00–0x0f and lays out every structure |
+| mediafx.exe `FUN_0041d820` | The PSB importer: checks the format version, assigns the emitter serial |
+| mediafx.exe `FUN_004636d0`, `FUN_0045a840` | Blend mode names |
+| mediafx.exe `FUN_004179b0` | The text serializer: the `*TAG` names |
+| mediafx.exe `FUN_0046f890` (CEmitterStatsDlg) | MediaFX's UI label for each field |
+| Particle Studio CustomDataDLL.dll `FUN_10001500`, `FUN_10001aa0` | The type-3 custom data chunk |
+| Corpus | 13,611 distinct .psb files from every client and leak on hand |
 
 ## Binary Layout
 
-All values are little-endian.
+All values are little-endian. Offsets in this section are from the start of the info. For the file's own info, that is the start of the file.
 
 ### Header (0x00-0x0F, 16 bytes)
 
-| Offset | Size | Type | ForkParticle Tag | Field | Notes |
-|--------|------|------|-----------------|-------|-------|
-| 0x00 | 4 | u32 | — | header_size | Always 80 |
-| 0x04 | 4 | u32 | — | data_size | Always 420 |
-| 0x08 | 4 | u32 | — | particle_id | Emitter index within effect |
-| 0x0C | 4 | u32 | — | section_offset | Always 112 |
+MediaFX's exporter writes 0x00, 0x04 and 0x0c as constants (`FUN_00417570`: `info[0] = 0x50; info[1] = 0x1a4; info[3] = 0x70`). Nothing in legouniverse.exe reads these 16 bytes. The Fork runtime only copies the info whole (`frkPropertyCopy`, `frkPAnmProcess`), and LU's emitter code starts reading at 0x10.
+
+| Offset | Type | Field | Notes |
+|--------|------|-------|-------|
+| 0x00 | u32 | header_size | Always 80. A constant of the exporter |
+| 0x04 | u32 | data_size | Always 420 (0x1a4), the info's size. The reader uses it to reject files that are not emitters |
+| 0x08 | u32 | particle_id | MediaFX's emitter serial: a session counter (`DAT_005a1570`), incremented for each emitter MediaFX creates or imports. The exporter never sets it. It is not the emitter's index in its effect: it matches the file name's trailing number in only 343 of 11,366 1.10.64 files |
+| 0x0C | u32 | section_offset | Format version. 112 in 13,588 files, 116 in 19, 111 in 4. The layout is the same in all of them. MediaFX's importer (`FUN_0041d820`) refuses anything but 112 with "PSB format not up to date." |
 
 ### Color Block (0x10-0x4F, 64 bytes)
 
@@ -75,7 +87,7 @@ All values are little-endian.
 
 | Offset | Size | Type | Tag | Field | Notes |
 |--------|------|------|-----|-------|-------|
-| 0x88 | 16 | f32x4 | *SCALE | scale[4] | "Minimum scale" in MediaFX. First 2 components multiplied by engine constant (0.5). Components 3-4 not read by runtime. |
+| 0x88 | 16 | f32x4 | *SCALE | scale[4] | "Minimum scale" in MediaFX. First 2 components multiplied by engine constant (0.5). Component 3 not read by LU; component 4 is the vector's padding. |
 
 ### Rotation Vector (0x98-0xA7, 16 bytes)
 
@@ -118,54 +130,178 @@ All values are little-endian.
 |--------|------|------|-----|-------|
 | 0xEC | 12 | f32x3 | *BOUNDINGBOXMIN | bounds_min |
 | 0xF8 | 12 | f32x3 | *BOUNDINGBOXMAX | bounds_max |
-| 0x104 | 4 | f32 | *NBURST | num_burst — particles on create |
+| 0x104 | 4 | i32 | *NBURST | num_burst — particles on create (an integer: 90, 50, 15, 5 seen) |
 
-### Metadata (0x108-0x13F)
 
-| Offset | Size | Type | Tag | Field | Notes |
-|--------|------|------|-----|-------|-------|
-| 0x108 | 4 | f32 | *ANMSPEED | anim_speed | Particle animation speed (flipbook) |
-| 0x10C | 4 | u32 | *EBLENDMODE | blend_mode | 1=add, 2=screen, 3=mul, 4=sub, 6=alpha |
-| 0x110 | 4 | f32 | *TDELTAMULT | time_delta_mult | Playback speed multiplier |
-| 0x114 | 4 | u32 | *NUMPOINTFORCES | num_point_forces | |
-| 0x118 | 4 | u32 | — | file_total_size | |
-| 0x11C | 4 | u32 | — | emitter_params_size | Always 412 |
-| 0x120 | 4 | u32 | — | data_block_size | Always 420 |
-| 0x124 | 4 | u32 | *NUMASSETS | num_assets | Texture/asset count (1-32) |
-| 0x128 | 4 | u32 | — | runtime_ptr_a | Heap pointer, overwritten at load |
-| 0x12C | 4 | u32 | — | texture_data_offset | File offset to texture array |
-| 0x130 | 4 | u32 | *NUMEMISSIONASSETS | num_emission_assets | |
-| 0x134 | 4 | u32 | — | extra_size_134 | Usually = file_total_size |
-| 0x138 | 4 | u32 | — | anim_data_offset | 0 = static texture |
-| 0x13C | 4 | u32 | — | texture_base_offset | Always 832 |
+### Counts, offsets and the rest (0x108-0x1A3)
 
-### Designer State + Path (0x140-0x190)
+`frkPPropertyPrepare` fixes up each offset whose count is non-zero. Offsets are from the start of the file. In an animation key they are from the key's start, and only 0x118, 0x120, 0x12c, 0x134 and 0x13c are fixed up. When a count is 0, the offset still holds the value the exporter's layout gave it, and the writer keeps it.
 
-| Offset | Size | Type | Tag | Field | MediaFX UI Label |
-|--------|------|------|-----|-------|-----------------|
-| 0x140 | 4 | f32 | *OFFSET | emitter_offset_x | — |
-| 0x144 | 4 | f32 | *OFFSET | emitter_offset_y | — |
-| 0x148 | 4 | f32 | *OFFSET | emitter_offset_z | — |
-| 0x188 | 4 | f32 | — | path_dist_min | "Minimum particle distance from path" |
-| 0x18C | 4 | f32 | — | path_dist_var | "Path particle distance variance" |
-| 0x190 | 4 | f32 | — | path_speed | "Emitter speed on path" |
+| Offset | Type | Tag | Field | Notes |
+|--------|------|-----|-------|-------|
+| 0x108 | f32 | *ANMSPEED | anim_speed | Flipbook frames per second |
+| 0x10C | i32 | *EBLENDMODE | blend_mode | See [Blend modes](#blend-modes) |
+| 0x110 | f32 | *TDELTAMULT | time_delta_mult | Playback speed multiplier |
+| 0x114 | i32 | *NUMPOINTFORCES | num_point_forces | |
+| 0x118 | u32 | | forces_offset | 0x20 bytes per force |
+| 0x11C | i32 | *CUSTOMDATASIZE | custom_data_size | Bytes, not a count. 412 in every file that has custom data: one 0x2c-byte chunk header plus 0x170 bytes |
+| 0x120 | u32 | | custom_data_offset | 0x1a4 in the file's own info, even with no custom data. 0 in animation keys |
+| 0x124 | i32 | *NUMASSETS | num_assets | |
+| 0x128 | u32 | | current_asset | A runtime pointer. LU sets it to the assets pointer at load. In the file it holds the exporting tool's heap address |
+| 0x12C | u32 | | assets_offset | 0x40 bytes per asset |
+| 0x130 | i32 | *NUMEMISSIONASSETS | num_emission_assets | |
+| 0x134 | u32 | | emission_assets_offset | |
+| 0x138 | i32 | | anim_track_size | The track's size in bytes, used as a flag. 4,834 files have a track |
+| 0x13C | u32 | | anim_track_offset | |
+| 0x140 | f32x3 | *OFFSET | emitter_offset_x/y/z | The emitter group's offset |
+| 0x14C | u32 | | group_offset_w | Padding of that vector. 0 in every file |
+| 0x150 | char[32] | | group_name | The emitter group's name |
+| 0x170 | u32 | | path_flags | Non-zero means a path curve is present. 1 in 422 files, 2 in 103, 5 in 1 |
+| 0x174 | i32 | | num_path_points | Number of Bezier control points |
+| 0x178 | u32 | | path_points_offset | Never in the file. The exporter copies the in-memory pointer, so this holds a heap address. The control points are not stored, only the sampled curve; `_frkPathCreate`, which samples them, is never called by LU |
+| 0x17C | u32 | | path_curve_offset | The sampled curve. When path_flags is 0, this holds whatever the exporting tool's info held |
+| 0x180 | i32 | | num_shader_assets | 2 files have one |
+| 0x184 | u32 | | shader_assets_offset | |
+| 0x188 | f32 | | path_dist_min | "Minimum particle distance from path" |
+| 0x18C | f32 | | path_dist_var | "Path particle distance variance" |
+| 0x190 | f32 | | path_speed | "Emitter speed on path" |
+| 0x194 | i32 | | num_ref_assets | Reference assets: child emitters. 30 files have them |
+| 0x198 | u32 | | ref_assets_offset | Earlier versions of this README read it as an emitter-name pointer. It points at 0x40-byte asset records, whose key is the child emitter's name |
+| 0x19C | f32 | | delay_min | Not read by LU |
+| 0x1A0 | f32 | | delay_max | Not read by LU |
 
-### Emitter Name (0x194-0x198)
+### Data order
 
-| Offset | Size | Type | Field |
-|--------|------|------|-------|
-| 0x194 | 4 | u32 | emitter_name_present (0 = no name) |
-| 0x198 | 4 | u32 | emitter_name_offset (file offset to string) |
+MediaFX's exporter (`FUN_00417570`) lays out the data after the info in this order. Every LU file follows it:
 
-### Texture Array (at texture_data_offset)
+1. custom data (at 0x1a4)
+2. the path curve, when path_flags is set: a 0x1c-byte header, its points, then its segments
+3. the animation track
+4. assets
+5. emission assets
+6. forces
+7. reference assets
+8. shader assets
 
-num_assets entries, each 64 bytes:
+The file ends right after the last of these.
 
-| Offset | Size | Type | Field |
-|--------|------|------|-------|
-| +0x00 | 4 | u32 | type — 1 = texture path |
-| +0x04 | 60 | char[60] | path — null-terminated |
-| +0x2C | 16 | f32x4 | UV rect (u_min, v_min, u_max, v_max) |
+### Asset record (0x40 bytes)
+
+The same record is used for assets, emission assets, shader assets and reference assets.
+
+| Offset | Type | Field | Notes |
+|--------|------|-------|-------|
+| +0x00 | i32 | type | 1 = texture. LU binds the first type-1 asset as the emitter's texture (`sub_010cdbf0`) |
+| +0x04 | char[40] | key | NUL-terminated. For a texture, the path under res/ (forkp\textures\dds\ is prefixed at load). For a reference asset, the child emitter's name. Bytes after the NUL are exporter leftovers, kept as they are |
+| +0x2C | f32x4 | uv | u_min, v_min, u_max, v_max: the cell in a sprite sheet |
+| +0x3C | u32 | data_pointer | A runtime pointer. The exporter zeroes it in the first record only, so later records hold its heap addresses |
+
+Asset types seen:
+
+- **Assets:** type 1 in all 30,589 records.
+- **Emission assets:** 1,590 records have type 255, all byte-identical. Their key is empty, but bytes +0x08..+0x2b hold "ath" and the values 0x0056c9b5, 0x004676f0 and 0x00459fa0, which are MediaFX code and data addresses. These records are an uninitialised buffer from the exporting tool. Types 4 (89 records) and 256/65535 (from 2 files) are the same kind of leftover. LU never reads emission assets: `frkPPropertyGetEmissionAsset` has no caller, and LU's emitter code does not read 0x130/0x134. The Fork runtime only copies them between animation keys.
+- **Reference assets:** +0x00 holds a heap address in every record. LU reads only the key: `sub_010ce250` looks each name up among the effect's emitters, and `sub_010d2f90` spawns that emitter from particles.
+
+### Point force (0x20 bytes)
+
+LU's particle physics (`sub_01093fc0`) reads:
+
+| Offset | Type | Field | Notes |
+|--------|------|-------|-------|
+| +0x00 | f32x3 | position | In emitter space |
+| +0x0C | f32 | strength | A force with strength 0 is skipped |
+| +0x10 | f32 | radius | No effect beyond this distance |
+| +0x14 | f32 | type | 0 = repel: −strength/d². 1 = attract: +strength/d². 2 = turbulence: a random vector in [−1,1]³ × strength |
+| +0x18 | f32x2 | unused | Not read by LU. MediaFX's `*FORCE` line prints them |
+
+### Custom data (at 0x120, 0x11c bytes)
+
+The custom data is a list of chunks. Each chunk is a 0x2c-byte header (key char[32], i32 type, i32 size, i32 version) followed by `size` bytes. Particle Studio plugins write the chunks: the plugin host assigns each plugin a type id when it registers, and stores whatever data the plugin returns.
+
+**LU never reads custom data.** None of the `frkPChunk*` or `frkPCustomData*` accessors (0x007ced20–0x007cede0) has a caller, and LU's own emitter code does not read 0x11c or 0x120.
+
+Chunks seen:
+
+| Type | Size | Version | Count | What |
+|------|------|---------|-------|------|
+| 3 | 0x170 | 52 | 13,554 | CustomDataDLL. Its EmitterCreated callback (`FUN_10001500`) builds the chunk: i32 instance id (the plugin's running counter), i32 value (editable in its dialog; 0 in every file), char[0x128] name ("Custom Data" in every file), then the emitter's 4x4 matrix (copied from the Studio emitter +0x110). The per-update callback (`FUN_10001aa0`) copies the matrix in again. 1,401 matrices are identity |
+| 3 | 264 | 3 | 30 | An older version of the same chunk: instance id, value, char[256] name ("Custom Data"), and no matrix |
+| 10 | 4 | 1 | 2 | One float (0.56 and 0.23), from another plugin. The key bytes are heap leftovers. The plugin is not identified |
+
+### Animation track (at 0x13C)
+
+The track starts with a 0x40-byte header. Its offsets are from the track's start (`_frkAnmParseImage`).
+
+| Offset | Type | Field | Notes |
+|--------|------|-------|-------|
+| +0x00 | char[32] | name | |
+| +0x20 | u32 | flags | 0x1 loop. The other bits choose what `frkPAnmProcess` interpolates between keys: 0x100 cone radius, 0x200 gravity, 0x400 shape (plane w/h/d), 0x800 emission rate, 0x1000 life, 0x2000 spin, 0x4000 drag, 0x8000 max particles, 0x10000 rotation, 0x20000 scale, 0x40000 tint. With none of 0xffff00 set, it steps from key to key |
+| +0x24 | f32 | fps | LU's emitter plays the track over `last key frame / fps` seconds (`sub_01092880`) |
+| +0x28 | i32 | key count | 2–61 in LU's files |
+| +0x2C | u32 | keys offset | Always 0x40: a table of key offsets |
+| +0x30 | i32 | interpolation flag count | 0 in every file. The reader refuses other values |
+| +0x34 | u32 | interpolation flags offset | 0x40 |
+| +0x38 | i32 | note count | 0 in every file. The reader refuses other values |
+| +0x3C | u32 | notes offset | Right after the key-offset table |
+
+Each key is a u32 frame number followed by a complete 0x1a4-byte info. The key's offsets are from the key's start, so its assets sit at 0x1a8. A key's custom data offset is 0. Its header bytes are exporter copies too: in 355 files, 0x08 of the file's own info equals the key count.
+
+In 6 files (energize6/8, urgent_shield2, racing_nimbus_snow_cam_impact8/9/10), the first key's forces have no space of their own. The key says it has one force, but the next key starts where that force would be, so LU reads the next key's first 32 bytes as the force. The reader allows this overlap, and the writer reproduces it. `psb_relayout` gives such a key its own space, so these files grow by 32 bytes per affected key.
+
+### Path curve (at 0x17C, when path_flags ≠ 0)
+
+The path is stored as a sampled linear curve (`_frkPathPrepare`). 526 files have one.
+
+| Offset | Type | Field |
+|--------|------|-------|
+| +0x00 | i32 | point count |
+| +0x04 | f32 | length |
+| +0x08 | u32 | points offset (from the file's start; right after this header) |
+| +0x0C | u32 | segments offset (right after the points) |
+| +0x10 | f32x3 | origin |
+
+The header is followed by the points, then the segments: `count` × f32x3 each.
+
+## Blend modes
+
+LU maps `blend_mode` (0x10C) to one of five render batches (`sub_01092380`). `ParticleSubmitBuffer` (`sub_010c7a80`) gives each batch an NiAlphaProperty. Every batch has z-test on and z-write off unless noted. The names are MediaFX's combo-box entries (`FUN_004636d0`).
+
+| Value | MediaFX name | Batch | Blend | Files |
+|-------|--------------|-------|-------|-------|
+| 0 | Normal | 0 | SRCALPHA / INVSRCALPHA | 2,566 |
+| 1 | Emissive | 1 | ONE / ONE | 4,557 |
+| 2 | Subtractive | 4 | SRCALPHA / INVSRCALPHA, in a separate batch | 3 |
+| 3 | Monochromatic Light Map | 0 | SRCALPHA / INVSRCALPHA | 22 |
+| 4 | Color Light Map | 3 | SRCALPHA / INVSRCALPHA, alpha test > 127, z-write on | 287 |
+| 5 | (not offered) | 0 | SRCALPHA / INVSRCALPHA | 1 |
+| 6 | (not offered) | 2 | SRCALPHA / ONE: additive, weighted by alpha | 6,176 |
+
+Any other value goes to batch 0. Batch 4 has the same NiAlphaProperty as batch 0. It differs only in two per-batch tables that ParticleSubmitBuffer fills in its constructor (0x43 instead of 0x42 at +0x18; +0x24 is 2 for batch 3 and 0x10 for the rest). The code that reads those tables has not been traced, so LU may draw "Subtractive" as plain alpha blending.
+
+## Effect .txt files
+
+An effect is `forkp/effects/<path>/<name>.txt` plus its .psb files. The loader (`ResourceCache::LoadEffectAssets` 0x010509c0) splits the .txt on `\r\n`. Each line starting with `EMITTERNAME: ` names one emitter: `<rest>.psb` in the same folder. With no such lines, it loads `<name>.psb`, `<name>1.psb`, `<name>2.psb` and so on, up to the first file that is missing.
+
+`ParticleSystem::sub_010c8610` then parses the whole text, splitting lines on `\n` and fields on ` :,\t\n`. Each `EMITTERNAME:` line starts a record (keyed by the lowercased name). The lines after it set that record's fields:
+
+| Line | Parsed as | Stored at (record +) |
+|------|-----------|----------------------|
+| `TRANSFORM:` | 16 floats | +0x28, a 4x4 matrix |
+| `FACING:` | integer | +0x7c |
+| `ROT:` | integer > 0 | flag bit 0 at +0x80 |
+| `TRAIL:` | integer > 0 | flag bit 1 |
+| `TIME:` | float | +0x74 |
+| `SE:` | integer > 0 | flag bit 3 |
+| `DS:` | integer > 0 | flag bit 2 |
+| `DIST:` | float, squared | +0x6c |
+| `DMIN:` | float, squared | +0x70 |
+| `MT:` | integer > 0 | flag bit 4 |
+| `CR:` | float | +0x78 |
+| `PRIO:` | `n`, or comma-separated `zone:n` pairs | +0x68, a byte clamped to 10. A `zone:n` pair applies only when `zone` is the current map id |
+| `LOOP:` | integer > 0 | flag bit 5 |
+| `RSX:` | integer > 0 | flag bit 6 |
+
+In a 1.10.64 client, these lines appear: TRANSFORM 11,512 times, TRAIL/ROT 11,340, FACING 11,339, EMITTERNAME 11,279, SE 11,266, DS 11,265, DIST 11,252, TIME 10,936, MT 10,852, PRIO 10,292, LOOP 9,834, DMIN 9,001, CR 2,614. What the short flags (ROT, TRAIL, SE, DS, MT, RSX) do downstream has not been traced. lu-assets reads and writes the .txt as text (`forkparticle/effect/`).
 
 ## Flags Field (PSB+0x68)
 
@@ -221,6 +357,7 @@ The flags field encodes two independent systems:
 - Result modulated by tint RGBA
 
 ### Physics
+- Point forces: see [Point force](#point-force-0x20-bytes)
 - `velocity += velocity * drag * dt` (velocity-proportional, negative = deceleration)
 - `velocity.y += gravity * dt` (negative = downward in Y-up)
 - `position += velocity * dt`

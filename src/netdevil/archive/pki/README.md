@@ -5,7 +5,7 @@
 
 ## Overview
 
-The PKI file is a master index that maps CRC32 file path hashes to the specific `.pk` pack file that contains them. The client reads `primary.pki` at startup to know which pack to open for any given asset.
+The PKI file is a master index that maps pack keys of file paths (see [pk/README.md](../pk/README.md#pack-key)) to the specific `.pk` pack file that contains them. The client reads `primary.pki` at startup to know which pack to open for any given asset.
 
 ## Binary Layout
 
@@ -23,9 +23,9 @@ Offset  Size     Type      Field
 --- Entry list ---
 +0x00   4        u32       entry_count
   Per entry (entry_count times, 20 bytes each):
-  +0x00  4       u32       crc — CRC32 hash of the file path
-  +0x04  4       s32       lower_crc — lower 32 bits of extended CRC
-  +0x08  4       s32       upper_crc — upper 32 bits of extended CRC
+  +0x00  4       u32       crc — pack key of the file path
+  +0x04  4       s32       lower_crc — left child index in the binary search tree over the entries (-1: none)
+  +0x08  4       s32       upper_crc — right child index (-1: none)
   +0x0C  4       u32       pack_index — index into the pack path list
   +0x10  4       u32       unknown
 ```

@@ -5,7 +5,7 @@
 
 ## Overview
 
-PK files are NetDevil's archive format for bundling game assets. Each `.pk` file contains compressed or uncompressed file data with a table of contents (TOC) at the end of the file, indexed by CRC32 hashes of file paths.
+PK files are NetDevil's archive format for bundling game assets. Each `.pk` file contains compressed or uncompressed file data with a table of contents (TOC) at the end of the file, indexed by the pack key of each file's path (see [Pack key](#pack-key)).
 
 ## Binary Layout
 
@@ -31,9 +31,9 @@ Each divider: FF 00 00 DD 00
 ```
 Offset  Size  Type      Field
 ------  ----  ----      -----
-0x00    4     u32       crc — CRC32 hash of the file path
-0x04    4     s32       lower_crc — lower 32 bits of extended CRC (-1 if unused)
-0x08    4     s32       upper_crc — upper 32 bits of extended CRC (-1 if unused)
+0x00    4     u32       crc — pack key of the file path (see Pack key)
+0x04    4     s32       lower_crc — index of the left child in a binary search tree over the records (-1: none)
+0x08    4     s32       upper_crc — index of the right child (-1: none)
 0x0C    4     u32       uncompressed_size — original file size in bytes
 0x10    32    char[32]  uncompressed_hash — MD5 hash of uncompressed data (hex ASCII)
 0x30    4     u32       padding1
@@ -54,7 +54,44 @@ PK files have a 7-byte magic header `"ndpk"` + `0x01 0xFF 0x00` where the `0x01`
 - Magic bytes: `6E 64 70 6B 01 FF 00` ("ndpk" + version bytes)
 - Data divider between entries: `FF 00 00 DD 00`
 - Compressed entries use SD0 compression (see sd0/ module)
-- Files are located by CRC32 hash, not by name (the PKI index maps CRC to pack)
+- Files are located by pack key, not by name (the PKI index maps key to pack)
+- Records are sorted by key. `lower_crc`/`upper_crc` link them into a binary search tree whose
+  root is the middle record: PackCatalog::FindFileEntryIndexByCrc (0x004b36f0) starts at
+  `count / 2` and follows lower (key smaller) or upper (key larger) until it hits the key or -1.
+  Every record of 1.10.64's forkpefx.pk satisfies this.
+
+## Pack key
+
+`pack_catalog.h` (`pack_catalog_key`). From legouniverse.exe 1.10.64:
+
+1. NormalizeManifestPath (0x010fb880): lowercase, backslashes, and make the path start with
+   `client\res\` (keep it from that text on if present, otherwise prepend it).
+2. PackCatalog::ComputePackCatalogKey (0x01038140): append four NUL bytes and run an MSB-first
+   CRC-32 over the result: polynomial 0x04C11DB7, initial value 0xFFFFFFFF, **no** final XOR.
+   This is not zlib's `crc32` (reflected, 0xEDB88320, inverted result).
+3. FileExistsInCatalog (0x0103d440) / ReadFileFromPack: primary.pki gives the pack for the key
+   (FindPackIndexByKey), then the pack's own tree gives the record.
+
+Example: `forkp/effects/celebration/celebrationSentinelSword/celebrationSentinelSword4.psb` →
+`client\res\forkp\effects\celebration\celebrationsentinelsword\celebrationsentinelsword4.psb` →
+`0xa172e586`.
+
+### Key collisions
+
+A key is 32 bits, so different paths can share one. LU's manifests have three pairs:
+
+| Key | Paths |
+|-----|-------|
+| a172e586 | `forkp/effects/celebration/celebrationsentinelsword/celebrationsentinelsword4.psb`, `brickprimitives/lod2/57563.g` |
+| 2d5eb8cc | `forkp/effects/racing/rgf_tiki_lap_fire/rgf_tiki_lap_fire3.psb`, `textures/ng_ninjago/ui/inventory/models/rew_ninjagomonastery_entranceleft.dds` |
+| c772da69 | `brickprimitives/lod0/44042.g`, one more path no known manifest lists |
+
+The client can reach only one file per key: the record in the pack primary.pki names. The two
+files of a pair do sit in different packs (1.10.64: the .psb in forkpefx.pk, the brick in
+brickp2.pk), so an extractor must walk each pack's own records and name each record by the
+manifest entry whose MD5 and size match the record's `uncompressed_hash` and
+`uncompressed_size` (`PackManifestIndex::resolve` in [manifest/](../manifest/)). A single
+key → path map gives one of the two files the other's name or drops it.
 - Verified against legouniverse.exe FUN_01037410
 
 ## References
