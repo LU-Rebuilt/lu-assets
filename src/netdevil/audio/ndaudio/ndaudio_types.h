@@ -41,6 +41,7 @@ struct NdFixedString {
     // The field's bytes exactly as read (kNdAudioNameSize or kNdAudioGuidSize long).
     // The writer emits these while they still hold `value`; once `value` is changed
     // (or for a field built in code, with raw empty), it writes `value` padded with zeros.
+    // Raw bytes of any other length are an error.
     std::vector<uint8_t> raw;
 
     NdFixedString() = default;

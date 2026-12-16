@@ -10,7 +10,11 @@ namespace {
 
 void write_fixed(BinaryWriter& w, const NdFixedString& s, size_t width, const char* what) {
     // Keep the original bytes (garbage after the terminator included) while they still
-    // spell the same text.
+    // spell the same text. Raw bytes of another width cannot come from this field.
+    if (!s.raw.empty() && s.raw.size() != width) {
+        throw NdAudioError(std::string(what) + " \"" + s.value + "\": raw field is " +
+                           std::to_string(s.raw.size()) + " bytes, not " + std::to_string(width));
+    }
     if (s.raw.size() == width) {
         size_t n = 0;
         while (n < width && s.raw[n] != 0) ++n;

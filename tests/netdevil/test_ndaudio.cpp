@@ -145,6 +145,9 @@ TEST(NDAudio, MixerRejectsBadInput) {
     f = ndmixer_parse(sample_mixer());
     f.programs[0].name.value = std::string(128, 'x');
     EXPECT_THROW(ndmixer_write(f), NdAudioError);  // no room for the terminator
+    f = ndmixer_parse(sample_mixer());
+    f.programs[0].name.raw.resize(64);
+    EXPECT_THROW(ndmixer_write(f), NdAudioError);  // raw bytes of the wrong width
 }
 
 TEST(NDAudio, MetaEventsParseAndRoundTrip) {
