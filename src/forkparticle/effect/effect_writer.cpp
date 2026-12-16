@@ -2,6 +2,9 @@
 
 #include <sstream>
 #include <iomanip>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
 
 namespace lu::assets {
 
@@ -12,6 +15,16 @@ namespace {
 // there's no verbatim source to replay: a freshly-constructed emitter (raw_lines empty,
 // e.g. psb-editor's "Add Emitter"), or one whose typed fields were edited after parsing
 // (psb-editor's property panel) — see EffectEmitter::matches_snapshot().
+// Whole numbers as integers (the corpus's usual form), others in the shortest
+// form that reads back as the same float.
+std::string number(float v) {
+    if (std::fabs(v) < 1e15f && v == static_cast<float>(static_cast<int64_t>(v)))
+        return std::to_string(static_cast<int64_t>(v));
+    char buf[32];
+    auto r = std::to_chars(buf, buf + sizeof buf, v);
+    return std::string(buf, r.ptr);
+}
+
 std::vector<std::string> regenerate_lines(const EffectEmitter& em) {
     std::vector<std::string> lines;
     auto push = [&](std::ostringstream& ss) { lines.push_back(ss.str()); ss.str({}); };
@@ -28,12 +41,24 @@ std::vector<std::string> regenerate_lines(const EffectEmitter& em) {
     ss << "DS: " << em.ds; push(ss);
     ss << "SE: " << em.se; push(ss);
     if (em.mt != 0) { ss << "MT: " << em.mt; push(ss); }
-    if (em.dist != 0.0f) { ss << "DIST: " << static_cast<int64_t>(em.dist); push(ss); }
-    if (em.dmin != 0.0f) { ss << "DMIN: " << static_cast<int64_t>(em.dmin); push(ss); }
-    if (em.prio != 0) { ss << "PRIO: " << em.prio; push(ss); }
+    // Values equal to the client default (DIST 250, DMIN 0, CR 50) may be left out.
+    if (em.dist != 250.0f) { ss << "DIST: " << number(em.dist); push(ss); }
+    if (em.dmin != 0.0f) { ss << "DMIN: " << number(em.dmin); push(ss); }
+    ss << "PRIO: ";
+    if (em.prio_list.empty()) {
+        ss << em.prio;
+    } else {
+        for (size_t i = 0; i < em.prio_list.size(); ++i) {
+            const auto& e = em.prio_list[i];
+            if (i) ss << ",";
+            if (e.has_zone) ss << e.zone << ":";
+            ss << e.value;
+        }
+    }
+    push(ss);
     if (em.loop != 0) { ss << "LOOP: " << em.loop; push(ss); }
     if (em.rsx != 0) { ss << "RSX: " << em.rsx; push(ss); }
-    if (em.has_cr) { ss << "CR: " << static_cast<int64_t>(em.cr); push(ss); }
+    if (em.has_cr || em.cr != 50.0f) { ss << "CR: " << number(em.cr); push(ss); }
     return lines;
 }
 

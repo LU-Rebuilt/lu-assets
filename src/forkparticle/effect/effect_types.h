@@ -1,82 +1,89 @@
 #pragma once
-// effect_types.h — ForkParticle effect definition data structures.
-// Each effect has one or more emitters, each referencing a .psb file.
+// effect_types.h — ForkParticle effect description (.txt) data structures.
 //
-// REVERSE ENGINEERING SOURCE:
-//   legouniverse.exe FUN_010c8610 — effect .txt parser. Maps each tag to the
-//   emitter struct. All boolean flags (ROT, TRAIL, DS, SE, MT, LOOP) are packed
-//   into a single flags byte at struct+0x80.
+// An effect is a folder of .psb emitters plus a .txt description that places
+// and configures each one. How legouniverse.exe 1.10.64 reads the .txt is in
+// README.md and effect_client.h. In short:
+//   ResourceCache::LoadEffectAssets 0x010509c0 — which .psb files are loaded
+//     (lines starting "EMITTERNAME: ", case-insensitive);
+//   ParticleSystem::sub_010c8610 — the per-emitter records (0x5c bytes,
+//     defaults from sub_0045ca40), matched by name in ProcessLoadedEffectData
+//     0x010db000.
 //
-// EMITTER STRUCT LAYOUT (from FUN_010c8610):
-//   +0x28: float[16] transform    — 4x4 matrix (from TRANSFORM tag)
-//   +0x68: uint8_t   priority     — render priority (from PRIO tag, supports per-client)
-//   +0x6C: float     dist_sq      — max render distance SQUARED (from DIST tag)
-//   +0x70: float     dmin_sq      — min render distance SQUARED (from DMIN tag)
-//   +0x74: float     time         — start delay in seconds (from TIME tag)
-//   +0x78: float     cr           — "CR" tag, bare float (atof, no squaring/clamping);
-//                                    no runtime consumer found in legouniverse.exe itself,
-//                                    likely read by the ForkParticle SDK's own DLLs
-//   +0x7C: int32_t   facing       — facing mode enum (from FACING tag)
-//   +0x80: uint8_t   flags        — packed boolean flags:
-//            bit 0 (0x01): ROT    — particles rotate with emitter
-//            bit 1 (0x02): TRAIL  — draw trail geometry between positions
-//            bit 2 (0x04): DS     — distance sort (back-to-front by camera distance)
-//            bit 3 (0x08): SE     — scale by emitter transform
-//            bit 4 (0x10): MT     — motion transform (local-space particle movement)
-//            bit 5 (0x20): LOOP   — loop emitter playback
-//            bit 6 (0x40): RSX    — vestigial PS3-port (Sony RSX GPU) flag, from the "RSX"
-//                                   tag; no runtime consumer found in the PC client
+// EffectFile keeps every line verbatim for a byte-exact round trip. The typed
+// fields of each EffectEmitter hold what the client's parser takes from that
+// emitter's own lines, on top of the client defaults. Where several emitter
+// blocks share a key, the client merges them into one record:
+// effect_client_records() gives that merged result.
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace lu::assets {
 
+// One comma-separated PRIO entry: either "N" or "zoneID:N".
+struct EffectPrioEntry {
+    bool has_zone = false;
+    int32_t zone = 0;
+    int32_t value = 0;   // atoi of the text; the client caps it (unsigned) at 10
+    bool operator==(const EffectPrioEntry&) const = default;
+};
+
 struct EffectEmitter {
-    std::string name;           // Maps to {name}.psb in the same directory
-    float transform[16] = {    // 4x4 row-major transform matrix
+    // The .psb name as written after "EMITTERNAME:" (spaces trimmed). The
+    // loader resolves <effect folder>/<name>.psb, but only for a line that
+    // starts with "EMITTERNAME: " (see `loaded`).
+    std::string name;
+    // The client's record key: the text after the first 12 characters of the
+    // line, with every whitespace character removed and lowercased. The
+    // client matches it against each loaded .psb's lowercased file name.
+    std::string key;
+    // Whether LoadEffectAssets loads a .psb for this line: the line starts
+    // with "EMITTERNAME: " (case-insensitive).
+    bool loaded = true;
+
+    // 4x4 matrix, row-major with row vectors (D3D style): elements 12-14 are
+    // the translation, element 15 is w (1). A parsed emitter without a
+    // TRANSFORM line gets the client default, all zeros; a new emitter built
+    // in code starts as identity.
+    float transform[16] = {
         1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
     };
 
-    // Facing mode enum — controls particle billboard orientation.
-    // 0 = camera-facing (billboard), 1 = world X, 2 = world Y,
-    // 3 = world Z, 4 = emitter-relative, 5 = radial (outward from origin)
-    int facing = 0;
+    // FACING (atol). Only the sign is used: >= 0 takes the facing mode from
+    // the .psb's emitter-info flags, < 0 leaves the instance's mode alone.
+    int32_t facing = 0;
 
-    // Start delay before this emitter begins (seconds)
+    // TIME (atof): with TRAIL, the particle age at which a particle detaches
+    // from the emitter into world space. Not a start delay.
     float time = 0.0f;
 
-    // Render distance thresholds.
-    // IMPORTANT: LU client stores these as SQUARED values for efficient
-    // distance comparison (no sqrt needed). Our parser stores raw values;
-    // squaring is done at runtime.
-    float dist = 0.0f;          // max render distance
-    float dmin = 0.0f;          // min render distance
+    // DIST / DMIN (atof), as written. The client stores them squared.
+    float dist = 250.0f;        // fade out beyond this distance from the camera
+    float dmin = 0.0f;          // fade out nearer than this (0 = off)
 
-    // Render priority — controls draw order. Supports per-client overrides
-    // in format "clientId:value,clientId:value" but typically just an int.
-    int prio = 0;
+    // PRIO: the value used when no "zone:prio" entry matches the current zone
+    // (default 1), and the entries in file order.
+    int32_t prio = 1;
+    std::vector<EffectPrioEntry> prio_list;
 
-    // Packed boolean flags — each maps to a bit in the client's flags byte.
-    int rot = 0;                // bit 0: particles rotate with emitter
-    int trail = 0;              // bit 1: draw trail geometry between particle positions
-    int ds = 0;                 // bit 2: distance sort (back-to-front rendering)
-    int se = 0;                 // bit 3: scale particles by emitter transform
-    int mt = 0;                 // bit 4: motion transform (local-space movement)
-    int loop = 0;               // bit 5: loop emitter playback
-    int rsx = 0;                // bit 6: RSX — vestigial PS3-port (Sony RSX GPU) flag,
-                                 // no runtime consumer found in the PC client; must still
-                                 // round-trip since some shipped files set it.
+    // Flag tags, as atoi of their value; the client tests value > 0.
+    int rot = 1;                // apply the TRANSFORM rotation (default on)
+    int trail = 0;              // particles detach into world space at TIME
+    int ds = 0;                 // stored (instance +0x28 bit1); no reader found
+    int se = 0;                 // > 0: the emitter is not created
+    int mt = 0;                 // snap the emitter to the terrain; flatten rotation
+    int loop = 0;               // restart the emitter when its timeline ends
+    int rsx = 0;                // each particle mirrored in X with 50% chance
 
-    // Creation rate — struct+0x78 in FUN_010c8610 (Ghidra: legouniverse.exe). Stored as a
-    // bare float via atof with no squaring/clamping (unlike DIST/DMIN/PRIO). No runtime
-    // consumer found in legouniverse.exe itself — likely read by the ForkParticle SDK's
-    // own update/render DLLs rather than the game client. Present in ~23% of real files.
-    float cr = 0.0f;
-    bool has_cr = false;        // whether a CR: line was present (see raw_lines note below)
+    // CR (atof, default 50): stored (instance +0x18); no reader found.
+    float cr = 50.0f;
+    bool has_cr = false;        // whether a CR line was present
 
     // Verbatim source lines for this emitter, from its EMITTERNAME line up to (but not
-    // including) the next EMITTERNAME line, each WITHOUT its line terminator. The real
+    // including) the next line containing "EMITTERNAME" anywhere (the client starts a
+    // new record at any such line), each WITHOUT its line terminator. The real
     // client corpus has no dedicated writer tool (confirmed via Ghidra: legouniverse.exe
     // only ever reads this format) — field order, conditional presence, integer-vs-float
     // formatting, and even authoring typos (e.g. "lEMITTERNAME", "DSl") vary per file with
@@ -96,9 +103,10 @@ struct EffectEmitter {
     // against the live fields to decide raw-replay vs. regenerate. Never touch by hand.
     struct Snapshot {
         float transform[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
-        int facing = 0, prio = 0, rot = 0, trail = 0, ds = 0, se = 0, mt = 0, loop = 0, rsx = 0;
-        float time = 0.0f, dist = 0.0f, dmin = 0.0f, cr = 0.0f;
+        int facing = 0, prio = 1, rot = 1, trail = 0, ds = 0, se = 0, mt = 0, loop = 0, rsx = 0;
+        float time = 0.0f, dist = 250.0f, dmin = 0.0f, cr = 50.0f;
         bool has_cr = false;
+        std::vector<EffectPrioEntry> prio_list;
     } parse_snapshot;
 
     bool matches_snapshot() const {
@@ -109,7 +117,7 @@ struct EffectEmitter {
                loop == parse_snapshot.loop && rsx == parse_snapshot.rsx &&
                time == parse_snapshot.time && dist == parse_snapshot.dist &&
                dmin == parse_snapshot.dmin && cr == parse_snapshot.cr &&
-               has_cr == parse_snapshot.has_cr;
+               has_cr == parse_snapshot.has_cr && prio_list == parse_snapshot.prio_list;
     }
 };
 

@@ -3,3 +3,7 @@ target_link_libraries(test_forkparticle PRIVATE lu_assets GTest::gtest_main)
 target_compile_definitions(test_forkparticle PRIVATE
     TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 gtest_discover_tests(test_forkparticle DISCOVERY_TIMEOUT ${LU_ASSETS_GTEST_DISCOVERY_TIMEOUT})
+
+# Corpus check of effect .txt files (run by hand: effect_corpus_check <effect-corpus.tsv>).
+add_executable(effect_corpus_check effect_corpus_check.cpp)
+target_link_libraries(effect_corpus_check PRIVATE lu_assets)
