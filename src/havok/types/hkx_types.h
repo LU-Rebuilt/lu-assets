@@ -142,7 +142,7 @@ struct ShapeInfo {
 	struct Triangle { uint32_t a, b, c; };
 	std::vector<Triangle> triangles;
 
-	// hkpCompressedMeshShape (Havok 5.5)
+	// hkpCompressedMeshShape (Havok 7.0 / 7.1; no LU file uses it)
 	//
 	// Contains quantized collision mesh data in three forms:
 	//   1. Chunks — quantized vertex grids with triangle indices
@@ -156,7 +156,7 @@ struct ShapeInfo {
 	// Chunk: a spatial region containing quantized vertices and triangle indices.
 	// Havok class: hkpCompressedMeshShape::Chunk (80 bytes / 0x50)
 	//
-	// Serialized layout from Ghidra RE of Havok 5.5 reflection data:
+	// Serialized layout (7.0 / 7.1 reflection data, see havok/classes):
 	//   +0x00: offset        hkVector4       (16 bytes) — chunk origin for dequantization
 	//   +0x10: vertices      hkArray<u16>    (12 bytes) — quantized vertex coords (x0,y0,z0,x1,y1,z1,...)
 	//   +0x1C: indices       hkArray<u16>    (12 bytes) — triangle vertex indices (groups of 3)

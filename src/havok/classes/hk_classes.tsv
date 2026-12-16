@@ -1,0 +1,3230 @@
+# Havok class reflection data from legouniverse.exe 1.10.64, trimmed to what LU's .hkx files use.
+# Generated from a Ghidra dump of the client's hkClass constructor calls (hkClass::hkClass 0x00ad4f90)
+# and its version registries (hkStaticClassNameRegistry ctor 0x00a53880):
+#   Havok-4.5.0-r1 0x014d1148, 5.1.0-r1 0x014beb58, 6.5.0-r1 0x0149d828, 7.0.0-r1 0x01486dc8 (hkCompat),
+#   Havok-7.1.0-r1 0x01514628 (native).
+# Kept: every class named in an LU file's __classnames__, the shape/physics/scene classes the reader
+# handles, and their parents, embedded structs and enum owners. gen_hk_classes.py turns this into
+# hk_class_table.cpp.
+#
+# V <contents version>
+# C <name> <parent|-> <numImplementedInterfaces> <flags> <describedVersion> <native 7.1 size|->
+# E <enum name> <value=NAME;...>                 (enums the preceding class declares, in order)
+# M <name> <type> <subtype> <cArraySize> <flags> <class|-> <Owner::Enum|-> <native 7.1 offset|->
+# S <class> <signature>                            (signature as LU files carry it in __classnames__)
+#
+# One fix-up over the static data: the native hkpMoppCode::buildType member's enum pointer is null in
+# the static member table and set by a dynamic initializer (0x0140e250 copies the BuildType enum
+# 0x0146c3e4 into members[2].m_enum at 0x016834e8), so it is given here as hkpMoppCode::BuildType.
+V	Havok-4.5.0-r1
+C	hkAabb	-	0	0	0	-
+M	min	12	0	0	0	-	-	-
+M	max	12	0	0	0	-	-	-
+C	hkBaseObject	-	1	0	0	-
+C	hkReferencedObject	hkBaseObject	0	0	0	-
+M	memSizeAndFlags	19	6	0	0	-	-	-
+M	referenceCount	19	5	0	0	-	-	-
+C	hkAction	hkReferencedObject	0	0	0	-
+M	world	19	20	0	0	-	-	-
+M	island	19	20	0	0	-	-	-
+M	userData	8	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+C	hkShape	hkReferencedObject	0	0	0	-
+M	userData	30	0	0	0	-	-	-
+M	type	19	24	0	32	-	-	-
+C	hkSphereRepShape	hkShape	0	0	0	-
+C	hkConvexShape	hkSphereRepShape	0	0	0	-
+E	WeldResult	0=WELD_RESULT_REJECT_CONTACT_POINT;1=WELD_RESULT_ACCEPT_CONTACT_POINT_MODIFIED;2=WELD_RESULT_ACCEPT_CONTACT_POINT_UNMODIFIED
+M	radius	11	0	0	0	-	-	-
+C	hkBoxShape	hkConvexShape	0	0	0	-
+M	halfExtents	12	0	0	0	-	-	-
+C	hkBroadPhaseHandle	-	0	0	0	-
+M	id	19	8	0	0	-	-	-
+C	hkBvTreeShape	hkShape	0	0	0	-
+C	hkCdBody	-	0	0	0	-
+M	shape	20	25	0	0	hkShape	-	-
+M	shapeKey	8	0	0	0	-	-	-
+M	motion	19	20	0	0	-	-	-
+M	parent	20	25	0	0	hkCdBody	-	-
+C	hkClassEnumItem	-	0	0	0	-
+M	value	7	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+C	hkClassEnum	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	items	26	25	0	0	hkClassEnumItem	-	-
+C	hkClassMember	-	0	0	0	-
+E	Type	0=TYPE_VOID;1=TYPE_BOOL;2=TYPE_CHAR;3=TYPE_INT8;4=TYPE_UINT8;5=TYPE_INT16;6=TYPE_UINT16;7=TYPE_INT32;8=TYPE_UINT32;9=TYPE_INT64;10=TYPE_UINT64;11=TYPE_REAL;12=TYPE_VECTOR4;13=TYPE_QUATERNION;14=TYPE_MATRIX3;15=TYPE_ROTATION;16=TYPE_QSTRANSFORM;17=TYPE_MATRIX4;18=TYPE_TRANSFORM;19=TYPE_ZERO;20=TYPE_POINTER;21=TYPE_FUNCTIONPOINTER;22=TYPE_ARRAY;23=TYPE_INPLACEARRAY;24=TYPE_ENUM;25=TYPE_STRUCT;26=TYPE_SIMPLEARRAY;27=TYPE_HOMOGENEOUSARRAY;28=TYPE_VARIANT;29=TYPE_CSTRING;30=TYPE_ULONG;31=TYPE_MAX
+E	Flags	1=POINTER_OPTIONAL;2=POINTER_VOIDSTAR;8=ENUM_8;16=ENUM_16;32=ENUM_32;64=ARRAY_RAWDATA;128=ALIGN_8;256=ALIGN_16
+E	Range	0=INVALID;1=DEFAULT;2=ABS_MIN;4=ABS_MAX;8=SOFT_MIN;16=SOFT_MAX;32=RANGE_MAX
+M	name	29	0	0	0	-	-	-
+M	class	20	25	0	0	hkClass	-	-
+M	enum	20	25	0	0	hkClassEnum	-	-
+M	type	24	0	0	8	-	hkClassMember::Type	-
+M	subtype	24	0	0	8	-	hkClassMember::Type	-
+M	cArraySize	5	0	0	0	-	-	-
+M	flags	6	0	0	0	-	-	-
+M	offset	6	0	0	0	-	-	-
+C	hkClass	-	0	0	0	-
+E	SignatureFlags	1=SIGNATURE_LOCAL
+M	name	29	0	0	0	-	-	-
+M	parent	20	25	0	0	hkClass	-	-
+M	objectSize	7	0	0	0	-	-	-
+M	numImplementedInterfaces	7	0	0	0	-	-	-
+M	declaredEnums	26	25	0	0	hkClassEnum	-	-
+M	declaredMembers	26	25	0	0	hkClassMember	-	-
+M	defaults	19	20	0	0	-	-	-
+C	hkTypedBroadPhaseHandle	hkBroadPhaseHandle	0	0	0	-
+M	type	3	0	0	0	-	-	-
+M	ownerOffset	19	3	0	0	-	-	-
+M	objectQualityType	6	0	0	0	-	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+C	hkCollidable	hkCdBody	0	0	0	-
+E	ForceCollideOntoPpuReasons	1=FORCE_PPU_USER_REQUEST;2=FORCE_PPU_SHAPE_REQUEST;4=FORCE_PPU_MODIFIER_REQUEST
+M	ownerOffset	19	3	0	0	-	-	-
+M	forceCollideOntoPpu	4	0	0	0	-	-	-
+M	shapeSizeOnSpu	19	6	0	0	-	-	-
+M	broadPhaseHandle	25	0	0	0	hkTypedBroadPhaseHandle	-	-
+M	allowedPenetrationDepth	11	0	0	0	-	-	-
+C	hkCollisionFilter	hkReferencedObject	4	0	0	-
+E	hkFilterType	0=HK_FILTER_UNKNOWN;1=HK_FILTER_NULL;2=HK_FILTER_GROUP;3=HK_FILTER_LIST;4=HK_FILTER_CUSTOM
+M	type	24	0	0	288	-	hkCollisionFilter::hkFilterType	-
+M	pad	8	0	3	0	-	-	-
+C	hkConstraintAtom	-	0	0	0	-
+E	AtomType	0=TYPE_INVALID;1=TYPE_BRIDGE;2=TYPE_SET_LOCAL_TRANSFORMS;3=TYPE_SET_LOCAL_TRANSLATIONS;4=TYPE_SET_LOCAL_ROTATIONS;5=TYPE_BALL_SOCKET;6=TYPE_STIFF_SPRING;7=TYPE_LIN;8=TYPE_LIN_SOFT;9=TYPE_LIN_LIMIT;10=TYPE_LIN_FRICTION;11=TYPE_LIN_MOTOR;12=TYPE_2D_ANG;13=TYPE_ANG;14=TYPE_ANG_LIMIT;15=TYPE_TWIST_LIMIT;16=TYPE_CONE_LIMIT;17=TYPE_ANG_FRICTION;18=TYPE_ANG_MOTOR;19=TYPE_RAGDOLL_MOTOR;20=TYPE_PULLEY;21=TYPE_OVERWRITE_PIVOT;22=TYPE_CONTACT;23=TYPE_MODIFIER_SOFT_CONTACT;24=TYPE_MODIFIER_MASS_CHANGER;25=TYPE_MODIFIER_VISCOUS_SURFACE;26=TYPE_MODIFIER_MOVING_SURFACE;27=TYPE_MAX
+E	CallbackRequest	0=CALLBACK_REQUEST_NONE;1=CALLBACK_REQUEST_NEW_CONTACT_POINT;2=CALLBACK_REQUEST_SETUP_PPU_ONLY;4=CALLBACK_REQUEST_SETUP_CALLBACK
+M	type	24	0	0	16	-	hkConstraintAtom::AtomType	-
+C	hkConstraintData	hkReferencedObject	0	0	0	-
+E	ConstraintType	0=CONSTRAINT_TYPE_BALLANDSOCKET;1=CONSTRAINT_TYPE_HINGE;2=CONSTRAINT_TYPE_LIMITEDHINGE;3=CONSTRAINT_TYPE_POINTTOPATH;6=CONSTRAINT_TYPE_PRISMATIC;7=CONSTRAINT_TYPE_RAGDOLL;8=CONSTRAINT_TYPE_STIFFSPRING;9=CONSTRAINT_TYPE_WHEEL;10=CONSTRAINT_TYPE_GENERIC;11=CONSTRAINT_TYPE_CONTACT;12=CONSTRAINT_TYPE_BREAKABLE;13=CONSTRAINT_TYPE_MALLEABLE;14=CONSTRAINT_TYPE_POINTTOPLANE;15=CONSTRAINT_TYPE_PULLEY;18=CONSTRAINT_TYPE_HINGE_LIMITS;19=CONSTRAINT_TYPE_RAGDOLL_LIMITS;100=BEGIN_CONSTRAINT_CHAIN_TYPES;100=CONSTRAINT_TYPE_STIFF_SPRING_CHAIN;101=CONSTRAINT_TYPE_BALL_SOCKET_CHAIN;102=CONSTRAINT_TYPE_POWERED_CHAIN
+M	userData	8	0	0	0	-	-	-
+C	hkModifierConstraintAtom	hkConstraintAtom	0	0	0	-
+M	modifierAtomSize	6	0	0	256	-	-	-
+M	childSize	6	0	0	0	-	-	-
+M	child	20	25	0	0	hkConstraintAtom	-	-
+M	pad	8	0	2	0	-	-	-
+C	hkLinkedCollidable	hkCollidable	0	0	0	-
+M	collisionEntries	19	22	0	0	-	-	-
+C	hkMultiThreadLock	-	0	0	0	-
+E	AccessType	0=HK_ACCESS_IGNORE;1=HK_ACCESS_RO;2=HK_ACCESS_RW
+E	ReadMode	0=THIS_OBJECT_ONLY;1=RECURSIVE
+M	threadId	19	8	0	0	-	-	-
+M	lockCount	19	5	0	0	-	-	-
+M	lockBitStack	19	6	0	0	-	-	-
+C	hkPropertyValue	-	0	0	0	-
+M	data	10	0	0	0	-	-	-
+C	hkProperty	-	0	0	0	-
+M	key	8	0	0	0	-	-	-
+M	alignmentPadding	8	0	0	0	-	-	-
+M	value	25	0	0	0	hkPropertyValue	-	-
+C	hkWorldObject	hkReferencedObject	0	0	0	-
+E	BroadPhaseType	0=BROAD_PHASE_INVALID;1=BROAD_PHASE_ENTITY;2=BROAD_PHASE_PHANTOM;3=BROAD_PHASE_BORDER;4=BROAD_PHASE_MAX_ID
+M	world	19	20	0	0	-	-	-
+M	userData	19	20	0	0	-	-	-
+M	collidable	25	0	0	0	hkLinkedCollidable	-	-
+M	multithreadLock	25	0	0	0	hkMultiThreadLock	-	-
+M	name	29	0	0	0	-	-	-
+M	properties	22	25	0	0	hkProperty	-	-
+C	hkMaterial	-	0	0	0	-
+E	ResponseType	0=RESPONSE_INVALID;1=RESPONSE_SIMPLE_CONTACT;2=RESPONSE_REPORTING;3=RESPONSE_NONE;4=RESPONSE_MAX_ID
+M	responseType	24	0	0	8	-	hkMaterial::ResponseType	-
+M	friction	11	0	0	0	-	-	-
+M	restitution	11	0	0	0	-	-	-
+C	hkEntitySmallArraySerializeOverrideType	-	0	0	0	-
+M	data	20	0	0	0	-	-	-
+M	size	6	0	0	0	-	-	-
+M	capacityAndFlags	6	0	0	0	-	-	-
+C	hkEntityDeactivator	hkReferencedObject	0	0	0	-
+C	hkSweptTransform	-	0	0	0	-
+M	centerOfMass0	12	0	0	0	-	-	-
+M	centerOfMass1	12	0	0	0	-	-	-
+M	rotation0	13	0	0	0	-	-	-
+M	rotation1	13	0	0	0	-	-	-
+M	centerOfMassLocal	12	0	0	0	-	-	-
+C	hkMotionState	-	0	0	0	-
+M	transform	18	0	0	0	-	-	-
+M	sweptTransform	25	0	0	0	hkSweptTransform	-	-
+M	deltaAngle	12	0	0	0	-	-	-
+M	objectRadius	11	0	0	0	-	-	-
+M	maxLinearVelocity	11	0	0	0	-	-	-
+M	maxAngularVelocity	11	0	0	0	-	-	-
+M	linearDamping	11	0	0	0	-	-	-
+M	angularDamping	11	0	0	0	-	-	-
+M	deactivationClass	6	0	0	0	-	-	-
+M	deactivationCounter	6	0	0	0	-	-	-
+M	deactivationRefOrientation	8	0	2	0	-	-	-
+C	hkMotion	hkReferencedObject	0	0	0	-
+E	MotionType	0=MOTION_INVALID;1=MOTION_DYNAMIC;2=MOTION_SPHERE_INERTIA;3=MOTION_STABILIZED_SPHERE_INERTIA;4=MOTION_BOX_INERTIA;5=MOTION_STABILIZED_BOX_INERTIA;6=MOTION_KEYFRAMED;7=MOTION_FIXED;8=MOTION_THIN_BOX_INERTIA;9=MOTION_MAX_ID
+M	type	24	0	0	8	-	hkMotion::MotionType	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	deactivationNumInactiveFrames	6	0	2	0	-	-	-
+M	motionState	25	0	0	0	hkMotionState	-	-
+M	inertiaAndMassInv	12	0	0	0	-	-	-
+M	linearVelocity	12	0	0	0	-	-	-
+M	angularVelocity	12	0	0	0	-	-	-
+M	deactivationRefPosition	12	0	2	0	-	-	-
+C	hkKeyframedRigidMotion	hkMotion	0	0	0	-
+M	savedMotion	20	25	0	0	hkMaxSizeMotion	-	-
+M	savedQualityTypeIndex	7	0	0	0	-	-	-
+C	hkMaxSizeMotion	hkKeyframedRigidMotion	0	0	0	-
+C	hkEntitySpuCollisionCallback	-	0	0	0	-
+M	util	19	20	0	0	-	-	-
+M	capacity	19	6	0	0	-	-	-
+M	eventFilter	24	0	0	8	-	hkEntity::SpuCollisionCallbackEventFilter	-
+M	userFilter	4	0	0	0	-	-	-
+C	hkEntity	hkWorldObject	0	0	0	-
+E	SpuCollisionCallbackEventFilter	0=SPU_SEND_NONE;1=SPU_SEND_CONTACT_POINT_ADDED;2=SPU_SEND_CONTACT_POINT_PROCESS;4=SPU_SEND_CONTACT_POINT_REMOVED
+M	material	25	0	0	0	hkMaterial	-	-
+M	solverData	19	8	0	0	-	-	-
+M	storageIndex	6	0	0	0	-	-	-
+M	processContactCallbackDelay	6	0	0	0	-	-	-
+M	constraintsMaster	19	25	0	0	hkEntitySmallArraySerializeOverrideType	-	-
+M	constraintsSlave	19	22	0	0	-	-	-
+M	constraintRuntime	19	22	0	0	-	-	-
+M	deactivator	20	25	0	0	hkEntityDeactivator	-	-
+M	simulationIsland	19	20	0	0	-	-	-
+M	autoRemoveLevel	3	0	0	0	-	-	-
+M	uid	8	0	0	0	-	-	-
+M	motion	25	0	0	0	hkMaxSizeMotion	-	-
+M	collisionListeners	19	25	0	0	hkEntitySmallArraySerializeOverrideType	-	-
+M	activationListeners	19	25	0	0	hkEntitySmallArraySerializeOverrideType	-	-
+M	entityListeners	19	25	0	0	hkEntitySmallArraySerializeOverrideType	-	-
+M	actions	19	25	0	0	hkEntitySmallArraySerializeOverrideType	-	-
+M	spuCollisionCallback	25	0	0	0	hkEntitySpuCollisionCallback	-	-
+C	hkConstraintInstance	hkReferencedObject	0	0	0	-
+E	ConstraintPriority	0=PRIORITY_INVALID;1=PRIORITY_PSI;2=PRIORITY_TOI;3=PRIORITY_TOI_HIGHER;4=PRIORITY_TOI_FORCED
+E	InstanceType	0=TYPE_NORMAL;1=TYPE_CHAIN
+E	AddReferences	0=DO_NOT_ADD_REFERENCES;1=DO_ADD_REFERENCES
+M	owner	19	20	0	0	-	-	-
+M	data	20	25	0	0	hkConstraintData	-	-
+M	constraintModifiers	20	25	0	0	hkModifierConstraintAtom	-	-
+M	entities	20	25	2	0	hkEntity	-	-
+M	priority	24	0	0	8	-	hkConstraintInstance::ConstraintPriority	-
+M	wantRuntime	1	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+M	userData	8	0	0	0	-	-	-
+M	internal	19	20	0	0	-	-	-
+C	hkConvexListFilter	hkReferencedObject	0	0	0	-
+E	ConvexListCollisionType	0=TREAT_CONVEX_LIST_AS_NORMAL;1=TREAT_CONVEX_LIST_AS_LIST;2=TREAT_CONVEX_LIST_AS_CONVEX
+C	hkShapeContainer	-	1	0	0	-
+C	hkSingleShapeContainer	hkShapeContainer	0	0	0	-
+M	childShape	20	25	0	0	hkShape	-	-
+C	hkConvexTranslateShape	hkConvexShape	0	0	0	-
+M	childShape	25	0	0	0	hkSingleShapeContainer	-	-
+M	childShapeSize	19	7	0	0	-	-	-
+M	translation	12	0	0	0	-	-	-
+C	hkConvexVerticesShapeFourVectors	-	0	0	0	-
+M	x	12	0	0	0	-	-	-
+M	y	12	0	0	0	-	-	-
+M	z	12	0	0	0	-	-	-
+C	hkConvexVerticesShape	hkConvexShape	0	0	0	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	rotatedVertices	22	25	0	0	hkConvexVerticesShapeFourVectors	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	planeEquations	22	12	0	0	-	-	-
+C	hkShapeCollection	hkShape	1	0	0	-
+M	disableWelding	1	0	0	0	-	-	-
+C	hkListShapeChildInfo	-	0	0	0	-
+M	shape	20	25	0	256	hkShape	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+M	shapeSize	19	7	0	0	-	-	-
+M	numChildShapes	19	7	0	0	-	-	-
+C	hkListShape	hkShapeCollection	0	0	0	-
+M	childInfo	22	25	0	0	hkListShapeChildInfo	-	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+C	hkMoppCodeCodeInfo	-	0	0	0	-
+M	offset	12	0	0	0	-	-	-
+C	hkMoppCode	hkReferencedObject	0	0	0	-
+M	info	25	0	0	0	hkMoppCodeCodeInfo	-	-
+M	data	22	4	0	0	-	-	-
+C	hkMoppBvTreeShape	hkBvTreeShape	0	0	0	-
+M	child	25	0	0	0	hkSingleShapeContainer	-	-
+M	code	20	25	0	0	hkMoppCode	-	-
+C	hkPhantom	hkWorldObject	0	0	0	-
+M	overlapListeners	19	22	0	0	-	-	-
+M	phantomListeners	19	22	0	0	-	-	-
+C	hkWorldMemoryWatchDog	hkReferencedObject	0	0	0	-
+M	memoryLimit	7	0	0	0	-	-	-
+C	hkWorldCinfo	hkReferencedObject	0	0	0	-
+E	SolverType	0=SOLVER_TYPE_INVALID;1=SOLVER_TYPE_2ITERS_SOFT;2=SOLVER_TYPE_2ITERS_MEDIUM;3=SOLVER_TYPE_2ITERS_HARD;4=SOLVER_TYPE_4ITERS_SOFT;5=SOLVER_TYPE_4ITERS_MEDIUM;6=SOLVER_TYPE_4ITERS_HARD;7=SOLVER_TYPE_8ITERS_SOFT;8=SOLVER_TYPE_8ITERS_MEDIUM;9=SOLVER_TYPE_8ITERS_HARD;10=SOLVER_TYPE_MAX_ID
+E	SimulationType	0=SIMULATION_TYPE_INVALID;1=SIMULATION_TYPE_DISCRETE;2=SIMULATION_TYPE_CONTINUOUS;3=SIMULATION_TYPE_MULTITHREADED
+E	ContactPointGeneration	0=CONTACT_POINT_ACCEPT_ALWAYS;1=CONTACT_POINT_REJECT_DUBIOUS;2=CONTACT_POINT_REJECT_MANY
+E	BroadPhaseBorderBehaviour	0=BROADPHASE_BORDER_ASSERT;1=BROADPHASE_BORDER_FIX_ENTITY;2=BROADPHASE_BORDER_REMOVE_ENTITY;3=BROADPHASE_BORDER_DO_NOTHING
+M	gravity	12	0	0	0	-	-	-
+M	broadPhaseQuerySize	7	0	0	0	-	-	-
+M	contactRestingVelocity	11	0	0	0	-	-	-
+M	broadPhaseBorderBehaviour	24	0	0	8	-	hkWorldCinfo::BroadPhaseBorderBehaviour	-
+M	broadPhaseWorldAabb	25	0	0	0	hkAabb	-	-
+M	collisionTolerance	11	0	0	0	-	-	-
+M	collisionFilter	20	25	0	0	hkCollisionFilter	-	-
+M	convexListFilter	20	25	0	0	hkConvexListFilter	-	-
+M	expectedMaxLinearVelocity	11	0	0	0	-	-	-
+M	sizeOfToiEventQueue	7	0	0	0	-	-	-
+M	expectedMinPsiDeltaTime	11	0	0	0	-	-	-
+M	memoryWatchDog	20	25	0	0	hkWorldMemoryWatchDog	-	-
+M	broadPhaseNumMarkers	7	0	0	0	-	-	-
+M	contactPointGeneration	24	0	0	8	-	hkWorldCinfo::ContactPointGeneration	-
+M	solverTau	11	0	0	0	-	-	-
+M	solverDamp	11	0	0	0	-	-	-
+M	solverIterations	7	0	0	0	-	-	-
+M	solverMicrosteps	7	0	0	0	-	-	-
+M	forceCoherentConstraintOrderingInSolver	1	0	0	0	-	-	-
+M	snapCollisionToConvexEdgeThreshold	11	0	0	0	-	-	-
+M	snapCollisionToConcaveEdgeThreshold	11	0	0	0	-	-	-
+M	enableToiWeldRejection	1	0	0	0	-	-	-
+M	iterativeLinearCastEarlyOutDistance	11	0	0	0	-	-	-
+M	iterativeLinearCastMaxIterations	7	0	0	0	-	-	-
+M	highFrequencyDeactivationPeriod	11	0	0	0	-	-	-
+M	lowFrequencyDeactivationPeriod	11	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag0	4	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag1	4	0	0	0	-	-	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	shouldActivateOnRigidBodyTransformChange	1	0	0	0	-	-	-
+M	wantOldStyleDeactivation	1	0	0	0	-	-	-
+M	deactivationReferenceDistance	11	0	0	0	-	-	-
+M	toiCollisionResponseRotateNormal	11	0	0	0	-	-	-
+M	enableDeactivation	1	0	0	0	-	-	-
+M	simulationType	24	0	0	8	-	hkWorldCinfo::SimulationType	-
+M	enableSimulationIslands	1	0	0	0	-	-	-
+M	minDesiredIslandSize	8	0	0	0	-	-	-
+M	processActionsInSingleThread	1	0	0	0	-	-	-
+M	frameMarkerPsiSnap	11	0	0	0	-	-	-
+C	hkPhysicsData	hkReferencedObject	0	0	0	-
+M	worldCinfo	20	25	0	0	hkWorldCinfo	-	-
+M	systems	22	20	0	0	hkPhysicsSystem	-	-
+C	hkPhysicsSystem	hkReferencedObject	0	0	0	-
+M	rigidBodies	22	20	0	0	hkRigidBody	-	-
+M	constraints	22	20	0	0	hkConstraintInstance	-	-
+M	actions	22	20	0	0	hkAction	-	-
+M	phantoms	22	20	0	0	hkPhantom	-	-
+M	name	29	0	0	0	-	-	-
+M	userData	19	20	0	0	-	-	-
+M	active	1	0	0	0	-	-	-
+C	hkRigidBody	hkEntity	0	0	0	-
+C	hkRootLevelContainerNamedVariant	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	className	29	0	0	0	-	-	-
+M	variant	28	0	0	0	-	-	-
+C	hkRootLevelContainer	-	0	0	0	-
+M	namedVariants	26	25	0	0	hkRootLevelContainerNamedVariant	-	-
+C	hkxAttribute	-	0	0	0	-
+E	Hint	0=HINT_NONE;1=HINT_IGNORE;2=HINT_TRANSFORM;4=HINT_SCALE;6=HINT_TRANSFORM_AND_SCALE;8=HINT_FLIP
+M	name	29	0	0	0	-	-	-
+M	value	28	0	0	0	-	-	-
+C	hkxAnimatedFloat	-	0	0	0	-
+M	floats	26	11	0	0	-	-	-
+M	hint	24	0	0	8	-	hkxAttribute::Hint	-
+C	hkxAttributeGroup	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	attributes	26	25	0	0	hkxAttribute	-	-
+C	hkxAttributeHolder	-	0	0	0	-
+M	attributeGroups	26	25	0	0	hkxAttributeGroup	-	-
+C	hkxCamera	-	0	0	0	-
+M	from	12	0	0	0	-	-	-
+M	focus	12	0	0	0	-	-	-
+M	up	12	0	0	0	-	-	-
+M	fov	11	0	0	0	-	-	-
+M	far	11	0	0	0	-	-	-
+M	near	11	0	0	0	-	-	-
+M	leftHanded	1	0	0	0	-	-	-
+C	hkxIndexBuffer	-	0	0	0	-
+E	IndexType	0=INDEX_TYPE_INVALID;1=INDEX_TYPE_TRI_LIST;2=INDEX_TYPE_TRI_STRIP;3=INDEX_TYPE_TRI_FAN;4=INDEX_TYPE_MAX_ID
+M	indexType	24	0	0	8	-	hkxIndexBuffer::IndexType	-
+M	indices16	26	6	0	0	-	-	-
+M	indices32	26	8	0	0	-	-	-
+M	vertexBaseOffset	8	0	0	0	-	-	-
+M	length	8	0	0	0	-	-	-
+C	hkxLight	-	0	0	0	-
+E	LightType	0=POINT_LIGHT;1=DIRECTIONAL_LIGHT;2=SPOT_LIGHT
+M	type	24	0	0	8	-	hkxLight::LightType	-
+M	position	12	0	0	0	-	-	-
+M	direction	12	0	0	0	-	-	-
+M	color	8	0	0	0	-	-	-
+M	angle	11	0	0	0	-	-	-
+C	hkxMaterialTextureStage	-	0	0	0	-
+M	texture	28	0	0	0	-	-	-
+M	usageHint	7	0	0	0	-	-	-
+C	hkxMaterial	hkxAttributeHolder	0	0	0	-
+E	TextureType	0=TEX_UNKNOWN;1=TEX_DIFFUSE;2=TEX_REFLECTION;3=TEX_BUMP;4=TEX_NORMAL;5=TEX_DISPLACEMENT
+M	name	29	0	0	0	-	-	-
+M	stages	26	25	0	0	hkxMaterialTextureStage	-	-
+M	diffuseColor	12	0	0	0	-	-	-
+M	ambientColor	12	0	0	0	-	-	-
+M	specularColor	12	0	0	0	-	-	-
+M	emissiveColor	12	0	0	0	-	-	-
+M	subMaterials	26	20	0	0	hkxMaterial	-	-
+M	extraData	28	0	0	0	-	-	-
+C	hkxMeshUserChannelInfo	hkxAttributeHolder	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	className	29	0	0	0	-	-	-
+C	hkxMesh	-	0	0	0	-
+M	sections	26	20	0	0	hkxMeshSection	-	-
+M	userChannelInfos	26	25	0	0	hkxMeshUserChannelInfo	-	-
+C	hkxVertexFormat	-	0	0	0	-
+M	stride	4	0	0	0	-	-	-
+M	positionOffset	4	0	0	0	-	-	-
+M	normalOffset	4	0	0	0	-	-	-
+M	tangentOffset	4	0	0	0	-	-	-
+M	binormalOffset	4	0	0	0	-	-	-
+M	numBonesPerVertex	4	0	0	0	-	-	-
+M	boneIndexOffset	4	0	0	0	-	-	-
+M	boneWeightOffset	4	0	0	0	-	-	-
+M	numTextureChannels	4	0	0	0	-	-	-
+M	tFloatCoordOffset	4	0	0	0	-	-	-
+M	tQuantizedCoordOffset	4	0	0	0	-	-	-
+M	colorOffset	4	0	0	0	-	-	-
+C	hkxVertexBuffer	-	0	0	0	-
+M	vertexData	27	0	0	0	-	-	-
+M	format	20	25	0	0	hkxVertexFormat	-	-
+C	hkxMeshSection	-	0	0	0	-
+M	vertexBuffer	20	25	0	0	hkxVertexBuffer	-	-
+M	indexBuffers	26	20	0	0	hkxIndexBuffer	-	-
+M	material	20	25	0	0	hkxMaterial	-	-
+M	userChannels	26	28	0	0	-	-	-
+C	hkxNodeAnnotationData	-	0	0	0	-
+M	time	11	0	0	0	-	-	-
+M	description	29	0	0	0	-	-	-
+C	hkxNode	hkxAttributeHolder	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	object	28	0	0	0	-	-	-
+M	keyFrames	26	17	0	0	-	-	-
+M	children	26	20	0	0	hkxNode	-	-
+M	annotations	26	25	0	0	hkxNodeAnnotationData	-	-
+M	userProperties	29	0	0	0	-	-	-
+M	selected	1	0	0	0	-	-	-
+C	hkxScene	-	0	0	0	-
+M	modeller	29	0	0	0	-	-	-
+M	asset	29	0	0	0	-	-	-
+M	sceneLength	11	0	0	0	-	-	-
+M	rootNode	20	25	0	0	hkxNode	-	-
+M	cameras	26	20	0	0	hkxCamera	-	-
+M	lights	26	20	0	0	hkxLight	-	-
+M	meshes	26	20	0	0	hkxMesh	-	-
+M	materials	26	20	0	0	hkxMaterial	-	-
+M	inplaceTextures	26	20	0	0	hkxTextureInplace	-	-
+M	externalTextures	26	20	0	0	hkxTextureFile	-	-
+M	skinBindings	26	20	0	0	hkxSkinBinding	-	-
+M	appliedTransform	14	0	0	0	-	-	-
+C	hkxSkinBinding	-	0	0	0	-
+M	mesh	20	25	0	0	hkxMesh	-	-
+M	mapping	26	20	0	0	hkxNode	-	-
+M	bindPose	26	17	0	0	-	-	-
+M	initSkinTransform	17	0	0	0	-	-	-
+C	hkxSparselyAnimatedInt	-	0	0	0	-
+M	ints	26	7	0	0	-	-	-
+M	times	26	11	0	0	-	-	-
+C	hkxSparselyAnimatedEnum	hkxSparselyAnimatedInt	0	0	0	-
+M	type	20	25	0	0	hkClassEnum	-	-
+C	hkxTextureFile	-	0	0	0	-
+M	filename	29	0	0	0	-	-	-
+C	hkxTextureInplace	-	0	0	0	-
+M	fileType	2	0	4	0	-	-	-
+M	data	26	4	0	0	-	-	-
+C	hkxVertexP4N4C1T2	-	0	0	0	-
+M	position	12	0	0	0	-	-	-
+M	normal	12	0	0	0	-	-	-
+M	diffuse	8	0	0	0	-	-	-
+M	u	11	0	0	0	-	-	-
+M	v	11	0	0	0	-	-	-
+M	padding	8	0	0	0	-	-	-
+C	hkSphereShape	hkConvexShape	0	0	0	-
+C	hkCapsuleShape	hkConvexShape	0	0	0	-
+E	RayHitType	0=HIT_CAP0;1=HIT_CAP1;2=HIT_BODY
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+C	hkCylinderShape	hkConvexShape	0	0	0	-
+E	VertexIdEncoding	7=VERTEX_ID_ENCODING_IS_BASE_A_SHIFT;6=VERTEX_ID_ENCODING_SIN_SIGN_SHIFT;5=VERTEX_ID_ENCODING_COS_SIGN_SHIFT;4=VERTEX_ID_ENCODING_IS_SIN_LESSER_SHIFT;15=VERTEX_ID_ENCODING_VALUE_MASK
+M	cylRadius	11	0	0	0	-	-	-
+M	cylBaseRadiusFactorForHeightFieldCollisions	11	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	perpendicular1	12	0	0	0	-	-	-
+M	perpendicular2	12	0	0	0	-	-	-
+C	hkWeldingUtility	-	0	0	0	-
+E	WeldingType	0=WELDING_TYPE_ANTICLOCKWISE;4=WELDING_TYPE_CLOCKWISE;5=WELDING_TYPE_TWO_SIDED;6=WELDING_TYPE_NONE
+E	SectorType	1=ACCEPT_0;0=SNAP_0;2=REJECT;4=SNAP_1;3=ACCEPT_1
+E	NumAngles	32=NUM_ANGLES
+C	hkTriangleShape	hkConvexShape	0	0	0	-
+M	weldingInfo	6	0	0	0	-	-	-
+M	weldingType	24	0	0	8	-	hkWeldingUtility::WeldingType	-
+M	isExtruded	4	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	vertexC	12	0	0	0	-	-	-
+M	extrusion	12	0	0	0	-	-	-
+C	hkConvexTransformShape	hkConvexShape	0	0	0	-
+M	childShape	25	0	0	0	hkSingleShapeContainer	-	-
+M	childShapeSize	19	7	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkTransformShape	hkShape	0	0	0	-
+M	childShape	25	0	0	0	hkSingleShapeContainer	-	-
+M	rotation	13	0	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkSimpleMeshShapeTriangle	-	0	0	0	-
+M	a	7	0	0	0	-	-	-
+M	b	7	0	0	0	-	-	-
+M	c	7	0	0	0	-	-	-
+M	weldingInfo	6	0	0	0	-	-	-
+C	hkSimpleMeshShape	hkShapeCollection	0	0	0	-
+M	vertices	22	12	0	0	-	-	-
+M	triangles	22	25	0	0	hkSimpleMeshShapeTriangle	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	radius	11	0	0	0	-	-	-
+M	weldingType	24	0	0	8	-	hkWeldingUtility::WeldingType	-
+C	hkExtendedMeshShapeSubpart	-	0	0	0	-
+M	type	24	0	0	8	-	hkExtendedMeshShape::SubpartType	-
+M	materialIndexStridingType	24	0	0	8	-	hkExtendedMeshShape::IndexStridingType	-
+M	materialIndexBase	19	20	0	0	-	-	-
+M	materialIndexStriding	7	0	0	0	-	-	-
+M	materialBase	19	20	0	0	-	-	-
+M	materialStriding	7	0	0	0	-	-	-
+M	numMaterials	7	0	0	0	-	-	-
+C	hkExtendedMeshShapeTrianglesSubpart	hkExtendedMeshShapeSubpart	0	0	0	-
+M	numTriangleShapes	7	0	0	0	-	-	-
+M	vertexBase	19	20	0	0	-	-	-
+M	vertexStriding	7	0	0	0	-	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	indexBase	19	20	0	0	-	-	-
+M	stridingType	24	0	0	8	-	hkExtendedMeshShape::IndexStridingType	-
+M	indexStriding	7	0	0	0	-	-	-
+M	triangleOffset	7	0	0	0	-	-	-
+C	hkExtendedMeshShapeShapesSubpart	hkExtendedMeshShapeSubpart	0	0	0	-
+M	childShapes	26	20	0	0	hkConvexShape	-	-
+M	offsetSet	1	0	0	0	-	-	-
+M	rotationSet	1	0	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkExtendedMeshShape	hkShapeCollection	0	0	0	-
+E	IndexStridingType	0=INDICES_INVALID;1=INDICES_INT16;2=INDICES_INT32;3=INDICES_MAX_ID
+E	MaterialIndexStridingType	0=MATERIAL_INDICES_INVALID;1=MATERIAL_INDICES_INT8;2=MATERIAL_INDICES_INT16;3=MATERIAL_INDICES_MAX_ID
+E	SubpartType	0=SUBPART_TRIANGLES;1=SUBPART_SHAPE
+M	scaling	12	0	0	0	-	-	-
+M	numBitsForSubpartIndex	7	0	0	0	-	-	-
+M	trianglesSubparts	22	25	0	0	hkExtendedMeshShapeTrianglesSubpart	-	-
+M	shapesSubparts	22	25	0	0	hkExtendedMeshShapeShapesSubpart	-	-
+M	weldingInfo	22	6	0	0	-	-	-
+M	weldingType	24	0	0	8	-	hkWeldingUtility::WeldingType	-
+M	triangleRadius	11	0	0	0	-	-	-
+C	hkStorageExtendedMeshShape	hkExtendedMeshShape	0	0	0	-
+M	meshstorage	22	20	0	0	hkStorageExtendedMeshShapeMeshSubpartStorage	-	-
+M	shapestorage	22	20	0	0	hkStorageExtendedMeshShapeShapeSubpartStorage	-	-
+C	hkStorageExtendedMeshShapeMeshSubpartStorage	hkReferencedObject	0	0	0	-
+M	vertices	22	11	0	0	-	-	-
+M	indices16	22	6	0	0	-	-	-
+M	indices32	22	8	0	0	-	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	8	0	0	-	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+C	hkStorageExtendedMeshShapeShapeSubpartStorage	hkReferencedObject	0	0	0	-
+M	shapes	22	20	0	0	hkConvexShape	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	8	0	0	-	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+S	hkAabb	0x4a948b16
+S	hkAction	0x95f58619
+S	hkBaseObject	0xe0708a00
+S	hkBoxShape	0x3444d2d5
+S	hkBroadPhaseHandle	0x940569dc
+S	hkBvTreeShape	0xe7eca7eb
+S	hkCdBody	0xe94d2688
+S	hkClass	0xc6528005
+S	hkClassEnum	0x9617a10c
+S	hkClassEnumItem	0xce6f8a6c
+S	hkClassMember	0xebd682cb
+S	hkCollidable	0xf1805598
+S	hkCollisionFilter	0x3610a32e
+S	hkConstraintAtom	0x357781ee
+S	hkConstraintData	0xf28ab3b7
+S	hkConstraintInstance	0x2d0d9c11
+S	hkConvexListFilter	0x81d074a4
+S	hkConvexShape	0xf8f74f85
+S	hkConvexTranslateShape	0x5b8bc234
+S	hkConvexVerticesShape	0xf65b406a
+S	hkConvexVerticesShapeFourVectors	0x3d80c5bf
+S	hkEntity	0x694e0fc1
+S	hkEntityDeactivator	0xda8c7d7d
+S	hkEntitySmallArraySerializeOverrideType	0xeb2364c1
+S	hkEntitySpuCollisionCallback	0x4688e4c7
+S	hkKeyframedRigidMotion	0xd5491c20
+S	hkLinkedCollidable	0x4fa4f76d
+S	hkListShape	0xaa85f8c7
+S	hkListShapeChildInfo	0x80df0f90
+S	hkMaterial	0x0485a264
+S	hkMaxSizeMotion	0x7a3dcf66
+S	hkModifierConstraintAtom	0x83c56f2e
+S	hkMoppBvTreeShape	0x03add78e
+S	hkMoppCode	0xbd097996
+S	hkMoppCodeCodeInfo	0xd8fdbb08
+S	hkMotion	0xb891f43f
+S	hkMotionState	0xc9c72e9e
+S	hkMultiThreadLock	0x7497262b
+S	hkPhantom	0x09c5bb6e
+S	hkPhysicsData	0xc2a461e4
+S	hkPhysicsSystem	0x3ace2c22
+S	hkProperty	0x9ce308e9
+S	hkPropertyValue	0xc75925aa
+S	hkReferencedObject	0x3b1c1113
+S	hkRigidBody	0x7c9531a4
+S	hkRootLevelContainer	0xf598a34e
+S	hkRootLevelContainerNamedVariant	0x853a899c
+S	hkShape	0x666490a1
+S	hkShapeCollection	0x9b1a3265
+S	hkShapeContainer	0xe0708a00
+S	hkSingleShapeContainer	0x73aa1d38
+S	hkSphereRepShape	0xe7eca7eb
+S	hkSweptTransform	0x0b4e5770
+S	hkTypedBroadPhaseHandle	0xa539881b
+S	hkWorldCinfo	0x0105bba8
+S	hkWorldMemoryWatchDog	0x3456cb8a
+S	hkWorldObject	0x66e8c84a
+S	hkxAnimatedFloat	0x9bb15af4
+S	hkxAttribute	0x914da6c1
+S	hkxAttributeGroup	0x1667c01c
+S	hkxAttributeHolder	0x445a443a
+S	hkxCamera	0xd5c65fae
+S	hkxIndexBuffer	0x1c8a8c37
+S	hkxLight	0x8e92a993
+S	hkxMaterial	0xf2ec0c9c
+S	hkxMaterialTextureStage	0xe085ba9f
+S	hkxMesh	0x72e8e849
+S	hkxMeshSection	0x912c8863
+S	hkxMeshUserChannelInfo	0x64e9a03c
+S	hkxNode	0x06af1b5a
+S	hkxNodeAnnotationData	0x521e9517
+S	hkxScene	0x1c6f8636
+S	hkxSkinBinding	0xc532c710
+S	hkxSparselyAnimatedEnum	0x045fc0ef
+S	hkxSparselyAnimatedInt	0x4c0e8f4a
+S	hkxTextureFile	0x0217ef77
+S	hkxTextureInplace	0xf64b134c
+S	hkxVertexBuffer	0x57061454
+S	hkxVertexFormat	0x379fd194
+S	hkxVertexP4N4C1T2	0x035deb8a
+V	Havok-5.1.0-r1
+C	hkAabb	-	0	0	0	-
+M	min	12	0	0	0	-	-	-
+M	max	12	0	0	0	-	-	-
+C	hkAabbUint32	-	0	0	0	-
+M	min	8	0	3	256	-	-	-
+M	expansionMin	2	0	3	0	-	-	-
+M	expansionShift	2	0	0	0	-	-	-
+M	max	8	0	3	0	-	-	-
+M	expansionMax	2	0	3	0	-	-	-
+M	sortIndex	2	0	0	0	-	-	-
+C	hkBaseObject	-	1	0	0	-
+C	hkClassEnumItem	-	0	0	0	-
+M	value	7	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+C	hkCustomAttributesAttribute	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	value	28	0	0	0	-	-	-
+C	hkCustomAttributes	-	0	0	0	-
+M	attributes	26	25	0	0	hkCustomAttributesAttribute	-	-
+C	hkClassEnum	-	0	0	0	-
+E	FlagValues	0=FLAGS_NONE
+M	name	29	0	0	0	-	-	-
+M	items	26	25	0	0	hkClassEnumItem	-	-
+M	attributes	20	25	0	0	hkCustomAttributes	-	-
+M	flags	31	8	0	0	-	hkClassEnum::FlagValues	-
+C	hkClassMember	-	0	0	0	-
+E	Type	0=TYPE_VOID;1=TYPE_BOOL;2=TYPE_CHAR;3=TYPE_INT8;4=TYPE_UINT8;5=TYPE_INT16;6=TYPE_UINT16;7=TYPE_INT32;8=TYPE_UINT32;9=TYPE_INT64;10=TYPE_UINT64;11=TYPE_REAL;12=TYPE_VECTOR4;13=TYPE_QUATERNION;14=TYPE_MATRIX3;15=TYPE_ROTATION;16=TYPE_QSTRANSFORM;17=TYPE_MATRIX4;18=TYPE_TRANSFORM;19=TYPE_ZERO;20=TYPE_POINTER;21=TYPE_FUNCTIONPOINTER;22=TYPE_ARRAY;23=TYPE_INPLACEARRAY;24=TYPE_ENUM;25=TYPE_STRUCT;26=TYPE_SIMPLEARRAY;27=TYPE_HOMOGENEOUSARRAY;28=TYPE_VARIANT;29=TYPE_CSTRING;30=TYPE_ULONG;31=TYPE_FLAGS;32=TYPE_MAX
+E	FlagValues	0=FLAGS_NONE;128=ALIGN_8;256=ALIGN_16;512=NOT_OWNED;1024=SERIALIZE_IGNORED
+E	DeprecatedFlagValues	8=DEPRECATED_SIZE_8;8=DEPRECATED_ENUM_8;16=DEPRECATED_SIZE_16;16=DEPRECATED_ENUM_16;32=DEPRECATED_SIZE_32;32=DEPRECATED_ENUM_32
+M	name	29	0	0	0	-	-	-
+M	class	20	25	0	0	hkClass	-	-
+M	enum	20	25	0	0	hkClassEnum	-	-
+M	type	24	4	0	0	-	hkClassMember::Type	-
+M	subtype	24	4	0	0	-	hkClassMember::Type	-
+M	cArraySize	5	0	0	0	-	-	-
+M	flags	31	6	0	0	-	hkClassMember::FlagValues	-
+M	offset	6	0	0	0	-	-	-
+M	attributes	20	25	0	0	hkCustomAttributes	-	-
+C	hkClass	-	0	0	0	-
+E	SignatureFlags	1=SIGNATURE_LOCAL
+E	FlagValues	0=FLAGS_NONE;1=FLAGS_NOT_SERIALIZABLE
+M	name	29	0	0	0	-	-	-
+M	parent	20	25	0	0	hkClass	-	-
+M	objectSize	7	0	0	0	-	-	-
+M	numImplementedInterfaces	7	0	0	0	-	-	-
+M	declaredEnums	26	25	0	0	hkClassEnum	-	-
+M	declaredMembers	26	25	0	0	hkClassMember	-	-
+M	defaults	20	0	0	1024	-	-	-
+M	attributes	20	25	0	1024	hkCustomAttributes	-	-
+M	flags	31	8	0	0	-	hkClass::FlagValues	-
+M	describedVersion	7	0	0	0	-	-	-
+C	hkReferencedObject	hkBaseObject	0	0	0	-
+M	memSizeAndFlags	6	0	0	1024	-	-	-
+M	referenceCount	5	0	0	1024	-	-	-
+C	hkpShape	hkReferencedObject	0	0	0	-
+M	userData	30	0	0	0	-	-	-
+M	type	24	8	0	1024	-	-	-
+C	hkpBvTreeShape	hkpShape	0	0	0	-
+C	hkpMoppCodeCodeInfo	-	0	0	0	-
+M	offset	12	0	0	0	-	-	-
+C	hkpMoppCode	hkReferencedObject	0	0	0	-
+M	info	25	0	0	0	hkpMoppCodeCodeInfo	-	-
+M	data	22	4	0	0	-	-	-
+C	hkMoppBvTreeShapeBase	hkpBvTreeShape	0	0	0	-
+M	code	20	25	0	0	hkpMoppCode	-	-
+M	moppData	20	0	0	1024	-	-	-
+M	moppDataSize	8	0	0	1024	-	-	-
+M	codeInfoCopy	12	0	0	1024	-	-	-
+C	hkSweptTransform	-	0	0	0	-
+M	centerOfMass0	12	0	0	0	-	-	-
+M	centerOfMass1	12	0	0	0	-	-	-
+M	rotation0	13	0	0	0	-	-	-
+M	rotation1	13	0	0	0	-	-	-
+M	centerOfMassLocal	12	0	0	0	-	-	-
+C	hkMotionState	-	0	0	0	-
+M	transform	18	0	0	0	-	-	-
+M	sweptTransform	25	0	0	0	hkSweptTransform	-	-
+M	deltaAngle	12	0	0	0	-	-	-
+M	objectRadius	11	0	0	0	-	-	-
+M	linearDamping	11	0	0	0	-	-	-
+M	angularDamping	11	0	0	0	-	-	-
+M	maxLinearVelocity	4	0	0	0	-	-	-
+M	maxAngularVelocity	4	0	0	0	-	-	-
+M	deactivationClass	4	0	0	0	-	-	-
+C	hkMultiThreadCheck	-	0	0	0	-
+E	AccessType	0=HK_ACCESS_IGNORE;1=HK_ACCESS_RO;2=HK_ACCESS_RW
+E	ReadMode	0=THIS_OBJECT_ONLY;1=RECURSIVE
+M	threadId	8	0	0	1024	-	-	-
+M	markCount	5	0	0	1024	-	-	-
+M	markBitStack	6	0	0	1024	-	-	-
+C	hkRootLevelContainerNamedVariant	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	className	29	0	0	0	-	-	-
+M	variant	28	0	0	0	-	-	-
+C	hkRootLevelContainer	-	0	0	0	-
+M	namedVariants	26	25	0	0	hkRootLevelContainerNamedVariant	-	-
+C	hkWorldMemoryAvailableWatchDog	hkReferencedObject	0	0	0	-
+M	minMemoryAvailable	7	0	0	0	-	-	-
+C	hkpAction	hkReferencedObject	0	0	0	-
+M	world	20	0	0	1024	-	-	-
+M	island	20	0	0	1024	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+C	hkpKeyframedRigidMotion	hkpMotion	0	0	0	-
+C	hkpMaxSizeMotion	hkpKeyframedRigidMotion	0	0	0	-
+C	hkpMotion	hkReferencedObject	0	0	0	-
+E	MotionType	0=MOTION_INVALID;1=MOTION_DYNAMIC;2=MOTION_SPHERE_INERTIA;3=MOTION_STABILIZED_SPHERE_INERTIA;4=MOTION_BOX_INERTIA;5=MOTION_STABILIZED_BOX_INERTIA;6=MOTION_KEYFRAMED;7=MOTION_FIXED;8=MOTION_THIN_BOX_INERTIA;9=MOTION_CHARACTER;10=MOTION_MAX_ID
+M	type	24	4	0	0	-	hkpMotion::MotionType	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	deactivationNumInactiveFrames	6	0	2	0	-	-	-
+M	motionState	25	0	0	0	hkMotionState	-	-
+M	inertiaAndMassInv	12	0	0	0	-	-	-
+M	linearVelocity	12	0	0	0	-	-	-
+M	angularVelocity	12	0	0	0	-	-	-
+M	deactivationRefPosition	12	0	2	0	-	-	-
+M	deactivationRefOrientation	8	0	2	0	-	-	-
+M	savedMotion	20	25	0	0	hkpMaxSizeMotion	-	-
+M	savedQualityTypeIndex	6	0	0	0	-	-	-
+C	hkpBoxMotion	hkpMotion	0	0	0	-
+C	hkpSphereRepShape	hkpShape	0	0	0	-
+C	hkpConvexShape	hkpSphereRepShape	0	0	0	-
+E	WeldResult	0=WELD_RESULT_REJECT_CONTACT_POINT;1=WELD_RESULT_ACCEPT_CONTACT_POINT_MODIFIED;2=WELD_RESULT_ACCEPT_CONTACT_POINT_UNMODIFIED
+M	radius	11	0	0	0	-	-	-
+C	hkpBoxShape	hkpConvexShape	0	0	0	-
+M	halfExtents	12	0	0	0	-	-	-
+C	hkpBroadPhaseHandle	-	0	0	0	-
+M	id	8	0	0	1024	-	-	-
+C	hkpCdBody	-	0	0	0	-
+M	shape	20	25	0	0	hkpShape	-	-
+M	shapeKey	8	0	0	0	-	-	-
+M	motion	20	0	0	1024	-	-	-
+M	parent	20	25	0	0	hkpCdBody	-	-
+C	hkpTypedBroadPhaseHandle	hkpBroadPhaseHandle	0	0	0	-
+M	type	3	0	0	0	-	-	-
+M	ownerOffset	3	0	0	1024	-	-	-
+M	objectQualityType	6	0	0	0	-	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+C	hkpCollidableBoundingVolumeData	-	0	0	0	-
+M	min	8	0	3	0	-	-	-
+M	expansionMin	4	0	3	0	-	-	-
+M	expansionShift	4	0	0	0	-	-	-
+M	max	8	0	3	0	-	-	-
+M	expansionMax	4	0	3	0	-	-	-
+M	padding	4	0	0	0	-	-	-
+M	numChildShapeAabbs	6	0	0	0	-	-	-
+M	childShapeAabbs	20	25	0	0	hkAabbUint32	-	-
+C	hkpCollidable	hkpCdBody	0	0	0	-
+E	ForceCollideOntoPpuReasons	1=FORCE_PPU_USER_REQUEST;2=FORCE_PPU_SHAPE_REQUEST;4=FORCE_PPU_MODIFIER_REQUEST
+M	ownerOffset	3	0	0	1024	-	-	-
+M	forceCollideOntoPpu	4	0	0	0	-	-	-
+M	shapeSizeOnSpu	6	0	0	1024	-	-	-
+M	broadPhaseHandle	25	0	0	0	hkpTypedBroadPhaseHandle	-	-
+M	boundingVolumeData	25	0	0	0	hkpCollidableBoundingVolumeData	-	-
+M	allowedPenetrationDepth	11	0	0	0	-	-	-
+C	hkpCollisionFilter	hkReferencedObject	4	0	0	-
+E	hkpFilterType	0=HK_FILTER_UNKNOWN;1=HK_FILTER_NULL;2=HK_FILTER_GROUP;3=HK_FILTER_LIST;4=HK_FILTER_CUSTOM;5=HK_FILTER_PAIR;6=HK_FILTER_CONSTRAINT
+M	type	24	8	0	256	-	hkpCollisionFilter::hkpFilterType	-
+M	pad	8	0	3	0	-	-	-
+C	hkpConstraintAtom	-	0	0	0	-
+E	AtomType	0=TYPE_INVALID;1=TYPE_BRIDGE;2=TYPE_SET_LOCAL_TRANSFORMS;3=TYPE_SET_LOCAL_TRANSLATIONS;4=TYPE_SET_LOCAL_ROTATIONS;5=TYPE_BALL_SOCKET;6=TYPE_STIFF_SPRING;7=TYPE_LIN;8=TYPE_LIN_SOFT;9=TYPE_LIN_LIMIT;10=TYPE_LIN_FRICTION;11=TYPE_LIN_MOTOR;12=TYPE_2D_ANG;13=TYPE_ANG;14=TYPE_ANG_LIMIT;15=TYPE_TWIST_LIMIT;16=TYPE_CONE_LIMIT;17=TYPE_ANG_FRICTION;18=TYPE_ANG_MOTOR;19=TYPE_RAGDOLL_MOTOR;20=TYPE_PULLEY;21=TYPE_OVERWRITE_PIVOT;22=TYPE_CONTACT;23=TYPE_MODIFIER_SOFT_CONTACT;24=TYPE_MODIFIER_MASS_CHANGER;25=TYPE_MODIFIER_VISCOUS_SURFACE;26=TYPE_MODIFIER_MOVING_SURFACE;27=TYPE_MAX
+E	CallbackRequest	0=CALLBACK_REQUEST_NONE;1=CALLBACK_REQUEST_NEW_CONTACT_POINT;2=CALLBACK_REQUEST_SETUP_PPU_ONLY;4=CALLBACK_REQUEST_SETUP_CALLBACK
+M	type	24	6	0	0	-	hkpConstraintAtom::AtomType	-
+C	hkpConstraintData	hkReferencedObject	0	0	0	-
+E	ConstraintType	0=CONSTRAINT_TYPE_BALLANDSOCKET;1=CONSTRAINT_TYPE_HINGE;2=CONSTRAINT_TYPE_LIMITEDHINGE;3=CONSTRAINT_TYPE_POINTTOPATH;6=CONSTRAINT_TYPE_PRISMATIC;7=CONSTRAINT_TYPE_RAGDOLL;8=CONSTRAINT_TYPE_STIFFSPRING;9=CONSTRAINT_TYPE_WHEEL;10=CONSTRAINT_TYPE_GENERIC;11=CONSTRAINT_TYPE_CONTACT;12=CONSTRAINT_TYPE_BREAKABLE;13=CONSTRAINT_TYPE_MALLEABLE;14=CONSTRAINT_TYPE_POINTTOPLANE;15=CONSTRAINT_TYPE_PULLEY;16=CONSTRAINT_TYPE_ROTATIONAL;18=CONSTRAINT_TYPE_HINGE_LIMITS;19=CONSTRAINT_TYPE_RAGDOLL_LIMITS;100=BEGIN_CONSTRAINT_CHAIN_TYPES;100=CONSTRAINT_TYPE_STIFF_SPRING_CHAIN;101=CONSTRAINT_TYPE_BALL_SOCKET_CHAIN;102=CONSTRAINT_TYPE_POWERED_CHAIN
+M	userData	30	0	0	0	-	-	-
+C	hkpModifierConstraintAtom	hkpConstraintAtom	0	0	0	-
+M	modifierAtomSize	6	0	0	256	-	-	-
+M	childSize	6	0	0	0	-	-	-
+M	child	20	25	0	0	hkpConstraintAtom	-	-
+M	pad	8	0	2	0	-	-	-
+C	hkpLinkedCollidable	hkpCollidable	0	0	0	-
+M	collisionEntries	22	0	0	1024	-	-	-
+C	hkpPropertyValue	-	0	0	0	-
+M	data	10	0	0	0	-	-	-
+C	hkpProperty	-	0	0	0	-
+M	key	8	0	0	0	-	-	-
+M	alignmentPadding	8	0	0	0	-	-	-
+M	value	25	0	0	0	hkpPropertyValue	-	-
+C	hkpWorldObject	hkReferencedObject	0	0	0	-
+E	BroadPhaseType	0=BROAD_PHASE_INVALID;1=BROAD_PHASE_ENTITY;2=BROAD_PHASE_PHANTOM;3=BROAD_PHASE_BORDER;4=BROAD_PHASE_MAX_ID
+M	world	20	0	0	1024	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	collidable	25	0	0	0	hkpLinkedCollidable	-	-
+M	multiThreadCheck	25	0	0	0	hkMultiThreadCheck	-	-
+M	name	29	0	0	0	-	-	-
+M	properties	22	25	0	0	hkpProperty	-	-
+C	hkpMaterial	-	0	0	0	-
+E	ResponseType	0=RESPONSE_INVALID;1=RESPONSE_SIMPLE_CONTACT;2=RESPONSE_REPORTING;3=RESPONSE_NONE;4=RESPONSE_MAX_ID
+M	responseType	24	3	0	0	-	hkpMaterial::ResponseType	-
+M	friction	11	0	0	0	-	-	-
+M	restitution	11	0	0	0	-	-	-
+C	hkpEntitySmallArraySerializeOverrideType	-	0	0	0	-
+M	data	20	0	0	0	-	-	-
+M	size	6	0	0	0	-	-	-
+M	capacityAndFlags	6	0	0	0	-	-	-
+C	hkpEntitySpuCollisionCallback	-	0	0	0	-
+M	util	20	0	0	1024	-	-	-
+M	capacity	6	0	0	1024	-	-	-
+M	eventFilter	4	0	0	0	-	-	-
+M	userFilter	4	0	0	0	-	-	-
+C	hkpEntity	hkpWorldObject	0	0	0	-
+E	SpuCollisionCallbackEventFilter	0=SPU_SEND_NONE;1=SPU_SEND_CONTACT_POINT_ADDED;2=SPU_SEND_CONTACT_POINT_PROCESS;4=SPU_SEND_CONTACT_POINT_REMOVED;3=SPU_SEND_CONTACT_POINT_ADDED_OR_PROCESS
+M	material	25	0	0	0	hkpMaterial	-	-
+M	breakOffPartsUtil	20	0	0	1024	-	-	-
+M	solverData	8	0	0	1024	-	-	-
+M	storageIndex	6	0	0	0	-	-	-
+M	processContactCallbackDelay	6	0	0	0	-	-	-
+M	constraintsMaster	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	constraintsSlave	22	20	0	1024	-	-	-
+M	constraintRuntime	22	0	0	1024	-	-	-
+M	simulationIsland	20	0	0	1024	-	-	-
+M	autoRemoveLevel	3	0	0	0	-	-	-
+M	numUserDatasInContactPointProperties	4	0	0	0	-	-	-
+M	uid	8	0	0	0	-	-	-
+M	spuCollisionCallback	25	0	0	0	hkpEntitySpuCollisionCallback	-	-
+M	extendedListeners	20	0	0	1024	-	-	-
+M	motion	25	0	0	0	hkpMaxSizeMotion	-	-
+M	collisionListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	actions	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+C	hkpConstraintInstance	hkReferencedObject	0	0	0	-
+E	ConstraintPriority	0=PRIORITY_INVALID;1=PRIORITY_PSI;2=PRIORITY_TOI;3=PRIORITY_TOI_HIGHER;4=PRIORITY_TOI_FORCED
+E	InstanceType	0=TYPE_NORMAL;1=TYPE_CHAIN
+E	AddReferences	0=DO_NOT_ADD_REFERENCES;1=DO_ADD_REFERENCES
+E	CloningMode	0=CLONE_INSTANCES_ONLY;1=CLONE_DATAS_WITH_MOTORS
+M	owner	20	0	0	1024	-	-	-
+M	data	20	25	0	0	hkpConstraintData	-	-
+M	constraintModifiers	20	25	0	0	hkpModifierConstraintAtom	-	-
+M	entities	20	25	2	0	hkpEntity	-	-
+M	priority	24	4	0	0	-	hkpConstraintInstance::ConstraintPriority	-
+M	wantRuntime	1	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	internal	20	0	0	1024	-	-	-
+C	hkpConvexListFilter	hkReferencedObject	0	0	0	-
+E	ConvexListCollisionType	0=TREAT_CONVEX_LIST_AS_NORMAL;1=TREAT_CONVEX_LIST_AS_LIST;2=TREAT_CONVEX_LIST_AS_CONVEX
+C	hkpShapeContainer	-	1	0	0	-
+C	hkpSingleShapeContainer	hkpShapeContainer	0	0	0	-
+M	childShape	20	25	0	0	hkpShape	-	-
+C	hkpConvexTransformShape	hkpConvexShape	0	0	0	-
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childShapeSize	7	0	0	1024	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkpConvexTranslateShape	hkpConvexShape	0	0	0	-
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childShapeSize	7	0	0	1024	-	-	-
+M	translation	12	0	0	0	-	-	-
+C	hkpConvexVerticesShapeFourVectors	-	0	0	0	-
+M	x	12	0	0	0	-	-	-
+M	y	12	0	0	0	-	-	-
+M	z	12	0	0	0	-	-	-
+C	hkpConvexVerticesShape	hkpConvexShape	0	0	0	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	rotatedVertices	22	25	0	0	hkpConvexVerticesShapeFourVectors	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	planeEquations	22	12	0	0	-	-	-
+C	hkpShapeCollection	hkpShape	1	0	0	-
+M	disableWelding	1	0	0	0	-	-	-
+C	hkpListShapeChildInfo	-	0	0	0	-
+M	shape	20	25	0	256	hkpShape	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+M	shapeSize	7	0	0	1024	-	-	-
+M	numChildShapes	7	0	0	0	-	-	-
+C	hkpListShape	hkpShapeCollection	0	0	0	-
+M	childInfo	22	25	0	0	hkpListShapeChildInfo	-	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	enabledChildren	8	0	8	0	-	-	-
+C	hkpMoppBvTreeShape	hkMoppBvTreeShapeBase	0	0	0	-
+M	child	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childSize	7	0	0	1024	-	-	-
+C	hkpPhantom	hkpWorldObject	0	0	0	-
+M	overlapListeners	22	20	0	1024	-	-	-
+M	phantomListeners	22	20	0	1024	-	-	-
+C	hkpWorldCinfo	hkReferencedObject	0	0	0	-
+E	SolverType	0=SOLVER_TYPE_INVALID;1=SOLVER_TYPE_2ITERS_SOFT;2=SOLVER_TYPE_2ITERS_MEDIUM;3=SOLVER_TYPE_2ITERS_HARD;4=SOLVER_TYPE_4ITERS_SOFT;5=SOLVER_TYPE_4ITERS_MEDIUM;6=SOLVER_TYPE_4ITERS_HARD;7=SOLVER_TYPE_8ITERS_SOFT;8=SOLVER_TYPE_8ITERS_MEDIUM;9=SOLVER_TYPE_8ITERS_HARD;10=SOLVER_TYPE_MAX_ID
+E	SimulationType	0=SIMULATION_TYPE_INVALID;1=SIMULATION_TYPE_DISCRETE;2=SIMULATION_TYPE_CONTINUOUS;3=SIMULATION_TYPE_MULTITHREADED
+E	ContactPointGeneration	0=CONTACT_POINT_ACCEPT_ALWAYS;1=CONTACT_POINT_REJECT_DUBIOUS;2=CONTACT_POINT_REJECT_MANY
+E	BroadPhaseBorderBehaviour	0=BROADPHASE_BORDER_ASSERT;1=BROADPHASE_BORDER_FIX_ENTITY;2=BROADPHASE_BORDER_REMOVE_ENTITY;3=BROADPHASE_BORDER_DO_NOTHING
+M	gravity	12	0	0	0	-	-	-
+M	broadPhaseQuerySize	7	0	0	0	-	-	-
+M	contactRestingVelocity	11	0	0	0	-	-	-
+M	broadPhaseBorderBehaviour	24	3	0	0	-	hkpWorldCinfo::BroadPhaseBorderBehaviour	-
+M	broadPhaseWorldAabb	25	0	0	0	hkAabb	-	-
+M	collisionTolerance	11	0	0	0	-	-	-
+M	collisionFilter	20	25	0	0	hkpCollisionFilter	-	-
+M	convexListFilter	20	25	0	0	hkpConvexListFilter	-	-
+M	expectedMaxLinearVelocity	11	0	0	0	-	-	-
+M	sizeOfToiEventQueue	7	0	0	0	-	-	-
+M	expectedMinPsiDeltaTime	11	0	0	0	-	-	-
+M	memoryWatchDog	20	25	0	0	hkWorldMemoryAvailableWatchDog	-	-
+M	broadPhaseNumMarkers	7	0	0	0	-	-	-
+M	contactPointGeneration	24	3	0	0	-	hkpWorldCinfo::ContactPointGeneration	-
+M	solverTau	11	0	0	0	-	-	-
+M	solverDamp	11	0	0	0	-	-	-
+M	solverIterations	7	0	0	0	-	-	-
+M	solverMicrosteps	7	0	0	0	-	-	-
+M	forceCoherentConstraintOrderingInSolver	1	0	0	0	-	-	-
+M	snapCollisionToConvexEdgeThreshold	11	0	0	0	-	-	-
+M	snapCollisionToConcaveEdgeThreshold	11	0	0	0	-	-	-
+M	enableToiWeldRejection	1	0	0	0	-	-	-
+M	enableDeprecatedWelding	1	0	0	0	-	-	-
+M	iterativeLinearCastEarlyOutDistance	11	0	0	0	-	-	-
+M	iterativeLinearCastMaxIterations	7	0	0	0	-	-	-
+M	highFrequencyDeactivationPeriod	11	0	0	0	-	-	-
+M	lowFrequencyDeactivationPeriod	11	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag0	4	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag1	4	0	0	0	-	-	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	shouldActivateOnRigidBodyTransformChange	1	0	0	0	-	-	-
+M	deactivationReferenceDistance	11	0	0	0	-	-	-
+M	toiCollisionResponseRotateNormal	11	0	0	0	-	-	-
+M	enableDeactivation	1	0	0	0	-	-	-
+M	simulationType	24	3	0	0	-	hkpWorldCinfo::SimulationType	-
+M	enableSimulationIslands	1	0	0	0	-	-	-
+M	minDesiredIslandSize	8	0	0	0	-	-	-
+M	processActionsInSingleThread	1	0	0	0	-	-	-
+M	frameMarkerPsiSnap	11	0	0	0	-	-	-
+C	hkpPhysicsData	hkReferencedObject	0	0	0	-
+M	worldCinfo	20	25	0	0	hkpWorldCinfo	-	-
+M	systems	22	20	0	0	hkpPhysicsSystem	-	-
+C	hkpPhysicsSystem	hkReferencedObject	0	0	0	-
+M	rigidBodies	22	20	0	0	hkpRigidBody	-	-
+M	constraints	22	20	0	0	hkpConstraintInstance	-	-
+M	actions	22	20	0	0	hkpAction	-	-
+M	phantoms	22	20	0	0	hkpPhantom	-	-
+M	name	29	0	0	0	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	active	1	0	0	0	-	-	-
+C	hkpRigidBody	hkpEntity	0	0	0	-
+C	hkpSimpleMeshShapeTriangle	-	0	0	0	-
+M	a	7	0	0	0	-	-	-
+M	b	7	0	0	0	-	-	-
+M	c	7	0	0	0	-	-	-
+M	weldingInfo	6	0	0	0	-	-	-
+C	hkpWeldingUtility	-	0	0	0	-
+E	WeldingType	0=WELDING_TYPE_ANTICLOCKWISE;4=WELDING_TYPE_CLOCKWISE;5=WELDING_TYPE_TWO_SIDED;6=WELDING_TYPE_NONE
+E	SectorType	1=ACCEPT_0;0=SNAP_0;2=REJECT;4=SNAP_1;3=ACCEPT_1
+E	NumAngles	31=NUM_ANGLES
+C	hkpSimpleMeshShape	hkpShapeCollection	0	0	0	-
+M	vertices	22	12	0	0	-	-	-
+M	triangles	22	25	0	0	hkpSimpleMeshShapeTriangle	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	radius	11	0	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+C	hkpSphereShape	hkpConvexShape	0	0	0	-
+M	pad16	8	0	3	1024	-	-	-
+C	hkxAttribute	-	0	0	0	-
+E	Hint	0=HINT_NONE;1=HINT_IGNORE;2=HINT_TRANSFORM;4=HINT_SCALE;6=HINT_TRANSFORM_AND_SCALE;8=HINT_FLIP
+M	name	29	0	0	0	-	-	-
+M	value	28	0	0	0	-	-	-
+C	hkxAnimatedFloat	-	0	0	0	-
+M	floats	26	11	0	0	-	-	-
+M	hint	24	4	0	0	-	hkxAttribute::Hint	-
+C	hkxAttributeGroup	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	attributes	26	25	0	0	hkxAttribute	-	-
+C	hkxAttributeHolder	-	0	0	0	-
+M	attributeGroups	26	25	0	0	hkxAttributeGroup	-	-
+C	hkxCamera	-	0	0	0	-
+M	from	12	0	0	0	-	-	-
+M	focus	12	0	0	0	-	-	-
+M	up	12	0	0	0	-	-	-
+M	fov	11	0	0	0	-	-	-
+M	far	11	0	0	0	-	-	-
+M	near	11	0	0	0	-	-	-
+M	leftHanded	1	0	0	0	-	-	-
+C	hkxIndexBuffer	-	0	0	0	-
+E	IndexType	0=INDEX_TYPE_INVALID;1=INDEX_TYPE_TRI_LIST;2=INDEX_TYPE_TRI_STRIP;3=INDEX_TYPE_TRI_FAN;4=INDEX_TYPE_MAX_ID
+M	indexType	24	3	0	0	-	hkxIndexBuffer::IndexType	-
+M	indices16	26	6	0	0	-	-	-
+M	indices32	26	8	0	0	-	-	-
+M	vertexBaseOffset	8	0	0	0	-	-	-
+M	length	8	0	0	0	-	-	-
+C	hkxLight	-	0	0	0	-
+E	LightType	0=POINT_LIGHT;1=DIRECTIONAL_LIGHT;2=SPOT_LIGHT
+M	type	24	3	0	0	-	hkxLight::LightType	-
+M	position	12	0	0	0	-	-	-
+M	direction	12	0	0	0	-	-	-
+M	color	8	0	0	0	-	-	-
+M	angle	11	0	0	0	-	-	-
+C	hkxMaterialTextureStage	-	0	0	0	-
+M	texture	28	0	0	0	-	-	-
+M	usageHint	7	0	0	0	-	-	-
+C	hkxMaterial	hkxAttributeHolder	0	0	0	-
+E	TextureType	0=TEX_UNKNOWN;1=TEX_DIFFUSE;2=TEX_REFLECTION;3=TEX_BUMP;4=TEX_NORMAL;5=TEX_DISPLACEMENT
+M	name	29	0	0	0	-	-	-
+M	stages	26	25	0	0	hkxMaterialTextureStage	-	-
+M	diffuseColor	12	0	0	0	-	-	-
+M	ambientColor	12	0	0	0	-	-	-
+M	specularColor	12	0	0	0	-	-	-
+M	emissiveColor	12	0	0	0	-	-	-
+M	subMaterials	26	20	0	0	hkxMaterial	-	-
+M	extraData	28	0	0	0	-	-	-
+C	hkxMeshUserChannelInfo	hkxAttributeHolder	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	className	29	0	0	0	-	-	-
+C	hkxMesh	-	0	0	0	-
+M	sections	26	20	0	0	hkxMeshSection	-	-
+M	userChannelInfos	26	25	0	0	hkxMeshUserChannelInfo	-	-
+C	hkxVertexFormat	-	0	0	0	-
+M	stride	4	0	0	0	-	-	-
+M	positionOffset	4	0	0	0	-	-	-
+M	normalOffset	4	0	0	0	-	-	-
+M	tangentOffset	4	0	0	0	-	-	-
+M	binormalOffset	4	0	0	0	-	-	-
+M	numBonesPerVertex	4	0	0	0	-	-	-
+M	boneIndexOffset	4	0	0	0	-	-	-
+M	boneWeightOffset	4	0	0	0	-	-	-
+M	numTextureChannels	4	0	0	0	-	-	-
+M	tFloatCoordOffset	4	0	0	0	-	-	-
+M	tQuantizedCoordOffset	4	0	0	0	-	-	-
+M	colorOffset	4	0	0	0	-	-	-
+C	hkxVertexBuffer	-	0	0	0	-
+M	vertexData	27	0	0	0	-	-	-
+M	format	20	25	0	0	hkxVertexFormat	-	-
+C	hkxMeshSection	-	0	0	0	-
+M	vertexBuffer	20	25	0	0	hkxVertexBuffer	-	-
+M	indexBuffers	26	20	0	0	hkxIndexBuffer	-	-
+M	material	20	25	0	0	hkxMaterial	-	-
+M	userChannels	26	28	0	0	-	-	-
+C	hkxNodeAnnotationData	-	0	0	0	-
+M	time	11	0	0	0	-	-	-
+M	description	29	0	0	0	-	-	-
+C	hkxNode	hkxAttributeHolder	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	object	28	0	0	0	-	-	-
+M	keyFrames	26	17	0	0	-	-	-
+M	children	26	20	0	0	hkxNode	-	-
+M	annotations	26	25	0	0	hkxNodeAnnotationData	-	-
+M	userProperties	29	0	0	0	-	-	-
+M	selected	1	0	0	0	-	-	-
+C	hkxNodeSelectionSet	hkxAttributeHolder	0	0	0	-
+M	selectedNodes	26	20	0	0	hkxNode	-	-
+M	name	29	0	0	0	-	-	-
+C	hkxScene	-	0	0	0	-
+M	modeller	29	0	0	0	-	-	-
+M	asset	29	0	0	0	-	-	-
+M	sceneLength	11	0	0	0	-	-	-
+M	rootNode	20	25	0	0	hkxNode	-	-
+M	selectionSets	26	20	0	0	hkxNodeSelectionSet	-	-
+M	cameras	26	20	0	0	hkxCamera	-	-
+M	lights	26	20	0	0	hkxLight	-	-
+M	meshes	26	20	0	0	hkxMesh	-	-
+M	materials	26	20	0	0	hkxMaterial	-	-
+M	inplaceTextures	26	20	0	0	hkxTextureInplace	-	-
+M	externalTextures	26	20	0	0	hkxTextureFile	-	-
+M	skinBindings	26	20	0	0	hkxSkinBinding	-	-
+M	appliedTransform	14	0	0	0	-	-	-
+C	hkxSkinBinding	-	0	0	0	-
+M	mesh	20	25	0	0	hkxMesh	-	-
+M	mapping	26	20	0	0	hkxNode	-	-
+M	bindPose	26	17	0	0	-	-	-
+M	initSkinTransform	17	0	0	0	-	-	-
+C	hkxSparselyAnimatedInt	-	0	0	0	-
+M	ints	26	7	0	0	-	-	-
+M	times	26	11	0	0	-	-	-
+C	hkxSparselyAnimatedEnum	hkxSparselyAnimatedInt	0	0	0	-
+M	type	20	25	0	0	hkClassEnum	-	-
+C	hkxTextureFile	-	0	0	0	-
+M	filename	29	0	0	0	-	-	-
+C	hkxTextureInplace	-	0	0	0	-
+M	fileType	2	0	4	0	-	-	-
+M	data	26	4	0	0	-	-	-
+C	hkxVertexP4N4C1T2	-	0	0	0	-
+M	position	12	0	0	0	-	-	-
+M	normal	12	0	0	0	-	-	-
+M	diffuse	8	0	0	0	-	-	-
+M	u	11	0	0	0	-	-	-
+M	v	11	0	0	0	-	-	-
+M	padding	8	0	0	0	-	-	-
+C	hkpCapsuleShape	hkpConvexShape	0	0	0	-
+E	RayHitType	0=HIT_CAP0;1=HIT_CAP1;2=HIT_BODY
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+C	hkpCylinderShape	hkpConvexShape	0	0	0	-
+E	VertexIdEncoding	7=VERTEX_ID_ENCODING_IS_BASE_A_SHIFT;6=VERTEX_ID_ENCODING_SIN_SIGN_SHIFT;5=VERTEX_ID_ENCODING_COS_SIGN_SHIFT;4=VERTEX_ID_ENCODING_IS_SIN_LESSER_SHIFT;15=VERTEX_ID_ENCODING_VALUE_MASK
+M	cylRadius	11	0	0	0	-	-	-
+M	cylBaseRadiusFactorForHeightFieldCollisions	11	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	perpendicular1	12	0	0	0	-	-	-
+M	perpendicular2	12	0	0	0	-	-	-
+C	hkpTriangleShape	hkpConvexShape	0	0	0	-
+M	weldingInfo	6	0	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+M	isExtruded	4	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	vertexC	12	0	0	0	-	-	-
+M	extrusion	12	0	0	0	-	-	-
+C	hkpTransformShape	hkpShape	0	0	0	-
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	-
+M	rotation	13	0	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkpExtendedMeshShapeSubpart	-	0	0	0	-
+M	type	24	3	0	0	-	hkpExtendedMeshShape::SubpartType	-
+M	materialIndexStridingType	24	3	0	0	-	hkpExtendedMeshShape::IndexStridingType	-
+M	materialStriding	5	0	0	0	-	-	-
+M	materialIndexBase	20	0	0	1024	-	-	-
+M	materialIndexStriding	6	0	0	0	-	-	-
+M	numMaterials	6	0	0	0	-	-	-
+M	materialBase	20	0	0	1024	-	-	-
+C	hkpExtendedMeshShapeTrianglesSubpart	hkpExtendedMeshShapeSubpart	0	0	0	-
+M	numTriangleShapes	7	0	0	0	-	-	-
+M	vertexBase	20	0	0	1024	-	-	-
+M	vertexStriding	7	0	0	0	-	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	extrusion	12	0	0	0	-	-	-
+M	indexBase	20	0	0	1024	-	-	-
+M	indexStriding	7	0	0	0	-	-	-
+M	stridingType	24	3	0	0	-	hkpExtendedMeshShape::IndexStridingType	-
+M	flipAlternateTriangles	3	0	0	0	-	-	-
+M	triangleOffset	7	0	0	0	-	-	-
+C	hkpExtendedMeshShapeShapesSubpart	hkpExtendedMeshShapeSubpart	0	0	0	-
+M	childShapes	26	20	0	0	hkpConvexShape	-	-
+M	offsetSet	1	0	0	0	-	-	-
+M	rotationSet	1	0	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+M	pad	7	0	8	0	-	-	-
+C	hkpExtendedMeshShape	hkpShapeCollection	0	0	0	-
+E	IndexStridingType	0=INDICES_INVALID;1=INDICES_INT16;2=INDICES_INT32;3=INDICES_MAX_ID
+E	MaterialIndexStridingType	0=MATERIAL_INDICES_INVALID;1=MATERIAL_INDICES_INT8;2=MATERIAL_INDICES_INT16;3=MATERIAL_INDICES_MAX_ID
+E	SubpartType	0=SUBPART_TRIANGLES;1=SUBPART_SHAPE
+M	numBitsForSubpartIndex	7	0	0	0	-	-	-
+M	scaling	12	0	0	0	-	-	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	trianglesSubparts	26	25	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	-
+M	shapesSubparts	26	25	0	0	hkpExtendedMeshShapeShapesSubpart	-	-
+M	weldingInfo	22	6	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+M	embeddedTrianglesSubpart	25	0	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	-
+M	triangleRadius	11	0	0	0	-	-	-
+M	pad16	7	0	3	1024	-	-	-
+C	hkpStorageExtendedMeshShape	hkpExtendedMeshShape	0	0	0	-
+M	meshstorage	22	20	0	0	hkpStorageExtendedMeshShapeMeshSubpartStorage	-	-
+M	shapestorage	22	20	0	0	hkpStorageExtendedMeshShapeShapeSubpartStorage	-	-
+C	hkpStorageExtendedMeshShapeMeshSubpartStorage	hkReferencedObject	0	0	0	-
+M	vertices	22	12	0	0	-	-	-
+M	indices16	22	6	0	0	-	-	-
+M	indices32	22	8	0	0	-	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	8	0	0	-	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+C	hkpStorageExtendedMeshShapeShapeSubpartStorage	hkReferencedObject	0	0	0	-
+M	shapes	22	20	0	0	hkpConvexShape	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	8	0	0	-	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+S	hkAabb	0x4a948b16
+S	hkAabbUint32	0xac084729
+S	hkBaseObject	0xe0708a00
+S	hkClass	0xfc41dc67
+S	hkClassEnum	0x528ce1e5
+S	hkClassEnumItem	0xce6f8a6c
+S	hkClassMember	0x258a78ee
+S	hkCustomAttributes	0xbff19005
+S	hkCustomAttributesAttribute	0x1388d601
+S	hkMoppBvTreeShapeBase	0x4117d60e
+S	hkMotionState	0x064e7ce4
+S	hkMultiThreadCheck	0x1c3c8820
+S	hkReferencedObject	0x3b1c1113
+S	hkRootLevelContainer	0xf598a34e
+S	hkRootLevelContainerNamedVariant	0x853a899c
+S	hkSweptTransform	0x0b4e5770
+S	hkWorldMemoryAvailableWatchDog	0x0d13f6b4
+S	hkpAction	0xb6966e59
+S	hkpBoxMotion	0x8b0a2dbf
+S	hkpBoxShape	0x3444d2d5
+S	hkpBroadPhaseHandle	0x940569dc
+S	hkpBvTreeShape	0xe7eca7eb
+S	hkpCdBody	0xe94d2688
+S	hkpCollidable	0x5879a2c3
+S	hkpCollidableBoundingVolumeData	0x97b45527
+S	hkpCollisionFilter	0x250ee68f
+S	hkpConstraintAtom	0x357781ee
+S	hkpConstraintData	0xf9515b8a
+S	hkpConstraintInstance	0x2033b565
+S	hkpConvexListFilter	0x81d074a4
+S	hkpConvexShape	0xf8f74f85
+S	hkpConvexTransformShape	0x99da124b
+S	hkpConvexTranslateShape	0x5b8bc234
+S	hkpConvexVerticesShape	0xf65b406a
+S	hkpConvexVerticesShapeFourVectors	0x3d80c5bf
+S	hkpEntity	0xfa798537
+S	hkpEntitySmallArraySerializeOverrideType	0xeb2364c1
+S	hkpEntitySpuCollisionCallback	0x81147f05
+S	hkpKeyframedRigidMotion	0x8b0a2dbf
+S	hkpLinkedCollidable	0x4e89e0f0
+S	hkpListShape	0x090cd72e
+S	hkpListShapeChildInfo	0x6d1dc26a
+S	hkpMaterial	0x0485a264
+S	hkpMaxSizeMotion	0xabe8f4f8
+S	hkpModifierConstraintAtom	0x83c56f2e
+S	hkpMoppBvTreeShape	0xdbba3c29
+S	hkpMoppCode	0xbd097996
+S	hkpMoppCodeCodeInfo	0xd8fdbb08
+S	hkpMotion	0x141abdc9
+S	hkpPhantom	0xaa0ade1a
+S	hkpPhysicsData	0xc2a461e4
+S	hkpPhysicsSystem	0x1b58f0ef
+S	hkpProperty	0x9ce308e9
+S	hkpPropertyValue	0xc75925aa
+S	hkpRigidBody	0x3224de76
+S	hkpShape	0x666490a1
+S	hkpShapeCollection	0x9b1a3265
+S	hkpShapeContainer	0xe0708a00
+S	hkpSimpleMeshShape	0x9040d7ba
+S	hkpSimpleMeshShapeTriangle	0xd38738c1
+S	hkpSingleShapeContainer	0x73aa1d38
+S	hkpSphereRepShape	0xe7eca7eb
+S	hkpSphereShape	0x0795d9fa
+S	hkpTypedBroadPhaseHandle	0xa539881b
+S	hkpWorldCinfo	0xfb086d6b
+S	hkpWorldObject	0x50f6ee9f
+S	hkxAnimatedFloat	0x9bb15af4
+S	hkxAttribute	0x914da6c1
+S	hkxAttributeGroup	0x1667c01c
+S	hkxAttributeHolder	0x445a443a
+S	hkxCamera	0xd5c65fae
+S	hkxIndexBuffer	0x1c8a8c37
+S	hkxLight	0x8e92a993
+S	hkxMaterial	0xf2ec0c9c
+S	hkxMaterialTextureStage	0xe085ba9f
+S	hkxMesh	0x72e8e849
+S	hkxMeshSection	0x912c8863
+S	hkxMeshUserChannelInfo	0x64e9a03c
+S	hkxNode	0x06af1b5a
+S	hkxNodeAnnotationData	0x521e9517
+S	hkxNodeSelectionSet	0x158bea87
+S	hkxScene	0x1fb22361
+S	hkxSkinBinding	0xc532c710
+S	hkxSparselyAnimatedEnum	0x045fc0ef
+S	hkxSparselyAnimatedInt	0x4c0e8f4a
+S	hkxTextureFile	0x0217ef77
+S	hkxTextureInplace	0xf64b134c
+S	hkxVertexBuffer	0x57061454
+S	hkxVertexFormat	0x379fd194
+S	hkxVertexP4N4C1T2	0x035deb8a
+V	Havok-6.5.0-r1
+C	hkClassEnumItem	-	0	0	0	-
+M	value	7	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+C	hkCustomAttributesAttribute	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	value	28	0	0	0	-	-	-
+C	hkCustomAttributes	-	0	0	0	-
+M	attributes	26	25	0	0	hkCustomAttributesAttribute	-	-
+C	hkClassEnum	-	0	0	0	-
+E	FlagValues	0=FLAGS_NONE
+M	name	29	0	0	0	-	-	-
+M	items	26	25	0	0	hkClassEnumItem	-	-
+M	attributes	20	25	0	1024	hkCustomAttributes	-	-
+M	flags	31	8	0	0	-	hkClassEnum::FlagValues	-
+C	hkClassMember	-	0	0	0	-
+E	Type	0=TYPE_VOID;1=TYPE_BOOL;2=TYPE_CHAR;3=TYPE_INT8;4=TYPE_UINT8;5=TYPE_INT16;6=TYPE_UINT16;7=TYPE_INT32;8=TYPE_UINT32;9=TYPE_INT64;10=TYPE_UINT64;11=TYPE_REAL;12=TYPE_VECTOR4;13=TYPE_QUATERNION;14=TYPE_MATRIX3;15=TYPE_ROTATION;16=TYPE_QSTRANSFORM;17=TYPE_MATRIX4;18=TYPE_TRANSFORM;19=TYPE_ZERO;20=TYPE_POINTER;21=TYPE_FUNCTIONPOINTER;22=TYPE_ARRAY;23=TYPE_INPLACEARRAY;24=TYPE_ENUM;25=TYPE_STRUCT;26=TYPE_SIMPLEARRAY;27=TYPE_HOMOGENEOUSARRAY;28=TYPE_VARIANT;29=TYPE_CSTRING;30=TYPE_ULONG;31=TYPE_FLAGS;32=TYPE_MAX
+E	FlagValues	0=FLAGS_NONE;128=ALIGN_8;256=ALIGN_16;512=NOT_OWNED;1024=SERIALIZE_IGNORED
+E	DeprecatedFlagValues	8=DEPRECATED_SIZE_8;8=DEPRECATED_ENUM_8;16=DEPRECATED_SIZE_16;16=DEPRECATED_ENUM_16;32=DEPRECATED_SIZE_32;32=DEPRECATED_ENUM_32
+M	name	29	0	0	0	-	-	-
+M	class	20	25	0	0	hkClass	-	-
+M	enum	20	25	0	0	hkClassEnum	-	-
+M	type	24	4	0	0	-	hkClassMember::Type	-
+M	subtype	24	4	0	0	-	hkClassMember::Type	-
+M	cArraySize	5	0	0	0	-	-	-
+M	flags	31	6	0	0	-	hkClassMember::FlagValues	-
+M	offset	6	0	0	0	-	-	-
+M	attributes	20	25	0	1024	hkCustomAttributes	-	-
+C	hkClass	-	0	0	0	-
+E	SignatureFlags	1=SIGNATURE_LOCAL
+E	FlagValues	0=FLAGS_NONE;1=FLAGS_NOT_SERIALIZABLE
+M	name	29	0	0	0	-	-	-
+M	parent	20	25	0	0	hkClass	-	-
+M	objectSize	7	0	0	0	-	-	-
+M	numImplementedInterfaces	7	0	0	0	-	-	-
+M	declaredEnums	26	25	0	0	hkClassEnum	-	-
+M	declaredMembers	26	25	0	0	hkClassMember	-	-
+M	defaults	20	0	0	1024	-	-	-
+M	attributes	20	25	0	1024	hkCustomAttributes	-	-
+M	flags	31	8	0	0	-	hkClass::FlagValues	-
+M	describedVersion	7	0	0	0	-	-	-
+C	hkBaseObject	-	1	0	0	-
+C	hkReferencedObject	hkBaseObject	0	0	0	-
+M	memSizeAndFlags	6	0	0	1024	-	-	-
+M	referenceCount	5	0	0	1024	-	-	-
+C	hkResourceBase	hkReferencedObject	0	0	0	-
+E	Type	0=TYPE_RESOURCE;1=TYPE_CONTAINER
+C	hkResourceContainer	hkResourceBase	0	0	0	-
+C	hkMemoryResourceContainer	hkResourceContainer	0	0	0	-
+M	nameIsAllocated	1	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+M	parent	20	25	0	1024	hkMemoryResourceContainer	-	-
+M	resourceHandles	22	20	0	0	hkMemoryResourceHandle	-	-
+M	children	22	20	0	0	hkMemoryResourceContainer	-	-
+C	hkResourceHandle	hkResourceBase	0	0	0	-
+C	hkMemoryResourceHandleExternalLink	-	0	0	0	-
+M	memberName	29	0	0	0	-	-	-
+M	externalId	29	0	0	0	-	-	-
+M	externalIdIsAllocated	1	0	0	0	-	-	-
+M	memberNameIsAllocated	1	0	0	0	-	-	-
+C	hkMemoryResourceHandle	hkResourceHandle	0	0	0	-
+M	variant	28	0	0	0	-	-	-
+M	objectIsRerencedObject	1	0	0	0	-	-	-
+M	nameIsAllocated	1	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+M	references	22	25	0	0	hkMemoryResourceHandleExternalLink	-	-
+C	hkRootLevelContainerNamedVariant	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	className	29	0	0	0	-	-	-
+M	variant	28	0	0	0	-	-	-
+C	hkRootLevelContainer	-	0	0	0	-
+M	namedVariants	26	25	0	0	hkRootLevelContainerNamedVariant	-	-
+C	hkSweptTransform	-	0	0	0	-
+M	centerOfMass0	12	0	0	0	-	-	-
+M	centerOfMass1	12	0	0	0	-	-	-
+M	rotation0	13	0	0	0	-	-	-
+M	rotation1	13	0	0	0	-	-	-
+M	centerOfMassLocal	12	0	0	0	-	-	-
+C	hkMotionState	-	0	0	0	-
+M	transform	18	0	0	0	-	-	-
+M	sweptTransform	25	0	0	0	hkSweptTransform	-	-
+M	deltaAngle	12	0	0	0	-	-	-
+M	objectRadius	11	0	0	0	-	-	-
+M	linearDamping	11	0	0	0	-	-	-
+M	angularDamping	11	0	0	0	-	-	-
+M	maxLinearVelocity	4	0	0	0	-	-	-
+M	maxAngularVelocity	4	0	0	0	-	-	-
+M	deactivationClass	4	0	0	0	-	-	-
+C	hkpKeyframedRigidMotion	hkpMotion	0	0	0	-
+C	hkpMaxSizeMotion	hkpKeyframedRigidMotion	0	0	0	-
+C	hkHalf	-	0	0	0	-
+M	value	5	0	0	0	-	-	-
+C	hkpMotion	hkReferencedObject	0	0	1	-
+E	MotionType	0=MOTION_INVALID;1=MOTION_DYNAMIC;2=MOTION_SPHERE_INERTIA;3=MOTION_STABILIZED_SPHERE_INERTIA;4=MOTION_BOX_INERTIA;5=MOTION_STABILIZED_BOX_INERTIA;6=MOTION_KEYFRAMED;7=MOTION_FIXED;8=MOTION_THIN_BOX_INERTIA;9=MOTION_CHARACTER;10=MOTION_MAX_ID
+M	type	24	4	0	0	-	hkpMotion::MotionType	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	deactivationNumInactiveFrames	6	0	2	0	-	-	-
+M	motionState	25	0	0	0	hkMotionState	-	-
+M	inertiaAndMassInv	12	0	0	0	-	-	-
+M	linearVelocity	12	0	0	0	-	-	-
+M	angularVelocity	12	0	0	0	-	-	-
+M	deactivationRefPosition	12	0	2	0	-	-	-
+M	deactivationRefOrientation	8	0	2	0	-	-	-
+M	savedMotion	20	25	0	0	hkpMaxSizeMotion	-	-
+M	savedQualityTypeIndex	6	0	0	0	-	-	-
+M	gravityFactor	25	0	0	0	hkHalf	-	-
+C	hkpBoxMotion	hkpMotion	0	0	0	-
+C	hkpShape	hkReferencedObject	0	0	0	-
+M	userData	30	0	0	0	-	-	-
+M	type	24	8	0	1024	-	-	-
+C	hkpSphereRepShape	hkpShape	0	0	0	-
+C	hkpConvexShape	hkpSphereRepShape	0	0	0	-
+E	WeldResult	0=WELD_RESULT_REJECT_CONTACT_POINT;1=WELD_RESULT_ACCEPT_CONTACT_POINT_MODIFIED;2=WELD_RESULT_ACCEPT_CONTACT_POINT_UNMODIFIED
+M	radius	11	0	0	0	-	-	-
+C	hkpBoxShape	hkpConvexShape	0	0	0	-
+M	halfExtents	12	0	0	0	-	-	-
+C	hkpShapeContainer	-	1	0	0	-
+C	hkpSingleShapeContainer	hkpShapeContainer	0	0	0	-
+M	childShape	20	25	0	0	hkpShape	-	-
+C	hkpConvexTransformShapeBase	hkpConvexShape	0	0	0	-
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childShapeSize	7	0	0	1024	-	-	-
+C	hkpConvexTransformShape	hkpConvexTransformShapeBase	0	0	0	-
+M	transform	18	0	0	0	-	-	-
+C	hkpConvexTranslateShape	hkpConvexTransformShapeBase	0	0	0	-
+M	translation	12	0	0	0	-	-	-
+C	hkpConvexVerticesConnectivity	hkReferencedObject	0	0	0	-
+M	vertexIndices	22	6	0	0	-	-	-
+M	numVerticesPerFace	22	4	0	0	-	-	-
+C	hkpConvexVerticesShapeFourVectors	-	0	0	0	-
+M	x	12	0	0	0	-	-	-
+M	y	12	0	0	0	-	-	-
+M	z	12	0	0	0	-	-	-
+C	hkpConvexVerticesShape	hkpConvexShape	0	0	0	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	rotatedVertices	22	25	0	0	hkpConvexVerticesShapeFourVectors	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	planeEquations	22	12	0	0	-	-	-
+M	connectivity	20	25	0	0	hkpConvexVerticesConnectivity	-	-
+C	hkpCylinderShape	hkpConvexShape	0	0	0	-
+E	VertexIdEncoding	7=VERTEX_ID_ENCODING_IS_BASE_A_SHIFT;6=VERTEX_ID_ENCODING_SIN_SIGN_SHIFT;5=VERTEX_ID_ENCODING_COS_SIGN_SHIFT;4=VERTEX_ID_ENCODING_IS_SIN_LESSER_SHIFT;15=VERTEX_ID_ENCODING_VALUE_MASK
+M	cylRadius	11	0	0	0	-	-	-
+M	cylBaseRadiusFactorForHeightFieldCollisions	11	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	perpendicular1	12	0	0	0	-	-	-
+M	perpendicular2	12	0	0	0	-	-	-
+C	hkpShapeCollection	hkpShape	1	0	0	-
+E	CollectionType	0=COLLECTION_LIST;1=COLLECTION_EXTENDED_MESH;2=COLLECTION_TRISAMPLED_HEIGHTFIELD;3=COLLECTION_USER;4=COLLECTION_MAX
+M	disableWelding	1	0	0	0	-	-	-
+M	collectionType	24	4	0	0	-	hkpShapeCollection::CollectionType	-
+C	hkpListShapeChildInfo	-	0	0	0	-
+M	shape	20	25	0	256	hkpShape	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+M	shapeSize	7	0	0	1024	-	-	-
+M	numChildShapes	7	0	0	1024	-	-	-
+C	hkpListShape	hkpShapeCollection	0	0	0	-
+E	ListShapeFlags	0=ALL_FLAGS_CLEAR;1=DISABLE_SPU_CACHE_FOR_LIST_CHILD_INFO
+M	childInfo	22	25	0	0	hkpListShapeChildInfo	-	-
+M	flags	6	0	0	0	-	-	-
+M	numDisabledChildren	6	0	0	0	-	-	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	enabledChildren	8	0	8	0	-	-	-
+C	hkpBvTreeShape	hkpShape	0	0	0	-
+E	BvTreeType	0=BVTREE_MOPP;1=BVTREE_TRISAMPLED_HEIGHTFIELD;2=BVTREE_USER;3=BVTREE_MAX
+M	bvTreeType	24	4	0	0	-	hkpBvTreeShape::BvTreeType	-
+C	hkpMoppCodeCodeInfo	-	0	0	0	-
+M	offset	12	0	0	0	-	-	-
+C	hkpMoppCode	hkReferencedObject	0	0	0	-
+E	BuildType	0=BUILT_WITH_CHUNK_SUBDIVISION;1=BUILT_WITHOUT_CHUNK_SUBDIVISION
+M	info	25	0	0	0	hkpMoppCodeCodeInfo	-	-
+M	data	22	4	0	0	-	-	-
+M	buildType	24	3	0	0	-	hkpMoppCode::BuildType	-
+C	hkMoppBvTreeShapeBase	hkpBvTreeShape	0	0	0	-
+M	code	20	25	0	0	hkpMoppCode	-	-
+M	moppData	20	0	0	1024	-	-	-
+M	moppDataSize	8	0	0	1024	-	-	-
+M	codeInfoCopy	12	0	0	1024	-	-	-
+C	hkpMoppBvTreeShape	hkMoppBvTreeShapeBase	0	0	0	-
+M	child	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childSize	7	0	0	1024	-	-	-
+C	hkAabb	-	0	0	0	-
+M	min	12	0	0	0	-	-	-
+M	max	12	0	0	0	-	-	-
+C	hkpCollisionFilter	hkReferencedObject	4	0	0	-
+E	hkpFilterType	0=HK_FILTER_UNKNOWN;1=HK_FILTER_NULL;2=HK_FILTER_GROUP;3=HK_FILTER_LIST;4=HK_FILTER_CUSTOM;5=HK_FILTER_PAIR;6=HK_FILTER_CONSTRAINT
+M	prepad	8	0	2	0	-	-	-
+M	type	24	8	0	0	-	hkpCollisionFilter::hkpFilterType	-
+M	postpad	8	0	3	0	-	-	-
+C	hkpConvexListFilter	hkReferencedObject	0	0	0	-
+E	ConvexListCollisionType	0=TREAT_CONVEX_LIST_AS_NORMAL;1=TREAT_CONVEX_LIST_AS_LIST;2=TREAT_CONVEX_LIST_AS_CONVEX
+C	hkWorldMemoryAvailableWatchDog	hkReferencedObject	0	0	0	-
+M	minMemoryAvailable	7	0	0	0	-	-	-
+C	hkpWorldCinfo	hkReferencedObject	0	0	2	-
+E	SolverType	0=SOLVER_TYPE_INVALID;1=SOLVER_TYPE_2ITERS_SOFT;2=SOLVER_TYPE_2ITERS_MEDIUM;3=SOLVER_TYPE_2ITERS_HARD;4=SOLVER_TYPE_4ITERS_SOFT;5=SOLVER_TYPE_4ITERS_MEDIUM;6=SOLVER_TYPE_4ITERS_HARD;7=SOLVER_TYPE_8ITERS_SOFT;8=SOLVER_TYPE_8ITERS_MEDIUM;9=SOLVER_TYPE_8ITERS_HARD;10=SOLVER_TYPE_MAX_ID
+E	SimulationType	0=SIMULATION_TYPE_INVALID;1=SIMULATION_TYPE_DISCRETE;2=SIMULATION_TYPE_CONTINUOUS;3=SIMULATION_TYPE_MULTITHREADED
+E	ContactPointGeneration	0=CONTACT_POINT_ACCEPT_ALWAYS;1=CONTACT_POINT_REJECT_DUBIOUS;2=CONTACT_POINT_REJECT_MANY
+E	BroadPhaseBorderBehaviour	0=BROADPHASE_BORDER_ASSERT;1=BROADPHASE_BORDER_FIX_ENTITY;2=BROADPHASE_BORDER_REMOVE_ENTITY;3=BROADPHASE_BORDER_DO_NOTHING
+M	gravity	12	0	0	0	-	-	-
+M	broadPhaseQuerySize	7	0	0	0	-	-	-
+M	contactRestingVelocity	11	0	0	0	-	-	-
+M	broadPhaseBorderBehaviour	24	3	0	0	-	hkpWorldCinfo::BroadPhaseBorderBehaviour	-
+M	broadPhaseWorldAabb	25	0	0	0	hkAabb	-	-
+M	useKdTree	1	0	0	0	-	-	-
+M	autoUpdateKdTree	1	0	0	0	-	-	-
+M	collisionTolerance	11	0	0	0	-	-	-
+M	collisionFilter	20	25	0	0	hkpCollisionFilter	-	-
+M	convexListFilter	20	25	0	0	hkpConvexListFilter	-	-
+M	expectedMaxLinearVelocity	11	0	0	0	-	-	-
+M	sizeOfToiEventQueue	7	0	0	0	-	-	-
+M	expectedMinPsiDeltaTime	11	0	0	0	-	-	-
+M	memoryWatchDog	20	25	0	0	hkWorldMemoryAvailableWatchDog	-	-
+M	broadPhaseNumMarkers	7	0	0	0	-	-	-
+M	contactPointGeneration	24	3	0	0	-	hkpWorldCinfo::ContactPointGeneration	-
+M	allowToSkipConfirmedCallbacks	1	0	0	0	-	-	-
+M	solverTau	11	0	0	0	-	-	-
+M	solverDamp	11	0	0	0	-	-	-
+M	solverIterations	7	0	0	0	-	-	-
+M	solverMicrosteps	7	0	0	0	-	-	-
+M	forceCoherentConstraintOrderingInSolver	1	0	0	0	-	-	-
+M	snapCollisionToConvexEdgeThreshold	11	0	0	0	-	-	-
+M	snapCollisionToConcaveEdgeThreshold	11	0	0	0	-	-	-
+M	enableToiWeldRejection	1	0	0	0	-	-	-
+M	enableDeprecatedWelding	1	0	0	0	-	-	-
+M	iterativeLinearCastEarlyOutDistance	11	0	0	0	-	-	-
+M	iterativeLinearCastMaxIterations	7	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag0	4	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag1	4	0	0	0	-	-	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	shouldActivateOnRigidBodyTransformChange	1	0	0	0	-	-	-
+M	deactivationReferenceDistance	11	0	0	0	-	-	-
+M	toiCollisionResponseRotateNormal	11	0	0	0	-	-	-
+M	maxSectorsPerCollideTask	7	0	0	0	-	-	-
+M	processToisMultithreaded	1	0	0	0	-	-	-
+M	maxEntriesPerToiCollideTask	7	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationSimplifiedToi	11	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationToi	11	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationToiHigher	11	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationToiForced	11	0	0	0	-	-	-
+M	enableDeactivation	1	0	0	0	-	-	-
+M	simulationType	24	3	0	0	-	hkpWorldCinfo::SimulationType	-
+M	enableSimulationIslands	1	0	0	0	-	-	-
+M	minDesiredIslandSize	8	0	0	0	-	-	-
+M	processActionsInSingleThread	1	0	0	0	-	-	-
+M	frameMarkerPsiSnap	11	0	0	0	-	-	-
+C	hkpPhysicsData	hkReferencedObject	0	0	0	-
+M	worldCinfo	20	25	0	0	hkpWorldCinfo	-	-
+M	systems	22	20	0	0	hkpPhysicsSystem	-	-
+C	hkpPhysicsSystem	hkReferencedObject	0	0	0	-
+M	rigidBodies	22	20	0	0	hkpRigidBody	-	-
+M	constraints	22	20	0	0	hkpConstraintInstance	-	-
+M	actions	22	20	0	0	hkpAction	-	-
+M	phantoms	22	20	0	0	hkpPhantom	-	-
+M	name	29	0	0	0	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	active	1	0	0	0	-	-	-
+C	hkpCdBody	-	0	0	0	-
+M	shape	20	25	0	0	hkpShape	-	-
+M	shapeKey	8	0	0	0	-	-	-
+M	motion	20	0	0	1024	-	-	-
+M	parent	20	25	0	0	hkpCdBody	-	-
+C	hkpBroadPhaseHandle	-	0	0	0	-
+M	id	8	0	0	1024	-	-	-
+C	hkpTypedBroadPhaseHandle	hkpBroadPhaseHandle	0	0	0	-
+M	type	3	0	0	0	-	-	-
+M	ownerOffset	3	0	0	1024	-	-	-
+M	objectQualityType	3	0	0	0	-	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+C	hkpCollidableBoundingVolumeData	-	0	0	0	-
+M	min	8	0	3	0	-	-	-
+M	expansionMin	4	0	3	0	-	-	-
+M	expansionShift	4	0	0	0	-	-	-
+M	max	8	0	3	0	-	-	-
+M	expansionMax	4	0	3	0	-	-	-
+M	padding	4	0	0	0	-	-	-
+M	numChildShapeAabbs	6	0	0	1024	-	-	-
+M	capacityChildShapeAabbs	6	0	0	1024	-	-	-
+M	childShapeAabbs	20	0	0	1024	-	-	-
+M	childShapeKeys	20	0	0	1024	-	-	-
+C	hkpCollidable	hkpCdBody	0	0	0	-
+E	ForceCollideOntoPpuReasons	1=FORCE_PPU_USER_REQUEST;2=FORCE_PPU_SHAPE_REQUEST;4=FORCE_PPU_MODIFIER_REQUEST
+M	ownerOffset	3	0	0	1024	-	-	-
+M	forceCollideOntoPpu	4	0	0	0	-	-	-
+M	shapeSizeOnSpu	6	0	0	1024	-	-	-
+M	broadPhaseHandle	25	0	0	0	hkpTypedBroadPhaseHandle	-	-
+M	boundingVolumeData	25	0	0	1024	hkpCollidableBoundingVolumeData	-	-
+M	allowedPenetrationDepth	11	0	0	0	-	-	-
+C	hkpLinkedCollidable	hkpCollidable	0	0	0	-
+M	collisionEntries	22	0	0	1024	-	-	-
+C	hkMultiThreadCheck	-	0	0	0	-
+E	AccessType	0=HK_ACCESS_IGNORE;1=HK_ACCESS_RO;2=HK_ACCESS_RW
+E	ReadMode	0=THIS_OBJECT_ONLY;1=RECURSIVE
+M	threadId	8	0	0	1024	-	-	-
+M	markCount	5	0	0	1024	-	-	-
+M	markBitStack	6	0	0	1024	-	-	-
+C	hkpPropertyValue	-	0	0	0	-
+M	data	10	0	0	0	-	-	-
+C	hkpProperty	-	0	0	0	-
+M	key	8	0	0	0	-	-	-
+M	alignmentPadding	8	0	0	0	-	-	-
+M	value	25	0	0	0	hkpPropertyValue	-	-
+C	hkpWorldObject	hkReferencedObject	0	0	0	-
+E	MtChecks	0=MULTI_THREADING_CHECKS_ENABLE;1=MULTI_THREADING_CHECKS_IGNORE
+E	BroadPhaseType	0=BROAD_PHASE_INVALID;1=BROAD_PHASE_ENTITY;2=BROAD_PHASE_PHANTOM;3=BROAD_PHASE_BORDER;4=BROAD_PHASE_MAX_ID
+M	world	20	0	0	1024	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	collidable	25	0	0	0	hkpLinkedCollidable	-	-
+M	multiThreadCheck	25	0	0	0	hkMultiThreadCheck	-	-
+M	name	29	0	0	0	-	-	-
+M	properties	22	25	0	0	hkpProperty	-	-
+M	aiData	20	0	0	1024	-	-	-
+C	hkpMaterial	-	0	0	0	-
+E	ResponseType	0=RESPONSE_INVALID;1=RESPONSE_SIMPLE_CONTACT;2=RESPONSE_REPORTING;3=RESPONSE_NONE;4=RESPONSE_MAX_ID
+M	responseType	24	3	0	0	-	hkpMaterial::ResponseType	-
+M	friction	11	0	0	0	-	-	-
+M	restitution	11	0	0	0	-	-	-
+C	hkpEntitySmallArraySerializeOverrideType	-	0	0	0	-
+M	data	20	0	0	0	-	-	-
+M	size	6	0	0	0	-	-	-
+M	capacityAndFlags	6	0	0	0	-	-	-
+C	hkpEntitySpuCollisionCallback	-	0	0	0	-
+M	util	20	0	0	1024	-	-	-
+M	capacity	6	0	0	1024	-	-	-
+M	eventFilter	4	0	0	0	-	-	-
+M	userFilter	4	0	0	0	-	-	-
+C	hkpEntityExtendedListeners	-	0	0	0	-
+M	activationListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	entityListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+C	hkLocalFrame	hkReferencedObject	0	0	0	-
+C	hkpEntity	hkpWorldObject	0	0	1	-
+E	SpuCollisionCallbackEventFilter	0=SPU_SEND_NONE;1=SPU_SEND_CONTACT_POINT_ADDED;2=SPU_SEND_CONTACT_POINT_PROCESS;4=SPU_SEND_CONTACT_POINT_REMOVED;3=SPU_SEND_CONTACT_POINT_ADDED_OR_PROCESS
+M	material	25	0	0	0	hkpMaterial	-	-
+M	limitContactImpulseUtil	20	0	0	1024	-	-	-
+M	damageMultiplier	11	0	0	0	-	-	-
+M	breakableBody	20	0	0	1024	-	-	-
+M	solverData	8	0	0	1024	-	-	-
+M	storageIndex	6	0	0	0	-	-	-
+M	processContactCallbackDelay	6	0	0	0	-	-	-
+M	constraintsMaster	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	constraintsSlave	22	20	0	1024	hkpConstraintInstance	-	-
+M	constraintRuntime	22	4	0	1024	-	-	-
+M	simulationIsland	20	0	0	1024	-	-	-
+M	autoRemoveLevel	3	0	0	0	-	-	-
+M	numUserDatasInContactPointProperties	4	0	0	0	-	-	-
+M	uid	8	0	0	0	-	-	-
+M	spuCollisionCallback	25	0	0	0	hkpEntitySpuCollisionCallback	-	-
+M	extendedListeners	20	25	0	1024	hkpEntityExtendedListeners	-	-
+M	motion	25	0	0	0	hkpMaxSizeMotion	-	-
+M	collisionListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	actions	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	localFrame	20	25	0	0	hkLocalFrame	-	-
+C	hkpRigidBody	hkpEntity	0	0	0	-
+C	hkpShapeInfo	hkReferencedObject	0	0	0	-
+M	shape	20	25	0	0	hkpShape	-	-
+M	isHierarchicalCompound	1	0	0	0	-	-	-
+M	hkdShapesCollected	1	0	0	0	-	-	-
+M	childShapeNames	22	29	0	0	-	-	-
+M	childTransforms	22	18	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkpSimpleMeshShapeTriangle	-	0	0	0	-
+M	a	7	0	0	0	-	-	-
+M	b	7	0	0	0	-	-	-
+M	c	7	0	0	0	-	-	-
+M	weldingInfo	6	0	0	0	-	-	-
+C	hkpWeldingUtility	-	0	0	0	-
+E	WeldingType	0=WELDING_TYPE_ANTICLOCKWISE;4=WELDING_TYPE_CLOCKWISE;5=WELDING_TYPE_TWO_SIDED;6=WELDING_TYPE_NONE
+E	SectorType	1=ACCEPT_0;0=SNAP_0;2=REJECT;4=SNAP_1;3=ACCEPT_1
+E	NumAngles	31=NUM_ANGLES
+C	hkpSimpleMeshShape	hkpShapeCollection	0	0	0	-
+M	vertices	22	12	0	0	-	-	-
+M	triangles	22	25	0	0	hkpSimpleMeshShapeTriangle	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	radius	11	0	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+C	hkpSphereShape	hkpConvexShape	0	0	0	-
+M	pad16	8	0	3	1024	-	-	-
+C	hkpExtendedMeshShapeSubpart	-	0	0	0	-
+M	type	24	3	0	0	-	hkpExtendedMeshShape::SubpartType	-
+M	materialIndexStridingType	24	3	0	0	-	hkpExtendedMeshShape::MaterialIndexStridingType	-
+M	materialStriding	5	0	0	0	-	-	-
+M	materialIndexBase	20	0	0	1024	-	-	-
+M	materialIndexStriding	6	0	0	0	-	-	-
+M	numMaterials	6	0	0	0	-	-	-
+M	materialBase	20	0	0	1024	-	-	-
+M	materialClass	20	0	0	1024	-	-	-
+C	hkpExtendedMeshShapeTrianglesSubpart	hkpExtendedMeshShapeSubpart	0	0	2	-
+M	numTriangleShapes	7	0	0	0	-	-	-
+M	vertexBase	20	0	0	1024	-	-	-
+M	vertexStriding	7	0	0	0	-	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	extrusion	12	0	0	0	-	-	-
+M	indexBase	20	0	0	1024	-	-	-
+M	indexStriding	7	0	0	0	-	-	-
+M	stridingType	24	3	0	0	-	hkpExtendedMeshShape::IndexStridingType	-
+M	flipAlternateTriangles	3	0	0	0	-	-	-
+M	triangleOffset	7	0	0	0	-	-	-
+M	userData	30	0	0	0	-	-	-
+C	hkpExtendedMeshShapeShapesSubpart	hkpExtendedMeshShapeSubpart	0	0	0	-
+M	childShapes	26	20	0	0	hkpConvexShape	-	-
+M	offsetSet	1	0	0	0	-	-	-
+M	rotationSet	1	0	0	0	-	-	-
+M	childShapesAllocatedInternally	1	0	0	1024	-	-	-
+M	rotation	13	0	0	0	-	-	-
+M	translation	12	0	0	0	-	-	-
+C	hkpExtendedMeshShape	hkpShapeCollection	0	0	1	-
+E	IndexStridingType	0=INDICES_INVALID;1=INDICES_INT8;2=INDICES_INT16;3=INDICES_INT32;4=INDICES_MAX_ID
+E	MaterialIndexStridingType	0=MATERIAL_INDICES_INVALID;1=MATERIAL_INDICES_INT8;2=MATERIAL_INDICES_INT16;3=MATERIAL_INDICES_MAX_ID
+E	SubpartType	0=SUBPART_TRIANGLES;1=SUBPART_SHAPE
+M	embeddedTrianglesSubpart	25	0	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	-
+M	scaling	12	0	0	0	-	-	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	numBitsForSubpartIndex	7	0	0	0	-	-	-
+M	trianglesSubparts	26	25	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	-
+M	trianglesSubpartsAllocatedInternally	1	0	0	1024	-	-	-
+M	shapesSubpartsAllocatedInternally	1	0	0	1024	-	-	-
+M	shapesSubparts	26	25	0	0	hkpExtendedMeshShapeShapesSubpart	-	-
+M	weldingInfo	22	6	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+M	defaultCollisionFilterInfo	8	0	0	0	-	-	-
+M	triangleRadius	11	0	0	0	-	-	-
+C	hkpStorageExtendedMeshShape	hkpExtendedMeshShape	0	0	0	-
+M	meshstorage	22	20	0	0	hkpStorageExtendedMeshShapeMeshSubpartStorage	-	-
+M	shapestorage	22	20	0	0	hkpStorageExtendedMeshShapeShapeSubpartStorage	-	-
+C	hkpMeshMaterial	-	0	0	0	-
+M	filterInfo	8	0	0	0	-	-	-
+C	hkpStorageExtendedMeshShapeMaterial	hkpMeshMaterial	0	0	0	-
+M	restitution	25	0	0	0	hkHalf	-	-
+M	friction	25	0	0	0	hkHalf	-	-
+M	userData	30	0	0	0	-	-	-
+C	hkpStorageExtendedMeshShapeMeshSubpartStorage	hkReferencedObject	0	0	2	-
+M	vertices	22	12	0	0	-	-	-
+M	indices8	22	4	0	0	-	-	-
+M	indices16	22	6	0	0	-	-	-
+M	indices32	22	8	0	0	-	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	25	0	0	hkpStorageExtendedMeshShapeMaterial	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+C	hkpStorageExtendedMeshShapeShapeSubpartStorage	hkReferencedObject	0	0	1	-
+M	shapes	22	20	0	0	hkpConvexShape	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	25	0	0	hkpStorageExtendedMeshShapeMaterial	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+C	hkxAttribute	-	0	0	0	-
+E	Hint	0=HINT_NONE;1=HINT_IGNORE;2=HINT_TRANSFORM;4=HINT_SCALE;6=HINT_TRANSFORM_AND_SCALE;8=HINT_FLIP
+M	name	29	0	0	0	-	-	-
+M	value	28	0	0	0	-	-	-
+C	hkxAnimatedFloat	-	0	0	0	-
+M	floats	26	11	0	0	-	-	-
+M	hint	24	4	0	0	-	hkxAttribute::Hint	-
+C	hkxCamera	-	0	0	0	-
+M	from	12	0	0	0	-	-	-
+M	focus	12	0	0	0	-	-	-
+M	up	12	0	0	0	-	-	-
+M	fov	11	0	0	0	-	-	-
+M	far	11	0	0	0	-	-	-
+M	near	11	0	0	0	-	-	-
+M	leftHanded	1	0	0	0	-	-	-
+C	hkxIndexBuffer	-	0	0	0	-
+E	IndexType	0=INDEX_TYPE_INVALID;1=INDEX_TYPE_TRI_LIST;2=INDEX_TYPE_TRI_STRIP;3=INDEX_TYPE_TRI_FAN;4=INDEX_TYPE_MAX_ID
+M	indexType	24	3	0	0	-	hkxIndexBuffer::IndexType	-
+M	indices16	26	6	0	0	-	-	-
+M	indices32	26	8	0	0	-	-	-
+M	vertexBaseOffset	8	0	0	0	-	-	-
+M	length	8	0	0	0	-	-	-
+C	hkxAttributeGroup	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	attributes	26	25	0	0	hkxAttribute	-	-
+C	hkxAttributeHolder	-	0	0	0	-
+M	attributeGroups	26	25	0	0	hkxAttributeGroup	-	-
+C	hkxMaterialTextureStage	-	0	0	0	-
+M	texture	28	0	0	0	-	-	-
+M	usageHint	24	7	0	0	-	hkxMaterial::TextureType	-
+M	tcoordChannel	7	0	0	0	-	-	-
+C	hkxMaterial	hkxAttributeHolder	0	0	0	-
+E	TextureType	0=TEX_UNKNOWN;1=TEX_DIFFUSE;2=TEX_REFLECTION;3=TEX_BUMP;4=TEX_NORMAL;5=TEX_DISPLACEMENT;6=TEX_SPECULAR;7=TEX_SPECULARANDGLOSS;8=TEX_OPACITY;9=TEX_EMISSIVE;10=TEX_REFRACTION;11=TEX_GLOSS;12=TEX_NOTEXPORTED
+M	name	29	0	0	0	-	-	-
+M	stages	26	25	0	0	hkxMaterialTextureStage	-	-
+M	diffuseColor	12	0	0	0	-	-	-
+M	ambientColor	12	0	0	0	-	-	-
+M	specularColor	12	0	0	0	-	-	-
+M	emissiveColor	12	0	0	0	-	-	-
+M	subMaterials	26	20	0	0	hkxMaterial	-	-
+M	extraData	28	0	0	0	-	-	-
+C	hkxMeshUserChannelInfo	hkxAttributeHolder	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	className	29	0	0	0	-	-	-
+C	hkxMesh	-	0	0	0	-
+M	sections	26	20	0	0	hkxMeshSection	-	-
+M	userChannelInfos	26	25	0	0	hkxMeshUserChannelInfo	-	-
+C	hkxVertexDescriptionElementDecl	-	0	0	0	-
+M	byteOffset	8	0	0	0	-	-	-
+M	type	24	6	0	0	-	hkxVertexDescription::DataType	-
+M	usage	24	6	0	0	-	hkxVertexDescription::DataUsage	-
+C	hkxVertexDescription	-	0	0	0	-
+E	DataType	0=HKX_DT_NONE;1=HKX_DT_UINT8;2=HKX_DT_INT16;3=HKX_DT_UINT32;4=HKX_DT_FLOAT;5=HKX_DT_FLOAT2;6=HKX_DT_FLOAT3;7=HKX_DT_FLOAT4
+E	DataUsage	0=HKX_DU_NONE;1=HKX_DU_POSITION;2=HKX_DU_COLOR;4=HKX_DU_NORMAL;8=HKX_DU_TANGENT;16=HKX_DU_BINORMAL;32=HKX_DU_TEXCOORD;64=HKX_DU_BLENDWEIGHTS;128=HKX_DU_BLENDINDICES;256=HKX_DU_USERDATA
+M	stride	8	0	0	0	-	-	-
+M	decls	22	25	0	0	hkxVertexDescriptionElementDecl	-	-
+C	hkxVertexBuffer	-	0	0	0	-
+M	vertexData	27	0	0	0	-	-	-
+M	vertexDesc	20	25	0	0	hkxVertexDescription	-	-
+C	hkxMeshSection	-	0	0	0	-
+M	vertexBuffer	20	25	0	0	hkxVertexBuffer	-	-
+M	indexBuffers	26	20	0	0	hkxIndexBuffer	-	-
+M	material	20	25	0	0	hkxMaterial	-	-
+M	userChannels	26	28	0	0	-	-	-
+C	hkxNodeAnnotationData	-	0	0	0	-
+M	time	11	0	0	0	-	-	-
+M	description	29	0	0	0	-	-	-
+C	hkxNode	hkxAttributeHolder	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	object	28	0	0	0	-	-	-
+M	keyFrames	26	17	0	0	-	-	-
+M	children	26	20	0	0	hkxNode	-	-
+M	annotations	26	25	0	0	hkxNodeAnnotationData	-	-
+M	userProperties	29	0	0	0	-	-	-
+M	selected	1	0	0	0	-	-	-
+C	hkxNodeSelectionSet	hkxAttributeHolder	0	0	0	-
+M	selectedNodes	26	20	0	0	hkxNode	-	-
+M	name	29	0	0	0	-	-	-
+C	hkxScene	-	0	0	0	-
+M	modeller	29	0	0	0	-	-	-
+M	asset	29	0	0	0	-	-	-
+M	sceneLength	11	0	0	0	-	-	-
+M	rootNode	20	25	0	0	hkxNode	-	-
+M	selectionSets	26	20	0	0	hkxNodeSelectionSet	-	-
+M	cameras	26	20	0	0	hkxCamera	-	-
+M	lights	26	20	0	0	hkxLight	-	-
+M	meshes	26	20	0	0	hkxMesh	-	-
+M	materials	26	20	0	0	hkxMaterial	-	-
+M	inplaceTextures	26	20	0	0	hkxTextureInplace	-	-
+M	externalTextures	26	20	0	0	hkxTextureFile	-	-
+M	skinBindings	26	20	0	0	hkxSkinBinding	-	-
+M	appliedTransform	14	0	0	0	-	-	-
+C	hkxSparselyAnimatedInt	-	0	0	0	-
+M	ints	26	7	0	0	-	-	-
+M	times	26	11	0	0	-	-	-
+C	hkxSparselyAnimatedEnum	hkxSparselyAnimatedInt	0	0	0	-
+M	type	20	25	0	0	hkClassEnum	-	-
+C	hkxTextureFile	-	0	0	0	-
+M	filename	29	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+M	originalFilename	29	0	0	0	-	-	-
+C	hkxTriangleSelectionChannel	-	0	0	0	-
+M	selectedTriangles	26	7	0	0	-	-	-
+C	hkxVertexSelectionChannel	-	0	0	0	-
+M	selectedVertices	26	7	0	0	-	-	-
+C	hkpCapsuleShape	hkpConvexShape	0	0	0	-
+E	RayHitType	0=HIT_CAP0;1=HIT_CAP1;2=HIT_BODY
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+C	hkpTriangleShape	hkpConvexShape	0	0	0	-
+M	weldingInfo	6	0	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+M	isExtruded	4	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	vertexC	12	0	0	0	-	-	-
+M	extrusion	12	0	0	0	-	-	-
+C	hkpTransformShape	hkpShape	0	0	0	-
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childShapeSize	7	0	0	1024	-	-	-
+M	rotation	13	0	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+S	hkClass	0x38771f8e
+S	hkClassEnum	0x8a3609cf
+S	hkClassEnumItem	0xce6f8a6c
+S	hkClassMember	0xa5240f57
+S	hkMemoryResourceContainer	0x93561016
+S	hkMemoryResourceHandle	0xdce3ca6b
+S	hkRootLevelContainer	0xf598a34e
+S	hkpBoxMotion	0x60d8aea8
+S	hkpBoxShape	0x3444d2d5
+S	hkpConvexTransformShape	0xae3e5017
+S	hkpConvexTranslateShape	0x5ba0a5f7
+S	hkpConvexVerticesConnectivity	0x63d38e9c
+S	hkpConvexVerticesShape	0x44ff20d2
+S	hkpCylinderShape	0x3e463c3a
+S	hkpListShape	0xdae249ef
+S	hkpMoppBvTreeShape	0x90b29d39
+S	hkpMoppCode	0x72ee59f8
+S	hkpPhysicsData	0xc2a461e4
+S	hkpPhysicsSystem	0x1b58f0ef
+S	hkpRigidBody	0xbfc0c463
+S	hkpShapeInfo	0x5a47706c
+S	hkpSimpleMeshShape	0xf2c4b25b
+S	hkpSphereShape	0x0795d9fa
+S	hkpStorageExtendedMeshShape	0x9ab105bc
+S	hkpStorageExtendedMeshShapeMeshSubpartStorage	0x0e0d8c23
+S	hkpStorageExtendedMeshShapeShapeSubpartStorage	0x14d4585e
+S	hkxAnimatedFloat	0x9bb15af4
+S	hkxCamera	0xd5c65fae
+S	hkxIndexBuffer	0x1c8a8c37
+S	hkxMaterial	0xbe6765dd
+S	hkxMesh	0x72e8e849
+S	hkxMeshSection	0x912c8863
+S	hkxNode	0x06af1b5a
+S	hkxNodeSelectionSet	0x158bea87
+S	hkxScene	0x1fb22361
+S	hkxSparselyAnimatedEnum	0x045fc0ef
+S	hkxTextureFile	0x548ff417
+S	hkxTriangleSelectionChannel	0xe50fba23
+S	hkxVertexBuffer	0x8e9b1727
+S	hkxVertexDescription	0xe745584c
+S	hkxVertexSelectionChannel	0x7d0768c4
+V	Havok-7.0.0-r1
+C	hkClassEnumItem	-	0	0	0	-
+M	value	7	0	0	0	-	-	-
+M	name	29	0	0	0	-	-	-
+C	hkCustomAttributesAttribute	-	0	0	0	-
+M	name	29	0	0	0	-	-	-
+M	value	28	0	0	0	-	-	-
+C	hkCustomAttributes	-	0	0	0	-
+M	attributes	26	25	0	0	hkCustomAttributesAttribute	-	-
+C	hkClassEnum	-	0	0	0	-
+E	FlagValues	0=FLAGS_NONE
+M	name	29	0	0	0	-	-	-
+M	items	26	25	0	0	hkClassEnumItem	-	-
+M	attributes	20	25	0	1024	hkCustomAttributes	-	-
+M	flags	31	8	0	0	-	hkClassEnum::FlagValues	-
+C	hkClassMember	-	0	0	0	-
+E	Type	0=TYPE_VOID;1=TYPE_BOOL;2=TYPE_CHAR;3=TYPE_INT8;4=TYPE_UINT8;5=TYPE_INT16;6=TYPE_UINT16;7=TYPE_INT32;8=TYPE_UINT32;9=TYPE_INT64;10=TYPE_UINT64;11=TYPE_REAL;12=TYPE_VECTOR4;13=TYPE_QUATERNION;14=TYPE_MATRIX3;15=TYPE_ROTATION;16=TYPE_QSTRANSFORM;17=TYPE_MATRIX4;18=TYPE_TRANSFORM;19=TYPE_ZERO;20=TYPE_POINTER;21=TYPE_FUNCTIONPOINTER;22=TYPE_ARRAY;23=TYPE_INPLACEARRAY;24=TYPE_ENUM;25=TYPE_STRUCT;26=TYPE_SIMPLEARRAY;27=TYPE_HOMOGENEOUSARRAY;28=TYPE_VARIANT;29=TYPE_CSTRING;30=TYPE_ULONG;31=TYPE_FLAGS;32=TYPE_HALF;33=TYPE_STRINGPTR;34=TYPE_MAX
+E	FlagValues	0=FLAGS_NONE;128=ALIGN_8;256=ALIGN_16;512=NOT_OWNED;1024=SERIALIZE_IGNORED
+E	DeprecatedFlagValues	8=DEPRECATED_SIZE_8;8=DEPRECATED_ENUM_8;16=DEPRECATED_SIZE_16;16=DEPRECATED_ENUM_16;32=DEPRECATED_SIZE_32;32=DEPRECATED_ENUM_32
+M	name	29	0	0	0	-	-	-
+M	class	20	25	0	0	hkClass	-	-
+M	enum	20	25	0	0	hkClassEnum	-	-
+M	type	24	4	0	0	-	hkClassMember::Type	-
+M	subtype	24	4	0	0	-	hkClassMember::Type	-
+M	cArraySize	5	0	0	0	-	-	-
+M	flags	31	6	0	0	-	hkClassMember::FlagValues	-
+M	offset	6	0	0	0	-	-	-
+M	attributes	20	25	0	1024	hkCustomAttributes	-	-
+C	hkClass	-	0	0	0	-
+E	SignatureFlags	1=SIGNATURE_LOCAL
+E	FlagValues	0=FLAGS_NONE;1=FLAGS_NOT_SERIALIZABLE
+M	name	29	0	0	0	-	-	-
+M	parent	20	25	0	0	hkClass	-	-
+M	objectSize	7	0	0	0	-	-	-
+M	numImplementedInterfaces	7	0	0	0	-	-	-
+M	declaredEnums	26	25	0	0	hkClassEnum	-	-
+M	declaredMembers	26	25	0	0	hkClassMember	-	-
+M	defaults	20	0	0	1024	-	-	-
+M	attributes	20	25	0	1024	hkCustomAttributes	-	-
+M	flags	31	8	0	0	-	hkClass::FlagValues	-
+M	describedVersion	7	0	0	0	-	-	-
+C	hkBaseObject	-	1	0	0	-
+C	hkReferencedObject	hkBaseObject	0	0	0	-
+M	memSizeAndFlags	6	0	0	1024	-	-	-
+M	referenceCount	5	0	0	1024	-	-	-
+C	hkResourceBase	hkReferencedObject	0	0	0	-
+E	Type	0=TYPE_RESOURCE;1=TYPE_CONTAINER
+C	hkResourceContainer	hkResourceBase	0	0	0	-
+C	hkMemoryResourceContainer	hkResourceContainer	0	0	1	-
+M	name	33	0	0	0	-	-	-
+M	parent	20	25	0	1024	hkMemoryResourceContainer	-	-
+M	resourceHandles	22	20	0	0	hkMemoryResourceHandle	-	-
+M	children	22	20	0	0	hkMemoryResourceContainer	-	-
+C	hkResourceHandle	hkResourceBase	0	0	0	-
+C	hkMemoryResourceHandleExternalLink	-	0	0	1	-
+M	memberName	33	0	0	0	-	-	-
+M	externalId	33	0	0	0	-	-	-
+C	hkMemoryResourceHandle	hkResourceHandle	0	0	2	-
+M	variant	20	25	0	0	hkReferencedObject	-	-
+M	name	33	0	0	0	-	-	-
+M	references	22	25	0	0	hkMemoryResourceHandleExternalLink	-	-
+C	hkRootLevelContainerNamedVariant	-	0	0	0	-
+M	name	33	0	0	0	-	-	-
+M	className	33	0	0	0	-	-	-
+M	variant	20	25	0	0	hkReferencedObject	-	-
+C	hkRootLevelContainer	-	0	0	0	-
+M	namedVariants	22	25	0	0	hkRootLevelContainerNamedVariant	-	-
+C	hkSweptTransform	-	0	0	0	-
+M	centerOfMass0	12	0	0	0	-	-	-
+M	centerOfMass1	12	0	0	0	-	-	-
+M	rotation0	13	0	0	0	-	-	-
+M	rotation1	13	0	0	0	-	-	-
+M	centerOfMassLocal	12	0	0	0	-	-	-
+C	hkMotionState	-	0	0	0	-
+M	transform	18	0	0	0	-	-	-
+M	sweptTransform	25	0	0	0	hkSweptTransform	-	-
+M	deltaAngle	12	0	0	0	-	-	-
+M	objectRadius	11	0	0	0	-	-	-
+M	linearDamping	11	0	0	0	-	-	-
+M	angularDamping	11	0	0	0	-	-	-
+M	maxLinearVelocity	4	0	0	0	-	-	-
+M	maxAngularVelocity	4	0	0	0	-	-	-
+M	deactivationClass	4	0	0	0	-	-	-
+C	hkpKeyframedRigidMotion	hkpMotion	0	0	0	-
+C	hkpMaxSizeMotion	hkpKeyframedRigidMotion	0	0	0	-
+C	hkpMotion	hkReferencedObject	0	0	3	-
+E	MotionType	0=MOTION_INVALID;1=MOTION_DYNAMIC;2=MOTION_SPHERE_INERTIA;3=MOTION_BOX_INERTIA;4=MOTION_KEYFRAMED;5=MOTION_FIXED;6=MOTION_THIN_BOX_INERTIA;7=MOTION_CHARACTER;8=MOTION_MAX_ID
+M	type	24	4	0	0	-	hkpMotion::MotionType	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	deactivationNumInactiveFrames	6	0	2	0	-	-	-
+M	motionState	25	0	0	0	hkMotionState	-	-
+M	inertiaAndMassInv	12	0	0	0	-	-	-
+M	linearVelocity	12	0	0	0	-	-	-
+M	angularVelocity	12	0	0	0	-	-	-
+M	deactivationRefPosition	12	0	2	0	-	-	-
+M	deactivationRefOrientation	8	0	2	0	-	-	-
+M	savedMotion	20	25	0	0	hkpMaxSizeMotion	-	-
+M	savedQualityTypeIndex	6	0	0	0	-	-	-
+M	gravityFactor	32	0	0	0	-	-	-
+C	hkpBoxMotion	hkpMotion	0	0	0	-
+C	hkpShape	hkReferencedObject	0	0	0	-
+M	userData	30	0	0	0	-	-	-
+M	type	24	8	0	1024	-	-	-
+C	hkpSphereRepShape	hkpShape	0	0	0	-
+C	hkpConvexShape	hkpSphereRepShape	0	0	0	-
+E	WeldResult	0=WELD_RESULT_REJECT_CONTACT_POINT;1=WELD_RESULT_ACCEPT_CONTACT_POINT_MODIFIED;2=WELD_RESULT_ACCEPT_CONTACT_POINT_UNMODIFIED
+M	radius	11	0	0	0	-	-	-
+C	hkpBoxShape	hkpConvexShape	0	0	0	-
+M	halfExtents	12	0	0	0	-	-	-
+C	hkpShapeContainer	-	1	0	0	-
+C	hkpSingleShapeContainer	hkpShapeContainer	0	0	0	-
+M	childShape	20	25	0	0	hkpShape	-	-
+C	hkpConvexTransformShapeBase	hkpConvexShape	0	0	0	-
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childShapeSize	7	0	0	1024	-	-	-
+C	hkpConvexTransformShape	hkpConvexTransformShapeBase	0	0	0	-
+M	transform	18	0	0	0	-	-	-
+C	hkpConvexTranslateShape	hkpConvexTransformShapeBase	0	0	0	-
+M	translation	12	0	0	0	-	-	-
+C	hkpConvexVerticesConnectivity	hkReferencedObject	0	0	0	-
+M	vertexIndices	22	6	0	0	-	-	-
+M	numVerticesPerFace	22	4	0	0	-	-	-
+C	hkpConvexVerticesShapeFourVectors	-	0	0	0	-
+M	x	12	0	0	0	-	-	-
+M	y	12	0	0	0	-	-	-
+M	z	12	0	0	0	-	-	-
+C	hkpCompressedMeshShapeConvexPiece	-	0	0	3	-
+M	offset	12	0	0	0	-	-	-
+M	vertices	22	6	0	0	-	-	-
+M	faceVertices	22	4	0	0	-	-	-
+M	faceOffsets	22	6	0	0	-	-	-
+M	reference	6	0	0	0	-	-	-
+M	transformIndex	6	0	0	0	-	-	-
+C	hkpConvexVerticesShape	hkpConvexShape	0	0	2	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	rotatedVertices	22	25	0	0	hkpConvexVerticesShapeFourVectors	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	convexPiece	20	25	0	0	hkpCompressedMeshShapeConvexPiece	-	-
+M	planeEquations	22	12	0	0	-	-	-
+M	connectivity	20	25	0	0	hkpConvexVerticesConnectivity	-	-
+C	hkpCylinderShape	hkpConvexShape	0	0	0	-
+E	VertexIdEncoding	7=VERTEX_ID_ENCODING_IS_BASE_A_SHIFT;6=VERTEX_ID_ENCODING_SIN_SIGN_SHIFT;5=VERTEX_ID_ENCODING_COS_SIGN_SHIFT;4=VERTEX_ID_ENCODING_IS_SIN_LESSER_SHIFT;15=VERTEX_ID_ENCODING_VALUE_MASK
+M	cylRadius	11	0	0	0	-	-	-
+M	cylBaseRadiusFactorForHeightFieldCollisions	11	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	perpendicular1	12	0	0	0	-	-	-
+M	perpendicular2	12	0	0	0	-	-	-
+C	hkpShapeCollection	hkpShape	1	0	0	-
+E	CollectionType	0=COLLECTION_LIST;1=COLLECTION_EXTENDED_MESH;2=COLLECTION_TRISAMPLED_HEIGHTFIELD;3=COLLECTION_USER;4=COLLECTION_SIMPLE_MESH;5=COLLECTION_MESH_SHAPE;6=COLLECTION_COMPRESSED_MESH;7=COLLECTION_MAX
+M	disableWelding	1	0	0	0	-	-	-
+M	collectionType	24	4	0	0	-	hkpShapeCollection::CollectionType	-
+C	hkpListShapeChildInfo	-	0	0	0	-
+M	shape	20	25	0	256	hkpShape	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+M	shapeSize	7	0	0	1024	-	-	-
+M	numChildShapes	7	0	0	1024	-	-	-
+C	hkpListShape	hkpShapeCollection	0	0	0	-
+E	ListShapeFlags	0=ALL_FLAGS_CLEAR;1=DISABLE_SPU_CACHE_FOR_LIST_CHILD_INFO
+M	childInfo	22	25	0	0	hkpListShapeChildInfo	-	-
+M	flags	6	0	0	0	-	-	-
+M	numDisabledChildren	6	0	0	0	-	-	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	enabledChildren	8	0	8	0	-	-	-
+C	hkpBvTreeShape	hkpShape	0	0	0	-
+E	BvTreeType	0=BVTREE_MOPP;1=BVTREE_TRISAMPLED_HEIGHTFIELD;2=BVTREE_USER;3=BVTREE_MAX
+M	bvTreeType	24	4	0	0	-	hkpBvTreeShape::BvTreeType	-
+C	hkpMoppCodeCodeInfo	-	0	0	0	-
+M	offset	12	0	0	0	-	-	-
+C	hkpMoppCode	hkReferencedObject	0	0	0	-
+E	BuildType	0=BUILT_WITH_CHUNK_SUBDIVISION;1=BUILT_WITHOUT_CHUNK_SUBDIVISION
+M	info	25	0	0	0	hkpMoppCodeCodeInfo	-	-
+M	data	22	4	0	0	-	-	-
+M	buildType	24	3	0	0	-	hkpMoppCode::BuildType	-
+C	hkMoppBvTreeShapeBase	hkpBvTreeShape	0	0	0	-
+M	code	20	25	0	0	hkpMoppCode	-	-
+M	moppData	20	0	0	1024	-	-	-
+M	moppDataSize	8	0	0	1024	-	-	-
+M	codeInfoCopy	12	0	0	1024	-	-	-
+C	hkpMoppBvTreeShape	hkMoppBvTreeShapeBase	0	0	0	-
+M	child	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childSize	7	0	0	1024	-	-	-
+C	hkAabb	-	0	0	0	-
+M	min	12	0	0	0	-	-	-
+M	max	12	0	0	0	-	-	-
+C	hkpCollisionFilter	hkReferencedObject	4	0	0	-
+E	hkpFilterType	0=HK_FILTER_UNKNOWN;1=HK_FILTER_NULL;2=HK_FILTER_GROUP;3=HK_FILTER_LIST;4=HK_FILTER_CUSTOM;5=HK_FILTER_PAIR;6=HK_FILTER_CONSTRAINT
+M	prepad	8	0	2	0	-	-	-
+M	type	24	8	0	0	-	hkpCollisionFilter::hkpFilterType	-
+M	postpad	8	0	3	0	-	-	-
+C	hkpConvexListFilter	hkReferencedObject	0	0	0	-
+E	ConvexListCollisionType	0=TREAT_CONVEX_LIST_AS_NORMAL;1=TREAT_CONVEX_LIST_AS_LIST;2=TREAT_CONVEX_LIST_AS_CONVEX
+C	hkWorldMemoryAvailableWatchDog	hkReferencedObject	0	0	1	-
+C	hkpWorldCinfo	hkReferencedObject	0	0	6	-
+E	SolverType	0=SOLVER_TYPE_INVALID;1=SOLVER_TYPE_2ITERS_SOFT;2=SOLVER_TYPE_2ITERS_MEDIUM;3=SOLVER_TYPE_2ITERS_HARD;4=SOLVER_TYPE_4ITERS_SOFT;5=SOLVER_TYPE_4ITERS_MEDIUM;6=SOLVER_TYPE_4ITERS_HARD;7=SOLVER_TYPE_8ITERS_SOFT;8=SOLVER_TYPE_8ITERS_MEDIUM;9=SOLVER_TYPE_8ITERS_HARD;10=SOLVER_TYPE_MAX_ID
+E	SimulationType	0=SIMULATION_TYPE_INVALID;1=SIMULATION_TYPE_DISCRETE;2=SIMULATION_TYPE_CONTINUOUS;3=SIMULATION_TYPE_MULTITHREADED
+E	ContactPointGeneration	0=CONTACT_POINT_ACCEPT_ALWAYS;1=CONTACT_POINT_REJECT_DUBIOUS;2=CONTACT_POINT_REJECT_MANY
+E	BroadPhaseBorderBehaviour	0=BROADPHASE_BORDER_ASSERT;1=BROADPHASE_BORDER_FIX_ENTITY;2=BROADPHASE_BORDER_REMOVE_ENTITY;3=BROADPHASE_BORDER_DO_NOTHING
+E	TreeUpdateType	0=REBUILD_ACTIVE;1=REBUILD_ALL
+M	gravity	12	0	0	0	-	-	-
+M	broadPhaseQuerySize	7	0	0	0	-	-	-
+M	contactRestingVelocity	11	0	0	0	-	-	-
+M	broadPhaseBorderBehaviour	24	3	0	0	-	hkpWorldCinfo::BroadPhaseBorderBehaviour	-
+M	mtPostponeAndSortBroadPhaseBorderCallbacks	1	0	0	0	-	-	-
+M	broadPhaseWorldAabb	25	0	0	0	hkAabb	-	-
+M	useKdTree	1	0	0	0	-	-	-
+M	useMultipleTree	1	0	0	0	-	-	-
+M	treeUpdateType	24	3	0	0	-	hkpWorldCinfo::TreeUpdateType	-
+M	autoUpdateKdTree	1	0	0	0	-	-	-
+M	collisionTolerance	11	0	0	0	-	-	-
+M	collisionFilter	20	25	0	0	hkpCollisionFilter	-	-
+M	convexListFilter	20	25	0	0	hkpConvexListFilter	-	-
+M	expectedMaxLinearVelocity	11	0	0	0	-	-	-
+M	sizeOfToiEventQueue	7	0	0	0	-	-	-
+M	expectedMinPsiDeltaTime	11	0	0	0	-	-	-
+M	memoryWatchDog	20	25	0	0	hkWorldMemoryAvailableWatchDog	-	-
+M	broadPhaseNumMarkers	7	0	0	0	-	-	-
+M	contactPointGeneration	24	3	0	0	-	hkpWorldCinfo::ContactPointGeneration	-
+M	allowToSkipConfirmedCallbacks	1	0	0	0	-	-	-
+M	solverTau	11	0	0	0	-	-	-
+M	solverDamp	11	0	0	0	-	-	-
+M	solverIterations	7	0	0	0	-	-	-
+M	solverMicrosteps	7	0	0	0	-	-	-
+M	forceCoherentConstraintOrderingInSolver	1	0	0	0	-	-	-
+M	snapCollisionToConvexEdgeThreshold	11	0	0	0	-	-	-
+M	snapCollisionToConcaveEdgeThreshold	11	0	0	0	-	-	-
+M	enableToiWeldRejection	1	0	0	0	-	-	-
+M	enableDeprecatedWelding	1	0	0	0	-	-	-
+M	iterativeLinearCastEarlyOutDistance	11	0	0	0	-	-	-
+M	iterativeLinearCastMaxIterations	7	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag0	4	0	0	0	-	-	-
+M	deactivationNumInactiveFramesSelectFlag1	4	0	0	0	-	-	-
+M	deactivationIntegrateCounter	4	0	0	0	-	-	-
+M	shouldActivateOnRigidBodyTransformChange	1	0	0	0	-	-	-
+M	deactivationReferenceDistance	11	0	0	0	-	-	-
+M	toiCollisionResponseRotateNormal	11	0	0	0	-	-	-
+M	maxSectorsPerCollideTask	7	0	0	0	-	-	-
+M	processToisMultithreaded	1	0	0	0	-	-	-
+M	maxEntriesPerToiCollideTask	7	0	0	0	-	-	-
+M	maxNumToiCollisionPairsSinglethreaded	7	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationSimplifiedToi	11	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationToi	11	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationToiHigher	11	0	0	0	-	-	-
+M	numToisTillAllowedPenetrationToiForced	11	0	0	0	-	-	-
+M	enableDeactivation	1	0	0	0	-	-	-
+M	simulationType	24	3	0	0	-	hkpWorldCinfo::SimulationType	-
+M	enableSimulationIslands	1	0	0	0	-	-	-
+M	minDesiredIslandSize	8	0	0	0	-	-	-
+M	processActionsInSingleThread	1	0	0	0	-	-	-
+M	frameMarkerPsiSnap	11	0	0	0	-	-	-
+M	fireCollisionCallbacks	1	0	0	0	-	-	-
+C	hkpPhysicsData	hkReferencedObject	0	0	0	-
+M	worldCinfo	20	25	0	0	hkpWorldCinfo	-	-
+M	systems	22	20	0	0	hkpPhysicsSystem	-	-
+C	hkpPhysicsSystem	hkReferencedObject	0	0	0	-
+M	rigidBodies	22	20	0	0	hkpRigidBody	-	-
+M	constraints	22	20	0	0	hkpConstraintInstance	-	-
+M	actions	22	20	0	0	hkpAction	-	-
+M	phantoms	22	20	0	0	hkpPhantom	-	-
+M	name	33	0	0	0	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	active	1	0	0	0	-	-	-
+C	hkpCdBody	-	0	0	1	-
+M	shape	20	25	0	0	hkpShape	-	-
+M	shapeKey	8	0	0	0	-	-	-
+M	motion	20	0	0	1024	-	-	-
+M	parent	20	25	0	1024	hkpCdBody	-	-
+C	hkpBroadPhaseHandle	-	0	0	0	-
+M	id	8	0	0	1024	-	-	-
+C	hkpTypedBroadPhaseHandle	hkpBroadPhaseHandle	0	0	0	-
+M	type	3	0	0	0	-	-	-
+M	ownerOffset	3	0	0	1024	-	-	-
+M	objectQualityType	3	0	0	0	-	-	-
+M	collisionFilterInfo	8	0	0	0	-	-	-
+C	hkpCollidableBoundingVolumeData	-	0	0	0	-
+M	min	8	0	3	0	-	-	-
+M	expansionMin	4	0	3	0	-	-	-
+M	expansionShift	4	0	0	0	-	-	-
+M	max	8	0	3	0	-	-	-
+M	expansionMax	4	0	3	0	-	-	-
+M	padding	4	0	0	0	-	-	-
+M	numChildShapeAabbs	6	0	0	1024	-	-	-
+M	capacityChildShapeAabbs	6	0	0	1024	-	-	-
+M	childShapeAabbs	20	0	0	1024	-	-	-
+M	childShapeKeys	20	0	0	1024	-	-	-
+C	hkpCollidable	hkpCdBody	0	0	0	-
+E	ForceCollideOntoPpuReasons	1=FORCE_PPU_USER_REQUEST;2=FORCE_PPU_SHAPE_REQUEST;4=FORCE_PPU_MODIFIER_REQUEST
+M	ownerOffset	3	0	0	1024	-	-	-
+M	forceCollideOntoPpu	4	0	0	0	-	-	-
+M	shapeSizeOnSpu	6	0	0	1024	-	-	-
+M	broadPhaseHandle	25	0	0	0	hkpTypedBroadPhaseHandle	-	-
+M	boundingVolumeData	25	0	0	1024	hkpCollidableBoundingVolumeData	-	-
+M	allowedPenetrationDepth	11	0	0	0	-	-	-
+C	hkpLinkedCollidable	hkpCollidable	0	0	0	-
+M	collisionEntries	22	0	0	1024	-	-	-
+C	hkMultiThreadCheck	-	0	0	0	-
+E	AccessType	0=HK_ACCESS_IGNORE;1=HK_ACCESS_RO;2=HK_ACCESS_RW
+E	ReadMode	0=THIS_OBJECT_ONLY;1=RECURSIVE
+M	threadId	8	0	0	1024	-	-	-
+M	markCount	5	0	0	1024	-	-	-
+M	markBitStack	6	0	0	1024	-	-	-
+C	hkpPropertyValue	-	0	0	0	-
+M	data	10	0	0	0	-	-	-
+C	hkpProperty	-	0	0	0	-
+M	key	8	0	0	0	-	-	-
+M	alignmentPadding	8	0	0	0	-	-	-
+M	value	25	0	0	0	hkpPropertyValue	-	-
+C	hkpWorldObject	hkReferencedObject	0	0	0	-
+E	MtChecks	0=MULTI_THREADING_CHECKS_ENABLE;1=MULTI_THREADING_CHECKS_IGNORE
+E	BroadPhaseType	0=BROAD_PHASE_INVALID;1=BROAD_PHASE_ENTITY;2=BROAD_PHASE_PHANTOM;3=BROAD_PHASE_BORDER;4=BROAD_PHASE_MAX_ID
+M	world	20	0	0	1024	-	-	-
+M	userData	30	0	0	0	-	-	-
+M	collidable	25	0	0	0	hkpLinkedCollidable	-	-
+M	multiThreadCheck	25	0	0	0	hkMultiThreadCheck	-	-
+M	name	33	0	0	0	-	-	-
+M	properties	22	25	0	0	hkpProperty	-	-
+M	aiData	20	0	0	1024	-	-	-
+M	treeData	20	0	0	1024	-	-	-
+C	hkpMaterial	-	0	0	0	-
+E	ResponseType	0=RESPONSE_INVALID;1=RESPONSE_SIMPLE_CONTACT;2=RESPONSE_REPORTING;3=RESPONSE_NONE;4=RESPONSE_MAX_ID
+M	responseType	24	3	0	0	-	hkpMaterial::ResponseType	-
+M	friction	11	0	0	0	-	-	-
+M	restitution	11	0	0	0	-	-	-
+C	hkpEntitySmallArraySerializeOverrideType	-	0	0	1	-
+M	data	20	0	0	1024	-	-	-
+M	size	6	0	0	0	-	-	-
+M	capacityAndFlags	6	0	0	0	-	-	-
+C	hkpEntitySpuCollisionCallback	-	0	0	0	-
+M	util	20	0	0	1024	-	-	-
+M	capacity	6	0	0	1024	-	-	-
+M	eventFilter	4	0	0	0	-	-	-
+M	userFilter	4	0	0	0	-	-	-
+C	hkLocalFrame	hkReferencedObject	0	0	0	-
+C	hkpEntityExtendedListeners	-	0	0	0	-
+M	activationListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	entityListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+C	hkpEntity	hkpWorldObject	0	0	2	-
+E	SpuCollisionCallbackEventFilter	0=SPU_SEND_NONE;1=SPU_SEND_CONTACT_POINT_ADDED;2=SPU_SEND_CONTACT_POINT_PROCESS;4=SPU_SEND_CONTACT_POINT_REMOVED;3=SPU_SEND_CONTACT_POINT_ADDED_OR_PROCESS
+M	material	25	0	0	0	hkpMaterial	-	-
+M	limitContactImpulseUtil	20	0	0	1024	-	-	-
+M	damageMultiplier	11	0	0	0	-	-	-
+M	breakableBody	20	0	0	1024	-	-	-
+M	solverData	8	0	0	1024	-	-	-
+M	storageIndex	6	0	0	0	-	-	-
+M	contactPointCallbackDelay	6	0	0	0	-	-	-
+M	constraintsMaster	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	constraintsSlave	22	20	0	1536	hkpConstraintInstance	-	-
+M	constraintRuntime	22	4	0	1024	-	-	-
+M	simulationIsland	20	0	0	1024	-	-	-
+M	autoRemoveLevel	3	0	0	0	-	-	-
+M	numShapeKeysInContactPointProperties	4	0	0	0	-	-	-
+M	responseModifierFlags	4	0	0	0	-	-	-
+M	uid	8	0	0	0	-	-	-
+M	spuCollisionCallback	25	0	0	0	hkpEntitySpuCollisionCallback	-	-
+M	motion	25	0	0	0	hkpMaxSizeMotion	-	-
+M	contactListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	actions	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	-
+M	localFrame	20	25	0	0	hkLocalFrame	-	-
+M	extendedListeners	20	25	0	1024	hkpEntityExtendedListeners	-	-
+C	hkpRigidBody	hkpEntity	0	0	0	-
+C	hkpShapeInfo	hkReferencedObject	0	0	0	-
+M	shape	20	25	0	0	hkpShape	-	-
+M	isHierarchicalCompound	1	0	0	0	-	-	-
+M	hkdShapesCollected	1	0	0	0	-	-	-
+M	childShapeNames	22	33	0	0	-	-	-
+M	childTransforms	22	18	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkpSimpleMeshShapeTriangle	-	0	0	0	-
+M	a	7	0	0	0	-	-	-
+M	b	7	0	0	0	-	-	-
+M	c	7	0	0	0	-	-	-
+M	weldingInfo	6	0	0	0	-	-	-
+C	hkpWeldingUtility	-	0	0	0	-
+E	WeldingType	0=WELDING_TYPE_ANTICLOCKWISE;4=WELDING_TYPE_CLOCKWISE;5=WELDING_TYPE_TWO_SIDED;6=WELDING_TYPE_NONE
+E	SectorType	1=ACCEPT_0;0=SNAP_0;2=REJECT;4=SNAP_1;3=ACCEPT_1
+E	NumAngles	31=NUM_ANGLES
+C	hkpSimpleMeshShape	hkpShapeCollection	0	0	0	-
+M	vertices	22	12	0	0	-	-	-
+M	triangles	22	25	0	0	hkpSimpleMeshShapeTriangle	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	radius	11	0	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+C	hkpSphereShape	hkpConvexShape	0	0	0	-
+M	pad16	8	0	3	1024	-	-	-
+C	hkpExtendedMeshShapeSubpart	-	0	0	0	-
+M	type	24	3	0	0	-	hkpExtendedMeshShape::SubpartType	-
+M	materialIndexStridingType	24	3	0	0	-	hkpExtendedMeshShape::MaterialIndexStridingType	-
+M	materialStriding	5	0	0	0	-	-	-
+M	materialIndexBase	20	0	0	1024	-	-	-
+M	materialIndexStriding	6	0	0	0	-	-	-
+M	numMaterials	6	0	0	0	-	-	-
+M	materialBase	20	0	0	1024	-	-	-
+M	materialClass	20	0	0	1024	-	-	-
+C	hkpExtendedMeshShapeTrianglesSubpart	hkpExtendedMeshShapeSubpart	0	0	2	-
+M	numTriangleShapes	7	0	0	0	-	-	-
+M	vertexBase	20	0	0	1024	-	-	-
+M	vertexStriding	7	0	0	0	-	-	-
+M	numVertices	7	0	0	0	-	-	-
+M	extrusion	12	0	0	0	-	-	-
+M	indexBase	20	0	0	1024	-	-	-
+M	indexStriding	7	0	0	0	-	-	-
+M	stridingType	24	3	0	0	-	hkpExtendedMeshShape::IndexStridingType	-
+M	flipAlternateTriangles	3	0	0	0	-	-	-
+M	triangleOffset	7	0	0	0	-	-	-
+M	userData	30	0	0	0	-	-	-
+C	hkpExtendedMeshShapeShapesSubpart	hkpExtendedMeshShapeSubpart	0	0	1	-
+M	childShapes	22	20	0	0	hkpConvexShape	-	-
+M	rotation	13	0	0	0	-	-	-
+M	translation	12	0	0	0	-	-	-
+C	hkpExtendedMeshShape	hkpShapeCollection	0	0	2	-
+E	IndexStridingType	0=INDICES_INVALID;1=INDICES_INT8;2=INDICES_INT16;3=INDICES_INT32;4=INDICES_MAX_ID
+E	MaterialIndexStridingType	0=MATERIAL_INDICES_INVALID;1=MATERIAL_INDICES_INT8;2=MATERIAL_INDICES_INT16;3=MATERIAL_INDICES_MAX_ID
+E	SubpartType	0=SUBPART_TRIANGLES;1=SUBPART_SHAPE
+M	embeddedTrianglesSubpart	25	0	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	-
+M	scaling	12	0	0	0	-	-	-
+M	aabbHalfExtents	12	0	0	0	-	-	-
+M	aabbCenter	12	0	0	0	-	-	-
+M	numBitsForSubpartIndex	7	0	0	0	-	-	-
+M	trianglesSubparts	22	25	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	-
+M	shapesSubparts	22	25	0	0	hkpExtendedMeshShapeShapesSubpart	-	-
+M	weldingInfo	22	6	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+M	defaultCollisionFilterInfo	8	0	0	0	-	-	-
+M	cachedNumChildShapes	7	0	0	0	-	-	-
+M	triangleRadius	11	0	0	0	-	-	-
+M	padding	7	0	2	1024	-	-	-
+C	hkpStorageExtendedMeshShape	hkpExtendedMeshShape	0	0	0	-
+M	meshstorage	22	20	0	0	hkpStorageExtendedMeshShapeMeshSubpartStorage	-	-
+M	shapestorage	22	20	0	0	hkpStorageExtendedMeshShapeShapeSubpartStorage	-	-
+C	hkpMeshMaterial	-	0	0	0	-
+M	filterInfo	8	0	0	0	-	-	-
+C	hkpStorageExtendedMeshShapeMaterial	hkpMeshMaterial	0	0	1	-
+M	restitution	32	0	0	0	-	-	-
+M	friction	32	0	0	0	-	-	-
+M	userData	30	0	0	0	-	-	-
+C	hkpNamedMeshMaterial	hkpMeshMaterial	0	0	0	-
+M	name	33	0	0	0	-	-	-
+C	hkpStorageExtendedMeshShapeMeshSubpartStorage	hkReferencedObject	0	0	3	-
+M	vertices	22	12	0	0	-	-	-
+M	indices8	22	4	0	0	-	-	-
+M	indices16	22	6	0	0	-	-	-
+M	indices32	22	8	0	0	-	-	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	25	0	0	hkpStorageExtendedMeshShapeMaterial	-	-
+M	namedMaterials	22	25	0	0	hkpNamedMeshMaterial	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+C	hkpStorageExtendedMeshShapeShapeSubpartStorage	hkReferencedObject	0	0	2	-
+M	materialIndices	22	4	0	0	-	-	-
+M	materials	22	25	0	0	hkpStorageExtendedMeshShapeMaterial	-	-
+M	materialIndices16	22	6	0	0	-	-	-
+C	hkpTransformShape	hkpShape	0	0	0	-
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	-
+M	childShapeSize	7	0	0	1024	-	-	-
+M	rotation	13	0	0	0	-	-	-
+M	transform	18	0	0	0	-	-	-
+C	hkxAttribute	-	0	0	0	-
+E	Hint	0=HINT_NONE;1=HINT_IGNORE;2=HINT_TRANSFORM;4=HINT_SCALE;6=HINT_TRANSFORM_AND_SCALE;8=HINT_FLIP
+M	name	33	0	0	0	-	-	-
+M	value	20	25	0	0	hkReferencedObject	-	-
+C	hkxAnimatedFloat	hkReferencedObject	0	0	1	-
+M	floats	22	11	0	0	-	-	-
+M	hint	24	4	0	0	-	hkxAttribute::Hint	-
+C	hkxCamera	hkReferencedObject	0	0	1	-
+M	from	12	0	0	0	-	-	-
+M	focus	12	0	0	0	-	-	-
+M	up	12	0	0	0	-	-	-
+M	fov	11	0	0	0	-	-	-
+M	far	11	0	0	0	-	-	-
+M	near	11	0	0	0	-	-	-
+M	leftHanded	1	0	0	0	-	-	-
+C	hkxEnumItem	-	0	0	0	-
+M	value	7	0	0	0	-	-	-
+M	name	33	0	0	0	-	-	-
+C	hkxEnum	hkReferencedObject	0	0	0	-
+M	items	22	25	0	0	hkxEnumItem	-	-
+C	hkxEnvironmentVariable	-	0	0	0	-
+M	name	33	0	0	0	-	-	-
+M	value	33	0	0	0	-	-	-
+C	hkxEnvironment	hkReferencedObject	0	0	1	-
+M	variables	22	25	0	0	hkxEnvironmentVariable	-	-
+C	hkxIndexBuffer	hkReferencedObject	0	0	1	-
+E	IndexType	0=INDEX_TYPE_INVALID;1=INDEX_TYPE_TRI_LIST;2=INDEX_TYPE_TRI_STRIP;3=INDEX_TYPE_TRI_FAN;4=INDEX_TYPE_MAX_ID
+M	indexType	24	3	0	0	-	hkxIndexBuffer::IndexType	-
+M	indices16	22	6	0	0	-	-	-
+M	indices32	22	8	0	0	-	-	-
+M	vertexBaseOffset	8	0	0	0	-	-	-
+M	length	8	0	0	0	-	-	-
+C	hkxAttributeGroup	-	0	0	0	-
+M	name	33	0	0	0	-	-	-
+M	attributes	22	25	0	0	hkxAttribute	-	-
+C	hkxAttributeHolder	hkReferencedObject	0	0	1	-
+M	attributeGroups	22	25	0	0	hkxAttributeGroup	-	-
+C	hkxMaterialTextureStage	-	0	0	0	-
+M	texture	20	25	0	0	hkReferencedObject	-	-
+M	usageHint	24	7	0	0	-	hkxMaterial::TextureType	-
+M	tcoordChannel	7	0	0	0	-	-	-
+C	hkxMaterial	hkxAttributeHolder	0	0	0	-
+E	TextureType	0=TEX_UNKNOWN;1=TEX_DIFFUSE;2=TEX_REFLECTION;3=TEX_BUMP;4=TEX_NORMAL;5=TEX_DISPLACEMENT;6=TEX_SPECULAR;7=TEX_SPECULARANDGLOSS;8=TEX_OPACITY;9=TEX_EMISSIVE;10=TEX_REFRACTION;11=TEX_GLOSS;12=TEX_NOTEXPORTED
+M	name	33	0	0	0	-	-	-
+M	stages	22	25	0	0	hkxMaterialTextureStage	-	-
+M	diffuseColor	12	0	0	0	-	-	-
+M	ambientColor	12	0	0	0	-	-	-
+M	specularColor	12	0	0	0	-	-	-
+M	emissiveColor	12	0	0	0	-	-	-
+M	subMaterials	22	20	0	0	hkxMaterial	-	-
+M	extraData	20	25	0	0	hkReferencedObject	-	-
+C	hkxMesh	hkReferencedObject	0	0	1	-
+M	sections	22	20	0	0	hkxMeshSection	-	-
+M	userChannelInfos	22	20	0	0	hkxMeshUserChannelInfo	-	-
+C	hkxVertexBufferVertexData	-	0	0	0	-
+M	vectorData	22	12	0	0	-	-	-
+M	floatData	22	11	0	0	-	-	-
+M	uint32Data	22	8	0	0	-	-	-
+M	uint16Data	22	6	0	0	-	-	-
+M	uint8Data	22	4	0	0	-	-	-
+M	numVerts	8	0	0	0	-	-	-
+M	vectorStride	8	0	0	0	-	-	-
+M	floatStride	8	0	0	0	-	-	-
+M	uint32Stride	8	0	0	0	-	-	-
+M	uint16Stride	8	0	0	0	-	-	-
+M	uint8Stride	8	0	0	0	-	-	-
+C	hkxVertexDescriptionElementDecl	-	0	0	1	-
+M	byteOffset	8	0	0	0	-	-	-
+M	type	24	6	0	0	-	hkxVertexDescription::DataType	-
+M	usage	24	6	0	0	-	hkxVertexDescription::DataUsage	-
+M	byteStride	8	0	0	0	-	-	-
+C	hkxVertexDescription	-	0	0	1	-
+E	DataType	0=HKX_DT_NONE;1=HKX_DT_UINT8;2=HKX_DT_INT16;3=HKX_DT_UINT32;4=HKX_DT_FLOAT;5=HKX_DT_FLOAT2;6=HKX_DT_FLOAT3;7=HKX_DT_FLOAT4
+E	DataUsage	0=HKX_DU_NONE;1=HKX_DU_POSITION;2=HKX_DU_COLOR;4=HKX_DU_NORMAL;8=HKX_DU_TANGENT;16=HKX_DU_BINORMAL;32=HKX_DU_TEXCOORD;64=HKX_DU_BLENDWEIGHTS;128=HKX_DU_BLENDINDICES;256=HKX_DU_USERDATA
+M	decls	22	25	0	0	hkxVertexDescriptionElementDecl	-	-
+C	hkxVertexBuffer	hkReferencedObject	0	0	1	-
+M	data	25	0	0	0	hkxVertexBufferVertexData	-	-
+M	desc	25	0	0	0	hkxVertexDescription	-	-
+C	hkxMeshSection	hkReferencedObject	0	0	1	-
+M	vertexBuffer	20	25	0	0	hkxVertexBuffer	-	-
+M	indexBuffers	22	20	0	0	hkxIndexBuffer	-	-
+M	material	20	25	0	0	hkxMaterial	-	-
+M	userChannels	22	20	0	0	hkReferencedObject	-	-
+C	hkxMeshUserChannelInfo	hkxAttributeHolder	0	0	0	-
+M	name	33	0	0	0	-	-	-
+M	className	33	0	0	0	-	-	-
+C	hkxNodeAnnotationData	-	0	0	0	-
+M	time	11	0	0	0	-	-	-
+M	description	33	0	0	0	-	-	-
+C	hkxNode	hkxAttributeHolder	0	0	0	-
+M	name	33	0	0	0	-	-	-
+M	object	20	25	0	0	hkReferencedObject	-	-
+M	keyFrames	22	17	0	0	-	-	-
+M	children	22	20	0	0	hkxNode	-	-
+M	annotations	22	25	0	0	hkxNodeAnnotationData	-	-
+M	userProperties	33	0	0	0	-	-	-
+M	selected	1	0	0	0	-	-	-
+C	hkxNodeSelectionSet	hkxAttributeHolder	0	0	0	-
+M	selectedNodes	22	20	0	0	hkxNode	-	-
+M	name	33	0	0	0	-	-	-
+C	hkxScene	hkReferencedObject	0	0	1	-
+M	modeller	33	0	0	0	-	-	-
+M	asset	33	0	0	0	-	-	-
+M	sceneLength	11	0	0	0	-	-	-
+M	rootNode	20	25	0	0	hkxNode	-	-
+M	selectionSets	22	20	0	0	hkxNodeSelectionSet	-	-
+M	cameras	22	20	0	0	hkxCamera	-	-
+M	lights	22	20	0	0	hkxLight	-	-
+M	meshes	22	20	0	0	hkxMesh	-	-
+M	materials	22	20	0	0	hkxMaterial	-	-
+M	inplaceTextures	22	20	0	0	hkxTextureInplace	-	-
+M	externalTextures	22	20	0	0	hkxTextureFile	-	-
+M	skinBindings	22	20	0	0	hkxSkinBinding	-	-
+M	appliedTransform	14	0	0	0	-	-	-
+C	hkxSkinBinding	hkReferencedObject	0	0	1	-
+M	mesh	20	25	0	0	hkxMesh	-	-
+M	mapping	22	20	0	0	hkxNode	-	-
+M	bindPose	22	17	0	0	-	-	-
+M	initSkinTransform	17	0	0	0	-	-	-
+C	hkxSparselyAnimatedInt	hkReferencedObject	0	0	1	-
+M	ints	22	7	0	0	-	-	-
+M	times	22	11	0	0	-	-	-
+C	hkxSparselyAnimatedEnum	hkxSparselyAnimatedInt	0	0	1	-
+M	enum	20	25	0	0	hkxEnum	-	-
+C	hkxSparselyAnimatedString	hkReferencedObject	0	0	2	-
+M	strings	22	33	0	0	-	-	-
+M	times	22	11	0	0	-	-	-
+C	hkxTextureFile	hkReferencedObject	0	0	1	-
+M	filename	33	0	0	0	-	-	-
+M	name	33	0	0	0	-	-	-
+M	originalFilename	33	0	0	0	-	-	-
+C	hkxVertexIntDataChannel	hkReferencedObject	0	0	1	-
+M	perVertexInts	22	7	0	0	-	-	-
+C	hkpCapsuleShape	hkpConvexShape	0	0	0	-
+E	RayHitType	0=HIT_CAP0;1=HIT_CAP1;2=HIT_BODY
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+C	hkpTriangleShape	hkpConvexShape	0	0	0	-
+M	weldingInfo	6	0	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+M	isExtruded	4	0	0	0	-	-	-
+M	vertexA	12	0	0	0	-	-	-
+M	vertexB	12	0	0	0	-	-	-
+M	vertexC	12	0	0	0	-	-	-
+M	extrusion	12	0	0	0	-	-	-
+C	hkpCompressedMeshShapeBigTriangle	-	0	0	1	-
+M	a	6	0	0	0	-	-	-
+M	b	6	0	0	0	-	-	-
+M	c	6	0	0	0	-	-	-
+M	material	8	0	0	0	-	-	-
+M	weldingInfo	6	0	0	0	-	-	-
+C	hkpCompressedMeshShapeChunk	-	0	0	4	-
+M	offset	12	0	0	0	-	-	-
+M	vertices	22	6	0	0	-	-	-
+M	indices	22	6	0	0	-	-	-
+M	stripLengths	22	6	0	0	-	-	-
+M	weldingInfo	22	6	0	0	-	-	-
+M	materialInfo	8	0	0	0	-	-	-
+M	reference	6	0	0	0	-	-	-
+M	transformIndex	6	0	0	0	-	-	-
+C	hkpCompressedMeshShape	hkpShapeCollection	0	0	8	-
+E	MaterialType	0=MATERIAL_NONE;1=MATERIAL_SINGLE_VALUE_PER_CHUNK;2=MATERIAL_ONE_BYTE_PER_TRIANGLE;3=MATERIAL_TWO_BYTES_PER_TRIANGLE;4=MATERIAL_FOUR_BYTES_PER_TRIANGLE
+M	bitsPerIndex	7	0	0	0	-	-	-
+M	bitsPerWIndex	7	0	0	0	-	-	-
+M	wIndexMask	7	0	0	0	-	-	-
+M	indexMask	7	0	0	0	-	-	-
+M	radius	11	0	0	0	-	-	-
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	-
+M	materialType	24	4	0	0	-	hkpCompressedMeshShape::MaterialType	-
+M	materials	22	8	0	0	-	-	-
+M	materials16	22	6	0	0	-	-	-
+M	materials8	22	4	0	0	-	-	-
+M	transforms	22	18	0	0	-	-	-
+M	bigVertices	22	12	0	0	-	-	-
+M	bigTriangles	22	25	0	0	hkpCompressedMeshShapeBigTriangle	-	-
+M	chunks	22	25	0	0	hkpCompressedMeshShapeChunk	-	-
+M	convexPieces	22	25	0	0	hkpCompressedMeshShapeConvexPiece	-	-
+M	error	11	0	0	0	-	-	-
+M	bounds	25	0	0	0	hkAabb	-	-
+M	meshMaterials	20	0	0	1024	-	-	-
+M	materialStriding	6	0	0	0	-	-	-
+M	numMaterials	6	0	0	0	-	-	-
+M	namedMaterials	22	25	0	0	hkpNamedMeshMaterial	-	-
+S	hkClass	0x14425e51
+S	hkClassEnum	0x8a3609cf
+S	hkClassEnumItem	0xce6f8a6c
+S	hkClassMember	0x4a986551
+S	hkMemoryResourceContainer	0x4762f92a
+S	hkMemoryResourceHandle	0xbffac086
+S	hkRootLevelContainer	0x2772c11e
+S	hkpBoxMotion	0xba54d7ff
+S	hkpBoxShape	0x3444d2d5
+S	hkpConvexTransformShape	0xae3e5017
+S	hkpConvexTranslateShape	0x5ba0a5f7
+S	hkpConvexVerticesConnectivity	0x63d38e9c
+S	hkpConvexVerticesShape	0x95fa3c1d
+S	hkpCylinderShape	0x3e463c3a
+S	hkpListShape	0xa1937cbd
+S	hkpMoppBvTreeShape	0x90b29d39
+S	hkpMoppCode	0x72ee59f8
+S	hkpPhysicsData	0xc2a461e4
+S	hkpPhysicsSystem	0xff724c17
+S	hkpRigidBody	0xd9df2535
+S	hkpShapeInfo	0xea7f1d08
+S	hkpSimpleMeshShape	0x16b3c811
+S	hkpSphereShape	0x0795d9fa
+S	hkpStorageExtendedMeshShape	0x3d52e7d2
+S	hkpStorageExtendedMeshShapeMeshSubpartStorage	0x5aad4de6
+S	hkpStorageExtendedMeshShapeShapeSubpartStorage	0x3f7d804c
+S	hkpTransformShape	0x787ef513
+S	hkxAnimatedFloat	0xce8b2fbd
+S	hkxCamera	0xe3597b02
+S	hkxEnum	0x0c4e1211
+S	hkxEnvironment	0x041e1aa5
+S	hkxIndexBuffer	0xc12c8197
+S	hkxMaterial	0x02a30cda
+S	hkxMesh	0xf2edcc5f
+S	hkxMeshSection	0xe2286cf8
+S	hkxMeshUserChannelInfo	0x270724a5
+S	hkxNode	0x5a218502
+S	hkxNodeSelectionSet	0xd753fc4d
+S	hkxScene	0x5f673ddd
+S	hkxSkinBinding	0x09b9d9a9
+S	hkxSparselyAnimatedEnum	0x68a47b64
+S	hkxSparselyAnimatedString	0x185da6fd
+S	hkxTextureFile	0x1e289259
+S	hkxVertexBuffer	0x20d9d796
+S	hkxVertexIntDataChannel	0x5a50e673
+V	Havok-7.1.0-r1
+C	hkClassEnumItem	-	0	0	0	8
+M	value	7	0	0	0	-	-	0
+M	name	29	0	0	0	-	-	4
+C	hkCustomAttributesAttribute	-	0	0	0	12
+M	name	29	0	0	0	-	-	0
+M	value	28	0	0	0	-	-	4
+C	hkCustomAttributes	-	0	0	0	8
+M	attributes	26	25	0	0	hkCustomAttributesAttribute	-	0
+C	hkClassEnum	-	0	0	0	20
+E	FlagValues	0=FLAGS_NONE
+M	name	29	0	0	0	-	-	0
+M	items	26	25	0	0	hkClassEnumItem	-	4
+M	attributes	20	25	0	1024	hkCustomAttributes	-	12
+M	flags	31	8	0	0	-	hkClassEnum::FlagValues	16
+C	hkClassMember	-	0	0	0	24
+E	Type	0=TYPE_VOID;1=TYPE_BOOL;2=TYPE_CHAR;3=TYPE_INT8;4=TYPE_UINT8;5=TYPE_INT16;6=TYPE_UINT16;7=TYPE_INT32;8=TYPE_UINT32;9=TYPE_INT64;10=TYPE_UINT64;11=TYPE_REAL;12=TYPE_VECTOR4;13=TYPE_QUATERNION;14=TYPE_MATRIX3;15=TYPE_ROTATION;16=TYPE_QSTRANSFORM;17=TYPE_MATRIX4;18=TYPE_TRANSFORM;19=TYPE_ZERO;20=TYPE_POINTER;21=TYPE_FUNCTIONPOINTER;22=TYPE_ARRAY;23=TYPE_INPLACEARRAY;24=TYPE_ENUM;25=TYPE_STRUCT;26=TYPE_SIMPLEARRAY;27=TYPE_HOMOGENEOUSARRAY;28=TYPE_VARIANT;29=TYPE_CSTRING;30=TYPE_ULONG;31=TYPE_FLAGS;32=TYPE_HALF;33=TYPE_STRINGPTR;34=TYPE_MAX
+E	FlagValues	0=FLAGS_NONE;128=ALIGN_8;256=ALIGN_16;512=NOT_OWNED;1024=SERIALIZE_IGNORED
+E	DeprecatedFlagValues	8=DEPRECATED_SIZE_8;8=DEPRECATED_ENUM_8;16=DEPRECATED_SIZE_16;16=DEPRECATED_ENUM_16;32=DEPRECATED_SIZE_32;32=DEPRECATED_ENUM_32
+M	name	29	0	0	0	-	-	0
+M	class	20	25	0	0	hkClass	-	4
+M	enum	20	25	0	0	hkClassEnum	-	8
+M	type	24	4	0	0	-	hkClassMember::Type	12
+M	subtype	24	4	0	0	-	hkClassMember::Type	13
+M	cArraySize	5	0	0	0	-	-	14
+M	flags	31	6	0	0	-	hkClassMember::FlagValues	16
+M	offset	6	0	0	0	-	-	18
+M	attributes	20	25	0	1024	hkCustomAttributes	-	20
+C	hkClass	-	0	0	0	48
+E	SignatureFlags	1=SIGNATURE_LOCAL
+E	FlagValues	0=FLAGS_NONE;1=FLAGS_NOT_SERIALIZABLE
+M	name	29	0	0	0	-	-	0
+M	parent	20	25	0	0	hkClass	-	4
+M	objectSize	7	0	0	0	-	-	8
+M	numImplementedInterfaces	7	0	0	0	-	-	12
+M	declaredEnums	26	25	0	0	hkClassEnum	-	16
+M	declaredMembers	26	25	0	0	hkClassMember	-	24
+M	defaults	20	0	0	1024	-	-	32
+M	attributes	20	25	0	1024	hkCustomAttributes	-	36
+M	flags	31	8	0	0	-	hkClass::FlagValues	40
+M	describedVersion	7	0	0	0	-	-	44
+C	hkBaseObject	-	1	0	0	4
+C	hkReferencedObject	hkBaseObject	0	0	0	8
+M	memSizeAndFlags	6	0	0	1024	-	-	4
+M	referenceCount	5	0	0	1024	-	-	6
+C	hkResourceBase	hkReferencedObject	0	0	0	8
+E	Type	0=TYPE_RESOURCE;1=TYPE_CONTAINER
+C	hkResourceContainer	hkResourceBase	0	0	0	8
+C	hkMemoryResourceContainer	hkResourceContainer	0	0	1	40
+M	name	33	0	0	0	-	-	8
+M	parent	20	25	0	1024	hkMemoryResourceContainer	-	12
+M	resourceHandles	22	20	0	0	hkMemoryResourceHandle	-	16
+M	children	22	20	0	0	hkMemoryResourceContainer	-	28
+C	hkResourceHandle	hkResourceBase	0	0	0	8
+C	hkMemoryResourceHandleExternalLink	-	0	0	1	8
+M	memberName	33	0	0	0	-	-	0
+M	externalId	33	0	0	0	-	-	4
+C	hkMemoryResourceHandle	hkResourceHandle	0	0	2	28
+M	variant	20	25	0	0	hkReferencedObject	-	8
+M	name	33	0	0	0	-	-	12
+M	references	22	25	0	0	hkMemoryResourceHandleExternalLink	-	16
+C	hkRootLevelContainerNamedVariant	-	0	0	0	12
+M	name	33	0	0	0	-	-	0
+M	className	33	0	0	0	-	-	4
+M	variant	20	25	0	0	hkReferencedObject	-	8
+C	hkRootLevelContainer	-	0	0	0	12
+M	namedVariants	22	25	0	0	hkRootLevelContainerNamedVariant	-	0
+C	hkSweptTransform	-	0	0	0	80
+M	centerOfMass0	12	0	0	0	-	-	0
+M	centerOfMass1	12	0	0	0	-	-	16
+M	rotation0	13	0	0	0	-	-	32
+M	rotation1	13	0	0	0	-	-	48
+M	centerOfMassLocal	12	0	0	0	-	-	64
+C	hkMotionState	-	0	0	0	176
+M	transform	18	0	0	0	-	-	0
+M	sweptTransform	25	0	0	0	hkSweptTransform	-	64
+M	deltaAngle	12	0	0	0	-	-	144
+M	objectRadius	11	0	0	0	-	-	160
+M	linearDamping	11	0	0	0	-	-	164
+M	angularDamping	11	0	0	0	-	-	168
+M	maxLinearVelocity	4	0	0	0	-	-	172
+M	maxAngularVelocity	4	0	0	0	-	-	173
+M	deactivationClass	4	0	0	0	-	-	174
+C	hkpKeyframedRigidMotion	hkpMotion	0	0	0	288
+C	hkpMaxSizeMotion	hkpKeyframedRigidMotion	0	0	0	288
+C	hkpMotion	hkReferencedObject	0	0	3	288
+E	MotionType	0=MOTION_INVALID;1=MOTION_DYNAMIC;2=MOTION_SPHERE_INERTIA;3=MOTION_BOX_INERTIA;4=MOTION_KEYFRAMED;5=MOTION_FIXED;6=MOTION_THIN_BOX_INERTIA;7=MOTION_CHARACTER;8=MOTION_MAX_ID
+M	type	24	4	0	0	-	hkpMotion::MotionType	8
+M	deactivationIntegrateCounter	4	0	0	0	-	-	9
+M	deactivationNumInactiveFrames	6	0	2	0	-	-	10
+M	motionState	25	0	0	0	hkMotionState	-	16
+M	inertiaAndMassInv	12	0	0	0	-	-	192
+M	linearVelocity	12	0	0	0	-	-	208
+M	angularVelocity	12	0	0	0	-	-	224
+M	deactivationRefPosition	12	0	2	0	-	-	240
+M	deactivationRefOrientation	8	0	2	0	-	-	272
+M	savedMotion	20	25	0	0	hkpMaxSizeMotion	-	280
+M	savedQualityTypeIndex	6	0	0	0	-	-	284
+M	gravityFactor	32	0	0	0	-	-	286
+C	hkpBoxMotion	hkpMotion	0	0	0	288
+C	hkpShape	hkReferencedObject	0	0	0	16
+M	userData	30	0	0	0	-	-	8
+M	type	24	8	0	1024	-	-	12
+C	hkpSphereRepShape	hkpShape	0	0	0	16
+C	hkpConvexShape	hkpSphereRepShape	0	0	0	20
+E	WeldResult	0=WELD_RESULT_REJECT_CONTACT_POINT;1=WELD_RESULT_ACCEPT_CONTACT_POINT_MODIFIED;2=WELD_RESULT_ACCEPT_CONTACT_POINT_UNMODIFIED
+M	radius	11	0	0	0	-	-	16
+C	hkpBoxShape	hkpConvexShape	0	0	0	48
+M	halfExtents	12	0	0	0	-	-	32
+C	hkpShapeContainer	-	1	0	0	4
+C	hkpSingleShapeContainer	hkpShapeContainer	0	0	0	8
+M	childShape	20	25	0	0	hkpShape	-	4
+C	hkpConvexTransformShapeBase	hkpConvexShape	0	0	0	32
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	20
+M	childShapeSize	7	0	0	1024	-	-	28
+C	hkpConvexTransformShape	hkpConvexTransformShapeBase	0	0	0	96
+M	transform	18	0	0	0	-	-	32
+C	hkpConvexTranslateShape	hkpConvexTransformShapeBase	0	0	0	48
+M	translation	12	0	0	0	-	-	32
+C	hkpConvexVerticesConnectivity	hkReferencedObject	0	0	0	32
+M	vertexIndices	22	6	0	0	-	-	8
+M	numVerticesPerFace	22	4	0	0	-	-	20
+C	hkpConvexVerticesShapeFourVectors	-	0	0	0	48
+M	x	12	0	0	0	-	-	0
+M	y	12	0	0	0	-	-	16
+M	z	12	0	0	0	-	-	32
+C	hkpCompressedMeshShapeConvexPiece	-	0	0	3	64
+M	offset	12	0	0	0	-	-	0
+M	vertices	22	6	0	0	-	-	16
+M	faceVertices	22	4	0	0	-	-	28
+M	faceOffsets	22	6	0	0	-	-	40
+M	reference	6	0	0	0	-	-	52
+M	transformIndex	6	0	0	0	-	-	54
+C	hkpConvexVerticesShape	hkpConvexShape	0	0	3	112
+M	aabbHalfExtents	12	0	0	0	-	-	32
+M	aabbCenter	12	0	0	0	-	-	48
+M	rotatedVertices	22	25	0	0	hkpConvexVerticesShapeFourVectors	-	64
+M	numVertices	7	0	0	0	-	-	76
+M	convexPiece	20	25	0	1024	hkpCompressedMeshShapeConvexPiece	-	80
+M	planeEquations	22	12	0	0	-	-	84
+M	connectivity	20	25	0	0	hkpConvexVerticesConnectivity	-	96
+C	hkpCylinderShape	hkpConvexShape	0	0	0	96
+E	VertexIdEncoding	7=VERTEX_ID_ENCODING_IS_BASE_A_SHIFT;6=VERTEX_ID_ENCODING_SIN_SIGN_SHIFT;5=VERTEX_ID_ENCODING_COS_SIGN_SHIFT;4=VERTEX_ID_ENCODING_IS_SIN_LESSER_SHIFT;15=VERTEX_ID_ENCODING_VALUE_MASK
+M	cylRadius	11	0	0	0	-	-	20
+M	cylBaseRadiusFactorForHeightFieldCollisions	11	0	0	0	-	-	24
+M	vertexA	12	0	0	0	-	-	32
+M	vertexB	12	0	0	0	-	-	48
+M	perpendicular1	12	0	0	0	-	-	64
+M	perpendicular2	12	0	0	0	-	-	80
+C	hkpShapeCollection	hkpShape	1	0	0	24
+E	CollectionType	0=COLLECTION_LIST;1=COLLECTION_EXTENDED_MESH;2=COLLECTION_TRISAMPLED_HEIGHTFIELD;3=COLLECTION_USER;4=COLLECTION_SIMPLE_MESH;5=COLLECTION_MESH_SHAPE;6=COLLECTION_COMPRESSED_MESH;7=COLLECTION_MAX
+M	disableWelding	1	0	0	0	-	-	20
+M	collectionType	24	4	0	0	-	hkpShapeCollection::CollectionType	21
+C	hkpListShapeChildInfo	-	0	0	0	16
+M	shape	20	25	0	256	hkpShape	-	0
+M	collisionFilterInfo	8	0	0	0	-	-	4
+M	shapeSize	7	0	0	1024	-	-	8
+M	numChildShapes	7	0	0	1024	-	-	12
+C	hkpListShape	hkpShapeCollection	0	0	0	112
+E	ListShapeFlags	0=ALL_FLAGS_CLEAR;1=DISABLE_SPU_CACHE_FOR_LIST_CHILD_INFO
+M	childInfo	22	25	0	0	hkpListShapeChildInfo	-	24
+M	flags	6	0	0	0	-	-	36
+M	numDisabledChildren	6	0	0	0	-	-	38
+M	aabbHalfExtents	12	0	0	0	-	-	48
+M	aabbCenter	12	0	0	0	-	-	64
+M	enabledChildren	8	0	8	0	-	-	80
+C	hkpBvTreeShape	hkpShape	0	0	0	20
+E	BvTreeType	0=BVTREE_MOPP;1=BVTREE_TRISAMPLED_HEIGHTFIELD;2=BVTREE_USER;3=BVTREE_MAX
+M	bvTreeType	24	4	0	0	-	hkpBvTreeShape::BvTreeType	16
+C	hkpMoppCodeCodeInfo	-	0	0	0	16
+M	offset	12	0	0	0	-	-	0
+C	hkpMoppCode	hkReferencedObject	0	0	0	48
+E	BuildType	0=BUILT_WITH_CHUNK_SUBDIVISION;1=BUILT_WITHOUT_CHUNK_SUBDIVISION;2=BUILD_NOT_SET
+M	info	25	0	0	0	hkpMoppCodeCodeInfo	-	16
+M	data	22	4	0	0	-	-	32
+M	buildType	24	3	0	0	-	hkpMoppCode::BuildType	44
+C	hkMoppBvTreeShapeBase	hkpBvTreeShape	0	0	0	48
+M	code	20	25	0	0	hkpMoppCode	-	20
+M	moppData	20	0	0	1024	-	-	24
+M	moppDataSize	8	0	0	1024	-	-	28
+M	codeInfoCopy	12	0	0	1024	-	-	32
+C	hkpMoppBvTreeShape	hkMoppBvTreeShapeBase	0	0	0	64
+M	child	25	0	0	0	hkpSingleShapeContainer	-	48
+M	childSize	7	0	0	1024	-	-	56
+C	hkAabb	-	0	0	0	32
+M	min	12	0	0	0	-	-	0
+M	max	12	0	0	0	-	-	16
+C	hkpCollisionFilter	hkReferencedObject	4	0	0	48
+E	hkpFilterType	0=HK_FILTER_UNKNOWN;1=HK_FILTER_NULL;2=HK_FILTER_GROUP;3=HK_FILTER_LIST;4=HK_FILTER_CUSTOM;5=HK_FILTER_PAIR;6=HK_FILTER_CONSTRAINT
+M	prepad	8	0	2	0	-	-	24
+M	type	24	8	0	0	-	hkpCollisionFilter::hkpFilterType	32
+M	postpad	8	0	3	0	-	-	36
+C	hkpConvexListFilter	hkReferencedObject	0	0	0	8
+E	ConvexListCollisionType	0=TREAT_CONVEX_LIST_AS_NORMAL;1=TREAT_CONVEX_LIST_AS_LIST;2=TREAT_CONVEX_LIST_AS_CONVEX
+C	hkWorldMemoryAvailableWatchDog	hkReferencedObject	0	0	1	8
+C	hkpWorldCinfo	hkReferencedObject	0	0	8	240
+E	SolverType	0=SOLVER_TYPE_INVALID;1=SOLVER_TYPE_2ITERS_SOFT;2=SOLVER_TYPE_2ITERS_MEDIUM;3=SOLVER_TYPE_2ITERS_HARD;4=SOLVER_TYPE_4ITERS_SOFT;5=SOLVER_TYPE_4ITERS_MEDIUM;6=SOLVER_TYPE_4ITERS_HARD;7=SOLVER_TYPE_8ITERS_SOFT;8=SOLVER_TYPE_8ITERS_MEDIUM;9=SOLVER_TYPE_8ITERS_HARD;10=SOLVER_TYPE_MAX_ID
+E	SimulationType	0=SIMULATION_TYPE_INVALID;1=SIMULATION_TYPE_DISCRETE;2=SIMULATION_TYPE_CONTINUOUS;3=SIMULATION_TYPE_MULTITHREADED
+E	ContactPointGeneration	0=CONTACT_POINT_ACCEPT_ALWAYS;1=CONTACT_POINT_REJECT_DUBIOUS;2=CONTACT_POINT_REJECT_MANY
+E	BroadPhaseBorderBehaviour	0=BROADPHASE_BORDER_ASSERT;1=BROADPHASE_BORDER_FIX_ENTITY;2=BROADPHASE_BORDER_REMOVE_ENTITY;3=BROADPHASE_BORDER_DO_NOTHING
+E	TreeUpdateType	0=REBUILD_ACTIVE;1=REBUILD_ALL
+M	gravity	12	0	0	0	-	-	16
+M	broadPhaseQuerySize	7	0	0	0	-	-	32
+M	contactRestingVelocity	11	0	0	0	-	-	36
+M	broadPhaseBorderBehaviour	24	3	0	0	-	hkpWorldCinfo::BroadPhaseBorderBehaviour	40
+M	mtPostponeAndSortBroadPhaseBorderCallbacks	1	0	0	0	-	-	41
+M	broadPhaseWorldAabb	25	0	0	0	hkAabb	-	48
+M	useKdTree	1	0	0	0	-	-	80
+M	useMultipleTree	1	0	0	0	-	-	81
+M	treeUpdateType	24	3	0	0	-	hkpWorldCinfo::TreeUpdateType	82
+M	autoUpdateKdTree	1	0	0	0	-	-	83
+M	collisionTolerance	11	0	0	0	-	-	84
+M	collisionFilter	20	25	0	0	hkpCollisionFilter	-	88
+M	convexListFilter	20	25	0	0	hkpConvexListFilter	-	92
+M	expectedMaxLinearVelocity	11	0	0	0	-	-	96
+M	sizeOfToiEventQueue	7	0	0	0	-	-	100
+M	expectedMinPsiDeltaTime	11	0	0	0	-	-	104
+M	memoryWatchDog	20	25	0	0	hkWorldMemoryAvailableWatchDog	-	108
+M	broadPhaseNumMarkers	7	0	0	0	-	-	112
+M	contactPointGeneration	24	3	0	0	-	hkpWorldCinfo::ContactPointGeneration	116
+M	allowToSkipConfirmedCallbacks	1	0	0	0	-	-	117
+M	solverTau	11	0	0	0	-	-	120
+M	solverDamp	11	0	0	0	-	-	124
+M	solverIterations	7	0	0	0	-	-	128
+M	solverMicrosteps	7	0	0	0	-	-	132
+M	maxConstraintViolation	11	0	0	0	-	-	136
+M	forceCoherentConstraintOrderingInSolver	1	0	0	0	-	-	140
+M	snapCollisionToConvexEdgeThreshold	11	0	0	0	-	-	144
+M	snapCollisionToConcaveEdgeThreshold	11	0	0	0	-	-	148
+M	enableToiWeldRejection	1	0	0	0	-	-	152
+M	enableDeprecatedWelding	1	0	0	0	-	-	153
+M	iterativeLinearCastEarlyOutDistance	11	0	0	0	-	-	156
+M	iterativeLinearCastMaxIterations	7	0	0	0	-	-	160
+M	deactivationNumInactiveFramesSelectFlag0	4	0	0	0	-	-	164
+M	deactivationNumInactiveFramesSelectFlag1	4	0	0	0	-	-	165
+M	deactivationIntegrateCounter	4	0	0	0	-	-	166
+M	shouldActivateOnRigidBodyTransformChange	1	0	0	0	-	-	167
+M	deactivationReferenceDistance	11	0	0	0	-	-	168
+M	toiCollisionResponseRotateNormal	11	0	0	0	-	-	172
+M	maxSectorsPerCollideTask	7	0	0	0	-	-	176
+M	processToisMultithreaded	1	0	0	0	-	-	180
+M	maxEntriesPerToiCollideTask	7	0	0	0	-	-	184
+M	maxNumToiCollisionPairsSinglethreaded	7	0	0	0	-	-	188
+M	numToisTillAllowedPenetrationSimplifiedToi	11	0	0	0	-	-	192
+M	numToisTillAllowedPenetrationToi	11	0	0	0	-	-	196
+M	numToisTillAllowedPenetrationToiHigher	11	0	0	0	-	-	200
+M	numToisTillAllowedPenetrationToiForced	11	0	0	0	-	-	204
+M	enableDeactivation	1	0	0	0	-	-	208
+M	simulationType	24	3	0	0	-	hkpWorldCinfo::SimulationType	209
+M	enableSimulationIslands	1	0	0	0	-	-	210
+M	minDesiredIslandSize	8	0	0	0	-	-	212
+M	processActionsInSingleThread	1	0	0	0	-	-	216
+M	allowIntegrationOfIslandsWithoutConstraintsInASeparateJob	1	0	0	0	-	-	217
+M	frameMarkerPsiSnap	11	0	0	0	-	-	220
+M	fireCollisionCallbacks	1	0	0	0	-	-	224
+C	hkpPhysicsData	hkReferencedObject	0	0	0	24
+M	worldCinfo	20	25	0	0	hkpWorldCinfo	-	8
+M	systems	22	20	0	0	hkpPhysicsSystem	-	12
+C	hkpPhysicsSystem	hkReferencedObject	0	0	0	68
+M	rigidBodies	22	20	0	0	hkpRigidBody	-	8
+M	constraints	22	20	0	0	hkpConstraintInstance	-	20
+M	actions	22	20	0	0	hkpAction	-	32
+M	phantoms	22	20	0	0	hkpPhantom	-	44
+M	name	33	0	0	0	-	-	56
+M	userData	30	0	0	0	-	-	60
+M	active	1	0	0	0	-	-	64
+C	hkpCdBody	-	0	0	1	16
+M	shape	20	25	0	0	hkpShape	-	0
+M	shapeKey	8	0	0	0	-	-	4
+M	motion	20	0	0	1024	-	-	8
+M	parent	20	25	0	1024	hkpCdBody	-	12
+C	hkpBroadPhaseHandle	-	0	0	0	4
+M	id	8	0	0	1024	-	-	0
+C	hkpTypedBroadPhaseHandle	hkpBroadPhaseHandle	0	0	0	12
+M	type	3	0	0	0	-	-	4
+M	ownerOffset	3	0	0	1024	-	-	5
+M	objectQualityType	3	0	0	0	-	-	6
+M	collisionFilterInfo	8	0	0	0	-	-	8
+C	hkpCollidableBoundingVolumeData	-	0	0	0	44
+M	min	8	0	3	0	-	-	0
+M	expansionMin	4	0	3	0	-	-	12
+M	expansionShift	4	0	0	0	-	-	15
+M	max	8	0	3	0	-	-	16
+M	expansionMax	4	0	3	0	-	-	28
+M	padding	4	0	0	0	-	-	31
+M	numChildShapeAabbs	6	0	0	1024	-	-	32
+M	capacityChildShapeAabbs	6	0	0	1024	-	-	34
+M	childShapeAabbs	20	0	0	1024	-	-	36
+M	childShapeKeys	20	0	0	1024	-	-	40
+C	hkpCollidable	hkpCdBody	0	0	0	80
+E	ForceCollideOntoPpuReasons	1=FORCE_PPU_USER_REQUEST;2=FORCE_PPU_SHAPE_REQUEST;4=FORCE_PPU_MODIFIER_REQUEST
+M	ownerOffset	3	0	0	1024	-	-	16
+M	forceCollideOntoPpu	4	0	0	0	-	-	17
+M	shapeSizeOnSpu	6	0	0	1024	-	-	18
+M	broadPhaseHandle	25	0	0	0	hkpTypedBroadPhaseHandle	-	20
+M	boundingVolumeData	25	0	0	1024	hkpCollidableBoundingVolumeData	-	32
+M	allowedPenetrationDepth	11	0	0	0	-	-	76
+C	hkpLinkedCollidable	hkpCollidable	0	0	0	92
+M	collisionEntries	22	0	0	1024	-	-	80
+C	hkMultiThreadCheck	-	0	0	0	8
+E	AccessType	0=HK_ACCESS_IGNORE;1=HK_ACCESS_RO;2=HK_ACCESS_RW
+E	ReadMode	0=THIS_OBJECT_ONLY;1=RECURSIVE
+M	threadId	8	0	0	1024	-	-	0
+M	markCount	6	0	0	1024	-	-	4
+M	markBitStack	6	0	0	1024	-	-	6
+C	hkpPropertyValue	-	0	0	0	8
+M	data	10	0	0	0	-	-	0
+C	hkpProperty	-	0	0	0	16
+M	key	8	0	0	0	-	-	0
+M	alignmentPadding	8	0	0	0	-	-	4
+M	value	25	0	0	0	hkpPropertyValue	-	8
+C	hkpWorldObject	hkReferencedObject	0	0	0	140
+E	MtChecks	0=MULTI_THREADING_CHECKS_ENABLE;1=MULTI_THREADING_CHECKS_IGNORE
+E	BroadPhaseType	0=BROAD_PHASE_INVALID;1=BROAD_PHASE_ENTITY;2=BROAD_PHASE_PHANTOM;3=BROAD_PHASE_BORDER;4=BROAD_PHASE_MAX_ID
+M	world	20	0	0	1024	-	-	8
+M	userData	30	0	0	0	-	-	12
+M	collidable	25	0	0	0	hkpLinkedCollidable	-	16
+M	multiThreadCheck	25	0	0	0	hkMultiThreadCheck	-	108
+M	name	33	0	0	0	-	-	116
+M	properties	22	25	0	0	hkpProperty	-	120
+M	aiData	20	0	0	1024	-	-	132
+M	treeData	20	0	0	1024	-	-	136
+C	hkpMaterial	-	0	0	0	12
+E	ResponseType	0=RESPONSE_INVALID;1=RESPONSE_SIMPLE_CONTACT;2=RESPONSE_REPORTING;3=RESPONSE_NONE;4=RESPONSE_MAX_ID
+M	responseType	24	3	0	0	-	hkpMaterial::ResponseType	0
+M	friction	11	0	0	0	-	-	4
+M	restitution	11	0	0	0	-	-	8
+C	hkpEntitySmallArraySerializeOverrideType	-	0	0	1	8
+M	data	20	0	0	1024	-	-	0
+M	size	6	0	0	0	-	-	4
+M	capacityAndFlags	6	0	0	0	-	-	6
+C	hkpEntitySpuCollisionCallback	-	0	0	0	8
+M	util	20	0	0	1024	-	-	0
+M	capacity	6	0	0	1024	-	-	4
+M	eventFilter	4	0	0	0	-	-	6
+M	userFilter	4	0	0	0	-	-	7
+C	hkLocalFrame	hkReferencedObject	0	0	0	8
+C	hkpEntityExtendedListeners	-	0	0	0	16
+M	activationListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	0
+M	entityListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	8
+C	hkpEntity	hkpWorldObject	0	0	2	544
+E	SpuCollisionCallbackEventFilter	0=SPU_SEND_NONE;1=SPU_SEND_CONTACT_POINT_ADDED;2=SPU_SEND_CONTACT_POINT_PROCESS;4=SPU_SEND_CONTACT_POINT_REMOVED;3=SPU_SEND_CONTACT_POINT_ADDED_OR_PROCESS
+M	material	25	0	0	0	hkpMaterial	-	140
+M	limitContactImpulseUtil	20	0	0	1024	-	-	152
+M	damageMultiplier	11	0	0	0	-	-	156
+M	breakableBody	20	0	0	1024	-	-	160
+M	solverData	8	0	0	1024	-	-	164
+M	storageIndex	6	0	0	0	-	-	168
+M	contactPointCallbackDelay	6	0	0	0	-	-	170
+M	constraintsMaster	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	172
+M	constraintsSlave	22	20	0	1536	hkpConstraintInstance	-	180
+M	constraintRuntime	22	4	0	1024	-	-	192
+M	simulationIsland	20	0	0	1024	-	-	204
+M	autoRemoveLevel	3	0	0	0	-	-	208
+M	numShapeKeysInContactPointProperties	4	0	0	0	-	-	209
+M	responseModifierFlags	4	0	0	0	-	-	210
+M	uid	8	0	0	0	-	-	212
+M	spuCollisionCallback	25	0	0	0	hkpEntitySpuCollisionCallback	-	216
+M	motion	25	0	0	0	hkpMaxSizeMotion	-	224
+M	contactListeners	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	512
+M	actions	25	0	0	1024	hkpEntitySmallArraySerializeOverrideType	-	520
+M	localFrame	20	25	0	0	hkLocalFrame	-	528
+M	extendedListeners	20	25	0	1024	hkpEntityExtendedListeners	-	532
+C	hkpRigidBody	hkpEntity	0	0	0	544
+C	hkpShapeInfo	hkReferencedObject	0	0	0	112
+M	shape	20	25	0	0	hkpShape	-	8
+M	isHierarchicalCompound	1	0	0	0	-	-	12
+M	hkdShapesCollected	1	0	0	0	-	-	13
+M	childShapeNames	22	33	0	0	-	-	16
+M	childTransforms	22	18	0	0	-	-	28
+M	transform	18	0	0	0	-	-	48
+C	hkpSimpleMeshShapeTriangle	-	0	0	0	16
+M	a	7	0	0	0	-	-	0
+M	b	7	0	0	0	-	-	4
+M	c	7	0	0	0	-	-	8
+M	weldingInfo	6	0	0	0	-	-	12
+C	hkpWeldingUtility	-	0	0	0	1
+E	WeldingType	0=WELDING_TYPE_ANTICLOCKWISE;4=WELDING_TYPE_CLOCKWISE;5=WELDING_TYPE_TWO_SIDED;6=WELDING_TYPE_NONE
+E	SectorType	1=ACCEPT_0;0=SNAP_0;2=REJECT;4=SNAP_1;3=ACCEPT_1
+E	NumAngles	31=NUM_ANGLES
+C	hkpSimpleMeshShape	hkpShapeCollection	0	0	0	68
+M	vertices	22	12	0	0	-	-	24
+M	triangles	22	25	0	0	hkpSimpleMeshShapeTriangle	-	36
+M	materialIndices	22	4	0	0	-	-	48
+M	radius	11	0	0	0	-	-	60
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	64
+C	hkpSphereShape	hkpConvexShape	0	0	0	32
+M	pad16	8	0	3	1024	-	-	20
+C	hkpExtendedMeshShapeSubpart	-	0	0	0	20
+M	type	24	3	0	0	-	hkpExtendedMeshShape::SubpartType	0
+M	materialIndexStridingType	24	3	0	0	-	hkpExtendedMeshShape::MaterialIndexStridingType	1
+M	materialStriding	5	0	0	0	-	-	2
+M	materialIndexBase	20	0	0	1024	-	-	4
+M	materialIndexStriding	6	0	0	0	-	-	8
+M	numMaterials	6	0	0	0	-	-	10
+M	materialBase	20	0	0	1024	-	-	12
+M	materialClass	20	0	0	1024	-	-	16
+C	hkpExtendedMeshShapeTrianglesSubpart	hkpExtendedMeshShapeSubpart	0	0	2	96
+M	numTriangleShapes	7	0	0	0	-	-	20
+M	vertexBase	20	0	0	1024	-	-	24
+M	vertexStriding	7	0	0	0	-	-	28
+M	numVertices	7	0	0	0	-	-	32
+M	extrusion	12	0	0	0	-	-	48
+M	indexBase	20	0	0	1024	-	-	64
+M	indexStriding	7	0	0	0	-	-	68
+M	stridingType	24	3	0	0	-	hkpExtendedMeshShape::IndexStridingType	72
+M	flipAlternateTriangles	3	0	0	0	-	-	73
+M	triangleOffset	7	0	0	0	-	-	76
+M	userData	30	0	0	0	-	-	80
+C	hkpExtendedMeshShapeShapesSubpart	hkpExtendedMeshShapeSubpart	0	0	1	64
+M	childShapes	22	20	0	0	hkpConvexShape	-	20
+M	rotation	13	0	0	0	-	-	32
+M	translation	12	0	0	0	-	-	48
+C	hkpExtendedMeshShape	hkpShapeCollection	0	0	2	240
+E	IndexStridingType	0=INDICES_INVALID;1=INDICES_INT8;2=INDICES_INT16;3=INDICES_INT32;4=INDICES_MAX_ID
+E	MaterialIndexStridingType	0=MATERIAL_INDICES_INVALID;1=MATERIAL_INDICES_INT8;2=MATERIAL_INDICES_INT16;3=MATERIAL_INDICES_MAX_ID
+E	SubpartType	0=SUBPART_TRIANGLES;1=SUBPART_SHAPE
+M	embeddedTrianglesSubpart	25	0	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	32
+M	scaling	12	0	0	0	-	-	128
+M	aabbHalfExtents	12	0	0	0	-	-	144
+M	aabbCenter	12	0	0	0	-	-	160
+M	numBitsForSubpartIndex	7	0	0	0	-	-	176
+M	trianglesSubparts	22	25	0	0	hkpExtendedMeshShapeTrianglesSubpart	-	180
+M	shapesSubparts	22	25	0	0	hkpExtendedMeshShapeShapesSubpart	-	192
+M	weldingInfo	22	6	0	0	-	-	204
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	216
+M	defaultCollisionFilterInfo	8	0	0	0	-	-	220
+M	cachedNumChildShapes	7	0	0	0	-	-	224
+M	triangleRadius	11	0	0	0	-	-	228
+M	padding	7	0	2	1024	-	-	232
+C	hkpStorageExtendedMeshShape	hkpExtendedMeshShape	0	0	0	272
+M	meshstorage	22	20	0	0	hkpStorageExtendedMeshShapeMeshSubpartStorage	-	240
+M	shapestorage	22	20	0	0	hkpStorageExtendedMeshShapeShapeSubpartStorage	-	252
+C	hkpMeshMaterial	-	0	0	0	4
+M	filterInfo	8	0	0	0	-	-	0
+C	hkpStorageExtendedMeshShapeMaterial	hkpMeshMaterial	0	0	1	12
+M	restitution	32	0	0	0	-	-	4
+M	friction	32	0	0	0	-	-	6
+M	userData	30	0	0	0	-	-	8
+C	hkpNamedMeshMaterial	hkpMeshMaterial	0	0	0	8
+M	name	33	0	0	0	-	-	4
+C	hkpStorageExtendedMeshShapeMeshSubpartStorage	hkReferencedObject	0	0	3	104
+M	vertices	22	12	0	0	-	-	8
+M	indices8	22	4	0	0	-	-	20
+M	indices16	22	6	0	0	-	-	32
+M	indices32	22	8	0	0	-	-	44
+M	materialIndices	22	4	0	0	-	-	56
+M	materials	22	25	0	0	hkpStorageExtendedMeshShapeMaterial	-	68
+M	namedMaterials	22	25	0	0	hkpNamedMeshMaterial	-	80
+M	materialIndices16	22	6	0	0	-	-	92
+C	hkpStorageExtendedMeshShapeShapeSubpartStorage	hkReferencedObject	0	0	2	44
+M	materialIndices	22	4	0	0	-	-	8
+M	materials	22	25	0	0	hkpStorageExtendedMeshShapeMaterial	-	20
+M	materialIndices16	22	6	0	0	-	-	32
+C	hkpTransformShape	hkpShape	0	0	0	112
+M	childShape	25	0	0	0	hkpSingleShapeContainer	-	16
+M	childShapeSize	7	0	0	1024	-	-	24
+M	rotation	13	0	0	0	-	-	32
+M	transform	18	0	0	0	-	-	48
+C	hkxAttribute	-	0	0	0	8
+E	Hint	0=HINT_NONE;1=HINT_IGNORE;2=HINT_TRANSFORM;4=HINT_SCALE;6=HINT_TRANSFORM_AND_SCALE;8=HINT_FLIP
+M	name	33	0	0	0	-	-	0
+M	value	20	25	0	0	hkReferencedObject	-	4
+C	hkxAnimatedFloat	hkReferencedObject	0	0	1	24
+M	floats	22	11	0	0	-	-	8
+M	hint	24	4	0	0	-	hkxAttribute::Hint	20
+C	hkxCamera	hkReferencedObject	0	0	1	80
+M	from	12	0	0	0	-	-	16
+M	focus	12	0	0	0	-	-	32
+M	up	12	0	0	0	-	-	48
+M	fov	11	0	0	0	-	-	64
+M	far	11	0	0	0	-	-	68
+M	near	11	0	0	0	-	-	72
+M	leftHanded	1	0	0	0	-	-	76
+C	hkxEnumItem	-	0	0	0	8
+M	value	7	0	0	0	-	-	0
+M	name	33	0	0	0	-	-	4
+C	hkxEnum	hkReferencedObject	0	0	0	20
+M	items	22	25	0	0	hkxEnumItem	-	8
+C	hkxIndexBuffer	hkReferencedObject	0	0	1	44
+E	IndexType	0=INDEX_TYPE_INVALID;1=INDEX_TYPE_TRI_LIST;2=INDEX_TYPE_TRI_STRIP;3=INDEX_TYPE_TRI_FAN;4=INDEX_TYPE_MAX_ID
+M	indexType	24	3	0	0	-	hkxIndexBuffer::IndexType	8
+M	indices16	22	6	0	0	-	-	12
+M	indices32	22	8	0	0	-	-	24
+M	vertexBaseOffset	8	0	0	0	-	-	36
+M	length	8	0	0	0	-	-	40
+C	hkxLight	hkReferencedObject	0	0	1	64
+E	LightType	0=POINT_LIGHT;1=DIRECTIONAL_LIGHT;2=SPOT_LIGHT
+M	type	24	3	0	0	-	hkxLight::LightType	8
+M	position	12	0	0	0	-	-	16
+M	direction	12	0	0	0	-	-	32
+M	color	8	0	0	0	-	-	48
+M	angle	11	0	0	0	-	-	52
+C	hkxAttributeGroup	-	0	0	0	16
+M	name	33	0	0	0	-	-	0
+M	attributes	22	25	0	0	hkxAttribute	-	4
+C	hkxAttributeHolder	hkReferencedObject	0	0	1	20
+M	attributeGroups	22	25	0	0	hkxAttributeGroup	-	8
+C	hkxMaterialTextureStage	-	0	0	0	12
+M	texture	20	25	0	0	hkReferencedObject	-	0
+M	usageHint	24	7	0	0	-	hkxMaterial::TextureType	4
+M	tcoordChannel	7	0	0	0	-	-	8
+C	hkxMaterial	hkxAttributeHolder	0	0	0	128
+E	TextureType	0=TEX_UNKNOWN;1=TEX_DIFFUSE;2=TEX_REFLECTION;3=TEX_BUMP;4=TEX_NORMAL;5=TEX_DISPLACEMENT;6=TEX_SPECULAR;7=TEX_SPECULARANDGLOSS;8=TEX_OPACITY;9=TEX_EMISSIVE;10=TEX_REFRACTION;11=TEX_GLOSS;12=TEX_NOTEXPORTED
+M	name	33	0	0	0	-	-	20
+M	stages	22	25	0	0	hkxMaterialTextureStage	-	24
+M	diffuseColor	12	0	0	0	-	-	48
+M	ambientColor	12	0	0	0	-	-	64
+M	specularColor	12	0	0	0	-	-	80
+M	emissiveColor	12	0	0	0	-	-	96
+M	subMaterials	22	20	0	0	hkxMaterial	-	112
+M	extraData	20	25	0	0	hkReferencedObject	-	124
+C	hkxMesh	hkReferencedObject	0	0	1	32
+M	sections	22	20	0	0	hkxMeshSection	-	8
+M	userChannelInfos	22	20	0	0	hkxMeshUserChannelInfo	-	20
+C	hkxVertexBufferVertexData	-	0	0	0	84
+M	vectorData	22	12	0	0	-	-	0
+M	floatData	22	11	0	0	-	-	12
+M	uint32Data	22	8	0	0	-	-	24
+M	uint16Data	22	6	0	0	-	-	36
+M	uint8Data	22	4	0	0	-	-	48
+M	numVerts	8	0	0	0	-	-	60
+M	vectorStride	8	0	0	0	-	-	64
+M	floatStride	8	0	0	0	-	-	68
+M	uint32Stride	8	0	0	0	-	-	72
+M	uint16Stride	8	0	0	0	-	-	76
+M	uint8Stride	8	0	0	0	-	-	80
+C	hkxVertexDescriptionElementDecl	-	0	0	1	12
+M	byteOffset	8	0	0	0	-	-	0
+M	type	24	6	0	0	-	hkxVertexDescription::DataType	4
+M	usage	24	6	0	0	-	hkxVertexDescription::DataUsage	6
+M	byteStride	8	0	0	0	-	-	8
+C	hkxVertexDescription	-	0	0	1	12
+E	DataType	0=HKX_DT_NONE;1=HKX_DT_UINT8;2=HKX_DT_INT16;3=HKX_DT_UINT32;4=HKX_DT_FLOAT;5=HKX_DT_FLOAT2;6=HKX_DT_FLOAT3;7=HKX_DT_FLOAT4
+E	DataUsage	0=HKX_DU_NONE;1=HKX_DU_POSITION;2=HKX_DU_COLOR;4=HKX_DU_NORMAL;8=HKX_DU_TANGENT;16=HKX_DU_BINORMAL;32=HKX_DU_TEXCOORD;64=HKX_DU_BLENDWEIGHTS;128=HKX_DU_BLENDINDICES;256=HKX_DU_USERDATA
+M	decls	22	25	0	0	hkxVertexDescriptionElementDecl	-	0
+C	hkxVertexBuffer	hkReferencedObject	0	0	1	104
+M	data	25	0	0	0	hkxVertexBufferVertexData	-	8
+M	desc	25	0	0	0	hkxVertexDescription	-	92
+C	hkxMeshSection	hkReferencedObject	0	0	1	40
+M	vertexBuffer	20	25	0	0	hkxVertexBuffer	-	8
+M	indexBuffers	22	20	0	0	hkxIndexBuffer	-	12
+M	material	20	25	0	0	hkxMaterial	-	24
+M	userChannels	22	20	0	0	hkReferencedObject	-	28
+C	hkxMeshUserChannelInfo	hkxAttributeHolder	0	0	0	28
+M	name	33	0	0	0	-	-	20
+M	className	33	0	0	0	-	-	24
+C	hkxNodeAnnotationData	-	0	0	0	8
+M	time	11	0	0	0	-	-	0
+M	description	33	0	0	0	-	-	4
+C	hkxNode	hkxAttributeHolder	0	0	1	72
+M	name	33	0	0	0	-	-	20
+M	object	20	25	0	0	hkReferencedObject	-	24
+M	keyFrames	22	17	0	0	-	-	28
+M	children	22	20	0	0	hkxNode	-	40
+M	annotations	22	25	0	0	hkxNodeAnnotationData	-	52
+M	userProperties	33	0	0	0	-	-	64
+M	selected	1	0	0	0	-	-	68
+C	hkxNodeSelectionSet	hkxAttributeHolder	0	0	0	36
+M	selectedNodes	22	20	0	0	hkxNode	-	20
+M	name	33	0	0	0	-	-	32
+C	hkxScene	hkReferencedObject	0	0	1	176
+M	modeller	33	0	0	0	-	-	8
+M	asset	33	0	0	0	-	-	12
+M	sceneLength	11	0	0	0	-	-	16
+M	rootNode	20	25	0	0	hkxNode	-	20
+M	selectionSets	22	20	0	0	hkxNodeSelectionSet	-	24
+M	cameras	22	20	0	0	hkxCamera	-	36
+M	lights	22	20	0	0	hkxLight	-	48
+M	meshes	22	20	0	0	hkxMesh	-	60
+M	materials	22	20	0	0	hkxMaterial	-	72
+M	inplaceTextures	22	20	0	0	hkxTextureInplace	-	84
+M	externalTextures	22	20	0	0	hkxTextureFile	-	96
+M	skinBindings	22	20	0	0	hkxSkinBinding	-	108
+M	appliedTransform	14	0	0	0	-	-	128
+C	hkxSkinBinding	hkReferencedObject	0	0	2	112
+M	mesh	20	25	0	0	hkxMesh	-	8
+M	nodeNames	22	33	0	0	-	-	12
+M	bindPose	22	17	0	0	-	-	24
+M	initSkinTransform	17	0	0	0	-	-	48
+C	hkxSparselyAnimatedInt	hkReferencedObject	0	0	1	32
+M	ints	22	7	0	0	-	-	8
+M	times	22	11	0	0	-	-	20
+C	hkxSparselyAnimatedEnum	hkxSparselyAnimatedInt	0	0	1	36
+M	enum	20	25	0	0	hkxEnum	-	32
+C	hkxSparselyAnimatedString	hkReferencedObject	0	0	2	32
+M	strings	22	33	0	0	-	-	8
+M	times	22	11	0	0	-	-	20
+C	hkxTextureFile	hkReferencedObject	0	0	1	20
+M	filename	33	0	0	0	-	-	8
+M	name	33	0	0	0	-	-	12
+M	originalFilename	33	0	0	0	-	-	16
+C	hkxTriangleSelectionChannel	hkReferencedObject	0	0	1	20
+M	selectedTriangles	22	7	0	0	-	-	8
+C	hkxVertexIntDataChannel	hkReferencedObject	0	0	1	20
+M	perVertexInts	22	7	0	0	-	-	8
+C	hkxVertexSelectionChannel	hkReferencedObject	0	0	1	20
+M	selectedVertices	22	7	0	0	-	-	8
+C	hkpCapsuleShape	hkpConvexShape	0	0	0	64
+E	RayHitType	0=HIT_CAP0;1=HIT_CAP1;2=HIT_BODY
+M	vertexA	12	0	0	0	-	-	32
+M	vertexB	12	0	0	0	-	-	48
+C	hkpTriangleShape	hkpConvexShape	0	0	0	96
+M	weldingInfo	6	0	0	0	-	-	20
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	22
+M	isExtruded	4	0	0	0	-	-	23
+M	vertexA	12	0	0	0	-	-	32
+M	vertexB	12	0	0	0	-	-	48
+M	vertexC	12	0	0	0	-	-	64
+M	extrusion	12	0	0	0	-	-	80
+C	hkpCompressedMeshShapeBigTriangle	-	0	0	1	16
+M	a	6	0	0	0	-	-	0
+M	b	6	0	0	0	-	-	2
+M	c	6	0	0	0	-	-	4
+M	material	8	0	0	0	-	-	8
+M	weldingInfo	6	0	0	0	-	-	12
+C	hkpCompressedMeshShapeChunk	-	0	0	4	80
+M	offset	12	0	0	0	-	-	0
+M	vertices	22	6	0	0	-	-	16
+M	indices	22	6	0	0	-	-	28
+M	stripLengths	22	6	0	0	-	-	40
+M	weldingInfo	22	6	0	0	-	-	52
+M	materialInfo	8	0	0	0	-	-	64
+M	reference	6	0	0	0	-	-	68
+M	transformIndex	6	0	0	0	-	-	70
+C	hkpCompressedMeshShape	hkpShapeCollection	0	0	8	224
+E	MaterialType	0=MATERIAL_NONE;1=MATERIAL_SINGLE_VALUE_PER_CHUNK;2=MATERIAL_ONE_BYTE_PER_TRIANGLE;3=MATERIAL_TWO_BYTES_PER_TRIANGLE;4=MATERIAL_FOUR_BYTES_PER_TRIANGLE
+M	bitsPerIndex	7	0	0	0	-	-	24
+M	bitsPerWIndex	7	0	0	0	-	-	28
+M	wIndexMask	7	0	0	0	-	-	32
+M	indexMask	7	0	0	0	-	-	36
+M	radius	11	0	0	0	-	-	40
+M	weldingType	24	4	0	0	-	hkpWeldingUtility::WeldingType	44
+M	materialType	24	4	0	0	-	hkpCompressedMeshShape::MaterialType	45
+M	materials	22	8	0	0	-	-	48
+M	materials16	22	6	0	0	-	-	60
+M	materials8	22	4	0	0	-	-	72
+M	transforms	22	18	0	0	-	-	84
+M	bigVertices	22	12	0	0	-	-	96
+M	bigTriangles	22	25	0	0	hkpCompressedMeshShapeBigTriangle	-	108
+M	chunks	22	25	0	0	hkpCompressedMeshShapeChunk	-	120
+M	convexPieces	22	25	0	0	hkpCompressedMeshShapeConvexPiece	-	132
+M	error	11	0	0	0	-	-	144
+M	bounds	25	0	0	0	hkAabb	-	160
+M	meshMaterials	20	0	0	1024	-	-	192
+M	materialStriding	6	0	0	0	-	-	196
+M	numMaterials	6	0	0	0	-	-	198
+M	namedMaterials	22	25	0	0	hkpNamedMeshMaterial	-	200
+S	hkClass	0x14425e51
+S	hkClassEnum	0x8a3609cf
+S	hkClassEnumItem	0xce6f8a6c
+S	hkClassMember	0x4a986551
+S	hkMemoryResourceContainer	0x4762f92a
+S	hkMemoryResourceHandle	0xbffac086
+S	hkRootLevelContainer	0x2772c11e
+S	hkpBoxMotion	0xba54d7ff
+S	hkpBoxShape	0x3444d2d5
+S	hkpConvexTransformShape	0xae3e5017
+S	hkpConvexTranslateShape	0x5ba0a5f7
+S	hkpConvexVerticesConnectivity	0x63d38e9c
+S	hkpConvexVerticesShape	0x4e8ab2b7
+S	hkpCylinderShape	0x3e463c3a
+S	hkpListShape	0xa1937cbd
+S	hkpMoppBvTreeShape	0x90b29d39
+S	hkpMoppCode	0x924c2661
+S	hkpPhysicsData	0xc2a461e4
+S	hkpPhysicsSystem	0xff724c17
+S	hkpRigidBody	0xaa8c3b19
+S	hkpShapeInfo	0xea7f1d08
+S	hkpSimpleMeshShape	0x16b3c811
+S	hkpSphereShape	0x0795d9fa
+S	hkpStorageExtendedMeshShape	0x3d52e7d2
+S	hkpStorageExtendedMeshShapeMeshSubpartStorage	0x5aad4de6
+S	hkpStorageExtendedMeshShapeShapeSubpartStorage	0x3f7d804c
+S	hkpTransformShape	0x787ef513
+S	hkxAnimatedFloat	0xce8b2fbd
+S	hkxCamera	0xe3597b02
+S	hkxEnum	0x0c4e1211
+S	hkxIndexBuffer	0xc12c8197
+S	hkxLight	0x81c86d42
+S	hkxMaterial	0x02a30cda
+S	hkxMesh	0xf2edcc5f
+S	hkxMeshSection	0xe2286cf8
+S	hkxMeshUserChannelInfo	0x270724a5
+S	hkxNode	0x5a218502
+S	hkxNodeSelectionSet	0xd753fc4d
+S	hkxScene	0x5f673ddd
+S	hkxSkinBinding	0x5a93f338
+S	hkxSparselyAnimatedEnum	0x68a47b64
+S	hkxSparselyAnimatedString	0x185da6fd
+S	hkxTextureFile	0x1e289259
+S	hkxTriangleSelectionChannel	0xa02cfca9
+S	hkxVertexBuffer	0x20d9d796
+S	hkxVertexIntDataChannel	0x5a50e673
+S	hkxVertexSelectionChannel	0x866ec6d0

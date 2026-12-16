@@ -1,22 +1,15 @@
-// Havok Binary Packfile Parser
+// Havok .hkx parser: binary packfiles, tagged binary files and XML.
 //
-// Known limitations / TODO:
-// - Scene mesh extraction (hkxVertexBuffer, hkxIndexBuffer, hkxMeshSection):
-//   vertex data and index data are not yet extracted from binary packfile format.
-//   Needs reading hkxVertexDescription ElementDecl array to determine vertex layout,
-//   then extracting position floats from vectorData/floatData based on stride.
-// - hkpRigidBody layout uses heuristic scanning for the motion state transform.
-//   Should be replaced with fixed offsets derived from Ghidra RE of the client.
-//   Current heuristic fails for some rigid bodies with unusual padding.
-// - hkpCompressedMeshShape: only extracts child shapes via fixup scanning,
-//   doesn't read the compressed mesh data (quantized vertices, material info).
-// - hkpExtendedMeshShape / hkpStorageExtendedMeshShape: subparts (triangle and
-//   shape subparts) not extracted, only child shapes found via fixups.
-// - Havok 5.x __types__ section contains full class definitions with member info.
-//   Currently ignored; could be used to auto-detect field offsets per version.
-// - Constraint data (hkpConstraintData subtypes) not parsed.
-// - hkpPhantom objects not parsed (trigger volumes).
-// - No support for 64-bit pointer packfiles (pointerSize == 8).
+// Binary packfiles are read with the class layouts of the Havok version that
+// saved them (havok/classes): 4.5.0-r1, 5.1.0-r1, 6.5.0-r1, 7.0.0-r1 and
+// 7.1.0-r1, the versions LU's files use and the 1.10.64 client loads. A file
+// from any other version, or with other layout rules than LU's (32-bit
+// pointers, little endian, no padding reuse, empty base class optimisation),
+// is rejected with an error rather than misread.
+//
+// Not extracted: constraint data (hkpConstraintInstance subtypes) and phantoms
+// (only their offsets are listed), hkpExtendedMeshShape subparts that point at
+// external data (LU only uses the storage variant).
 
 #include "havok/reader/hkx_reader.h"
 #include "havok/reader/hkx_tagged_reader.h"
@@ -51,6 +44,24 @@ ParseResult HkxFile::Parse(const std::filesystem::path& filePath) {
 }
 
 ParseResult HkxFile::Parse(const uint8_t* data, size_t size) {
+	// A HkxFile may parse several files: start from a clean state each time.
+	m_Sections.clear();
+	m_ClassnamesByOffset.clear();
+	m_VirtualFixups.clear();
+	m_LocalFixups.clear();
+	m_GlobalFixups.clear();
+	m_SortedLocalFixups.clear();
+	m_SortedGlobalFixups.clear();
+	m_DataSectionIndex = -1;
+	m_DataSectionStart = 0;
+	m_DataSection = nullptr;
+	m_DataSectionSize = 0;
+	m_ClassnamesSectionStart = 0;
+	m_ClassnamesSection = nullptr;
+	m_Registry = nullptr;
+	m_ObjectClassDefs.clear();
+	m_ObjectClasses.clear();
+	m_ObjectSizes.clear();
 	m_Result = ParseResult{};
 	m_Data = data;
 	m_Size = size;
@@ -101,6 +112,21 @@ bool HkxFile::ParseHeader() {
 
 	if (m_Header.fileVersion < 4 || m_Header.fileVersion > 11) {
 		m_Result.error = "Unsupported packfile version: " + std::to_string(m_Header.fileVersion);
+		return false;
+	}
+
+	m_Registry = lu::assets::havok::FindHkClassRegistry(m_Result.havokVersion);
+	if (!m_Registry) {
+		m_Result.error = "Unsupported Havok version '" + m_Result.havokVersion +
+			"': class layouts are known for Havok-4.5.0-r1, 5.1.0-r1, 6.5.0-r1, 7.0.0-r1 and 7.1.0-r1";
+		return false;
+	}
+	if (m_Header.pointerSize != 4 || m_Header.littleEndian != 1 ||
+		m_Header.reusePaddingOptimization != 0 || m_Header.emptyBaseClassOptimization != 1) {
+		m_Result.error = "Unsupported packfile layout rules (pointer size " + std::to_string(m_Header.pointerSize) +
+			", little endian " + std::to_string(m_Header.littleEndian) + ", reuse padding " +
+			std::to_string(m_Header.reusePaddingOptimization) + ", empty base class " +
+			std::to_string(m_Header.emptyBaseClassOptimization) + "); LU files use 4/1/0/1";
 		return false;
 	}
 
@@ -283,8 +309,13 @@ bool HkxFile::ParseFixups() {
 				m_VirtualFixups.push_back(fixup);
 				auto it = m_ClassnamesByOffset.find(fixup.classnameOffset);
 				if (it != m_ClassnamesByOffset.end()) {
-					m_ObjectClasses[fixup.dataOffset] = it->second;
-					m_Result.objectsByClass[it->second].push_back(fixup.dataOffset);
+					// Objects are listed under their canonical class name, so a 4.5
+					// hkRigidBody is found as hkpRigidBody like in later versions.
+					const auto* def = m_Registry->Find(it->second);
+					std::string name = def ? def->canonical_name : it->second;
+					if (def) m_ObjectClassDefs[fixup.dataOffset] = def;
+					m_ObjectClasses[fixup.dataOffset] = name;
+					m_Result.objectsByClass[name].push_back(fixup.dataOffset);
 				}
 			}
 			ptr += 12;
@@ -382,8 +413,8 @@ bool HkxFile::ExtractPhysicsObjects() {
 	return true;
 }
 
-// ReadShapeCommon, ReadShape, ReadRigidBody, ReadPhysicsSystem,
-// ReadPhysicsData, and ReadRootLevelContainer are in HkxBinaryExtract.cpp
+// ReadShape, ReadRigidBody, ReadPhysicsSystem, ReadPhysicsData,
+// ReadRootLevelContainer and the hkxScene readers are in hkx_binary_reader.cpp.
 
 uint32_t HkxFile::ResolveLocalPointer(uint32_t srcOffset) const {
 	// Binary search in sorted fixups

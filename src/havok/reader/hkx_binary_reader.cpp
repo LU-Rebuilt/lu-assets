@@ -1,366 +1,314 @@
-// Binary packfile physics object extraction.
+// Binary packfile physics and scene object extraction.
 //
-// Reads Havok physics shapes, rigid bodies, physics systems, physics data,
-// and root level containers from the raw data section of a binary packfile.
-// Uses the field offsets defined in HkxOffsets.h and pointer resolution
-// (local/global fixups) provided by HkxFile.
+// Every member is located by name through the class layouts of the file's own
+// Havok version (havok/classes), so the same code reads 4.5, 5.1, 6.5, 7.0 and
+// 7.1 files. Members a version does not have are left at their defaults.
+// Pointers are resolved through the data section's local and global fixups.
 
 #include "havok/reader/hkx_reader.h"
-#include "havok/reader/hkx_binary_offsets.h"
 
-#include <cstring>
-#include <cmath>
 #include <algorithm>
-#include <iostream>
-#include <memory>
+#include <cmath>
+#include <cstring>
 
 namespace Hkx {
 
-void HkxFile::ReadShapeCommon(ShapeInfo& info, const uint8_t* objData, size_t remaining) {
-	if (remaining >= 16) {
-		info.userData = ReadU32(objData + Off::Shape_UserData);
-		info.shapeTypeEnum = ReadU32(objData + Off::Shape_Type);
+using lu::assets::havok::HkClass;
+using lu::assets::havok::HkMember;
+using lu::assets::havok::HkType;
+
+namespace {
+constexpr uint32_t kNull = 0xFFFFFFFF;
+constexpr int kMaxShapeDepth = 32;
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Member access
+// ---------------------------------------------------------------------------
+
+const HkClass* HkxFile::ClassAt(uint32_t objectOffset) const {
+	auto it = m_ObjectClassDefs.find(objectOffset);
+	return it == m_ObjectClassDefs.end() ? nullptr : it->second;
+}
+
+HkxFile::FieldRef HkxFile::FieldOf(const HkClass* cls, uint32_t base, std::string_view path) const {
+	if (!cls || !m_Registry) return {};
+	auto ref = m_Registry->FindMember(*cls, path);
+	if (!ref) return {};
+	return {base + ref.offset, ref.member};
+}
+
+HkxFile::FieldRef HkxFile::Field(uint32_t objectOffset, std::string_view path) const {
+	return FieldOf(ClassAt(objectOffset), objectOffset, path);
+}
+
+bool HkxFile::Fits(const FieldRef& f) const {
+	return f && static_cast<size_t>(f.at) + f.member->size <= m_DataSectionSize;
+}
+
+int64_t HkxFile::ReadInt(const FieldRef& f, int64_t fallback) const {
+	if (!Fits(f)) return fallback;
+	const uint8_t* p = m_DataSection + f.at;
+	HkType t = f.member->type == HkType::Zero ? f.member->subtype : f.member->type;
+	bool isSigned = t == HkType::Int8 || t == HkType::Int16 || t == HkType::Int32 || t == HkType::Int64;
+	// Enum/flags storage, ZERO (never-saved) members and cArrays: the first
+	// element, at the storage width the layout gave the member.
+	uint32_t width = f.member->size / std::max<uint32_t>(1, f.member->c_array_size);
+	switch (width) {
+	case 1: return isSigned ? static_cast<int64_t>(static_cast<int8_t>(p[0])) : p[0];
+	case 2: { uint16_t v; std::memcpy(&v, p, 2); return isSigned ? static_cast<int16_t>(v) : v; }
+	case 4: { uint32_t v; std::memcpy(&v, p, 4); return isSigned ? static_cast<int32_t>(v) : v; }
+	case 8: { int64_t v; std::memcpy(&v, p, 8); return v; }
+	default: return fallback;
 	}
-	if (remaining >= 20) {
-		info.radius = ReadFloat(objData + Off::ConvexShape_Radius);
+}
+
+float HkxFile::ReadReal(const FieldRef& f, float fallback) const {
+	if (!Fits(f)) return fallback;
+	const uint8_t* p = m_DataSection + f.at;
+	switch (f.member->type) {
+	case HkType::Real:
+		return ReadFloat(p);
+	case HkType::Half:
+	case HkType::Struct: {
+		// hkHalf (a Half member from 7.0, a struct of one int16 in 6.5) keeps the
+		// top 16 bits of an IEEE float: gravityFactor 1.0 is saved as 0x3F80.
+		if (f.member->size != 2) return fallback;
+		uint16_t h = ReadU16(p);
+		uint32_t bits = static_cast<uint32_t>(h) << 16;
+		float v;
+		std::memcpy(&v, &bits, 4);
+		return v;
 	}
+	default:
+		return static_cast<float>(ReadInt(f, static_cast<int64_t>(fallback)));
+	}
+}
+
+Vector4 HkxFile::ReadVec(const FieldRef& f, uint32_t index) const {
+	if (!f || f.member->size < (index + 1) * 16) return {};
+	FieldRef e{f.at + index * 16, f.member};
+	if (static_cast<size_t>(e.at) + 16 > m_DataSectionSize) return {};
+	return ReadVector4(m_DataSection + e.at);
+}
+
+Quaternion HkxFile::ReadQuatField(const FieldRef& f) const {
+	if (!Fits(f) || f.member->size < 16) return {};
+	return ReadQuat(m_DataSection + f.at);
+}
+
+Transform HkxFile::ReadTransformField(const FieldRef& f) const {
+	if (!Fits(f) || f.member->size < 64) return {};
+	return ReadTransform(m_DataSection + f.at);
+}
+
+uint32_t HkxFile::ReadPtr(const FieldRef& f) const {
+	if (!Fits(f)) return kNull;
+	return ResolvePointer(f.at);
+}
+
+std::string HkxFile::ReadStr(const FieldRef& f) const {
+	if (!Fits(f)) return "";
+	return ResolveString(f.at);
+}
+
+HkxFile::ArrayRef HkxFile::ReadArray(const FieldRef& f) const {
+	ArrayRef a;
+	if (!Fits(f)) return a;
+	switch (f.member->type) {
+	case HkType::Array:       // {data, size, capacityAndFlags}
+	case HkType::SimpleArray: // {data, size}
+		a.count = ReadU32(m_DataSection + f.at + 4);
+		a.data = a.count ? ResolveLocalPointer(f.at) : kNull;
+		a.stride = m_Registry->ElementSize(*f.member);
+		if (f.member->subtype == HkType::Struct) a.elementClass = m_Registry->MemberClass(*f.member);
+		break;
+	case HkType::HomogeneousArray: // {class, data, size}; the stride comes from the class
+		a.count = ReadU32(m_DataSection + f.at + 8);
+		a.data = a.count ? ResolveLocalPointer(f.at + 4) : kNull;
+		break;
+	default:
+		return a;
+	}
+	if (a.data == kNull) a.count = 0;
+	if (a.count && a.stride &&
+		static_cast<uint64_t>(a.data) + static_cast<uint64_t>(a.count) * a.stride > m_DataSectionSize) {
+		a.count = 0;
+		a.data = kNull;
+	}
+	return a;
+}
+
+std::vector<uint16_t> HkxFile::ReadU16Array(const FieldRef& f) const {
+	std::vector<uint16_t> out;
+	ArrayRef a = ReadArray(f);
+	if (a.stride != 2) return out;
+	out.reserve(a.count);
+	for (uint32_t i = 0; i < a.count; i++) out.push_back(ReadU16(m_DataSection + a.data + i * 2));
+	return out;
+}
+
+std::vector<uint8_t> HkxFile::ReadU8Array(const FieldRef& f) const {
+	std::vector<uint8_t> out;
+	ArrayRef a = ReadArray(f);
+	if (a.stride != 1) return out;
+	out.assign(m_DataSection + a.data, m_DataSection + a.data + a.count);
+	return out;
+}
+
+// ---------------------------------------------------------------------------
+// Shapes
+// ---------------------------------------------------------------------------
+
+void HkxFile::ReadShapeCommon(ShapeInfo& info, uint32_t offset) {
+	info.userData = static_cast<uint32_t>(ReadInt(Field(offset, "userData")));
+	info.shapeTypeEnum = static_cast<uint32_t>(ReadInt(Field(offset, "type")));
+	info.radius = ReadReal(Field(offset, "radius"));
+	// hkpShapeCollection (absent members keep their defaults: 4.5/5.1 have no collectionType)
+	if (auto f = Field(offset, "disableWelding")) info.disableWelding = ReadInt(f) != 0;
+	if (auto f = Field(offset, "collectionType")) info.collectionType = static_cast<uint8_t>(ReadInt(f));
 }
 
 ShapeInfo HkxFile::ReadShape(uint32_t offset, int depth) {
 	ShapeInfo info;
 	info.dataOffset = offset;
-
-	if (depth > 10) return info;
+	if (depth > kMaxShapeDepth) return info;
 
 	auto classIt = m_ObjectClasses.find(offset);
 	if (classIt == m_ObjectClasses.end()) return info;
-
 	info.className = classIt->second;
 	info.type = ClassifyShape(info.className);
-	if (info.type == ShapeType::Unknown) return info;
+	if (info.type == ShapeType::Unknown || offset >= m_DataSectionSize) return info;
 
-	if (offset >= m_DataSectionSize) return info;
+	ReadShapeCommon(info, offset);
 
-	const uint8_t* objData = m_DataSection + offset;
-	size_t remaining = m_DataSectionSize - offset;
-
-	ReadShapeCommon(info, objData, remaining);
+	auto readChild = [&](std::string_view path) {
+		uint32_t child = ReadPtr(Field(offset, path));
+		if (child != kNull) info.children.push_back(ReadShape(child, depth + 1));
+	};
 
 	switch (info.type) {
 	case ShapeType::Box:
-		if (remaining >= Off::BoxShape_HalfExtents + 16) {
-			info.halfExtents = ReadVector4(objData + Off::BoxShape_HalfExtents);
-		}
+		info.halfExtents = ReadVec(Field(offset, "halfExtents"));
 		break;
 
 	case ShapeType::Sphere:
-		// Radius already read in ReadShapeCommon
 		break;
 
 	case ShapeType::Capsule:
-		if (remaining >= Off::CapsuleShape_VertexB + 16) {
-			info.vertexA = ReadVector4(objData + Off::CapsuleShape_VertexA);
-			info.vertexB = ReadVector4(objData + Off::CapsuleShape_VertexB);
-		}
+		info.vertexA = ReadVec(Field(offset, "vertexA"));
+		info.vertexB = ReadVec(Field(offset, "vertexB"));
 		break;
 
 	case ShapeType::Cylinder:
-		if (remaining >= Off::CylinderShape_Perp2 + 16) {
-			info.cylRadius = ReadFloat(objData + Off::CylinderShape_CylRadius);
-			info.cylBaseRadiusFactor = ReadFloat(objData + Off::CylinderShape_CylBaseFactor);
-			info.vertexA = ReadVector4(objData + Off::CylinderShape_VertexA);
-			info.vertexB = ReadVector4(objData + Off::CylinderShape_VertexB);
-			info.perpendicular1 = ReadVector4(objData + Off::CylinderShape_Perp1);
-			info.perpendicular2 = ReadVector4(objData + Off::CylinderShape_Perp2);
-		}
+		info.cylRadius = ReadReal(Field(offset, "cylRadius"));
+		info.cylBaseRadiusFactor = ReadReal(Field(offset, "cylBaseRadiusFactorForHeightFieldCollisions"));
+		info.vertexA = ReadVec(Field(offset, "vertexA"));
+		info.vertexB = ReadVec(Field(offset, "vertexB"));
+		info.perpendicular1 = ReadVec(Field(offset, "perpendicular1"));
+		info.perpendicular2 = ReadVec(Field(offset, "perpendicular2"));
+		break;
+
+	case ShapeType::Triangle:
+		// hkpTriangleShape: the three corners in vertexA/vertexB/translation's
+		// slots would be confusing; expose them as a one-triangle mesh.
+		info.planeEquations = {ReadVec(Field(offset, "vertexA")), ReadVec(Field(offset, "vertexB")),
+		                       ReadVec(Field(offset, "vertexC"))};
+		info.triangles.push_back({0, 1, 2});
+		info.numVertices = 3;
+		info.numTriangles = 1;
 		break;
 
 	case ShapeType::ConvexVertices: {
-		if (remaining >= Off::CVS_Connectivity(m_Header.fileVersion) + 4) {
-			info.aabbHalfExtents = ReadVector4(objData + Off::CVS_AabbHalfExtents);
-			info.aabbCenter = ReadVector4(objData + Off::CVS_AabbCenter);
-			info.halfExtents = info.aabbHalfExtents;
-			info.aabbMin = { info.aabbCenter.x - info.aabbHalfExtents.x,
-							 info.aabbCenter.y - info.aabbHalfExtents.y,
-							 info.aabbCenter.z - info.aabbHalfExtents.z, 0 };
-			info.aabbMax = { info.aabbCenter.x + info.aabbHalfExtents.x,
-							 info.aabbCenter.y + info.aabbHalfExtents.y,
-							 info.aabbCenter.z + info.aabbHalfExtents.z, 0 };
-			info.numVertices = static_cast<int32_t>(ReadU32(objData + Off::CVS_NumVertices));
+		info.aabbHalfExtents = ReadVec(Field(offset, "aabbHalfExtents"));
+		info.aabbCenter = ReadVec(Field(offset, "aabbCenter"));
+		info.halfExtents = info.aabbHalfExtents;
+		info.aabbMin = {info.aabbCenter.x - info.aabbHalfExtents.x, info.aabbCenter.y - info.aabbHalfExtents.y,
+		                info.aabbCenter.z - info.aabbHalfExtents.z, 0};
+		info.aabbMax = {info.aabbCenter.x + info.aabbHalfExtents.x, info.aabbCenter.y + info.aabbHalfExtents.y,
+		                info.aabbCenter.z + info.aabbHalfExtents.z, 0};
+		info.numVertices = static_cast<int32_t>(ReadInt(Field(offset, "numVertices")));
 
-			// Read rotated vertices array via fixup
-			uint32_t vertArraySize = ReadU32(objData + Off::CVS_RotatedVertices + 4);
-			uint32_t vertArrayDst = ResolveLocalPointer(offset + Off::CVS_RotatedVertices);
-			if (vertArrayDst != 0xFFFFFFFF && vertArraySize > 0 &&
-				vertArrayDst + vertArraySize * 48 <= m_DataSectionSize) {
-				for (uint32_t i = 0; i < vertArraySize; i++) {
-					const uint8_t* fvp = m_DataSection + vertArrayDst + i * 48;
-					FourTransposedPoints ftp;
-					ftp.xs = ReadVector4(fvp);
-					ftp.ys = ReadVector4(fvp + 16);
-					ftp.zs = ReadVector4(fvp + 32);
-					info.rotatedVertices.push_back(ftp);
-				}
-			}
-
-			// Read plane equations array via fixup (offset differs by version)
-			uint32_t peOff = Off::CVS_PlaneEquations(m_Header.fileVersion);
-			uint32_t planeArraySize = ReadU32(objData + peOff + 4);
-			uint32_t planeArrayDst = ResolveLocalPointer(offset + peOff);
-			if (planeArrayDst != 0xFFFFFFFF && planeArraySize > 0 &&
-				planeArrayDst + planeArraySize * 16 <= m_DataSectionSize) {
-				for (uint32_t i = 0; i < planeArraySize; i++) {
-					info.planeEquations.push_back(
-						ReadVector4(m_DataSection + planeArrayDst + i * 16));
-				}
-			}
+		// rotatedVertices: hkpConvexVerticesShape::FourVectors {x, y, z} (48 bytes)
+		ArrayRef rv = ReadArray(Field(offset, "rotatedVertices"));
+		for (uint32_t i = 0; i < rv.count && rv.stride >= 48; i++) {
+			const uint8_t* p = m_DataSection + rv.data + i * rv.stride;
+			info.rotatedVertices.push_back({ReadVector4(p), ReadVector4(p + 16), ReadVector4(p + 32)});
+		}
+		ArrayRef pe = ReadArray(Field(offset, "planeEquations"));
+		for (uint32_t i = 0; i < pe.count && pe.stride == 16; i++) {
+			info.planeEquations.push_back(ReadVector4(m_DataSection + pe.data + i * 16));
 		}
 		break;
 	}
 
-	case ShapeType::ConvexTransform: {
-		// Child shape via fixup (global fixup - inter-object pointer)
-		uint32_t childOffset = ResolvePointer(offset + Off::CTSB_ChildShape);
-		if (childOffset != 0xFFFFFFFF) {
-			info.children.push_back(ReadShape(childOffset, depth + 1));
-		}
-		// Full 4x4 transform
-		if (remaining >= Off::CTS_Transform + 64) {
-			info.childTransform = ReadTransform(objData + Off::CTS_Transform);
-		}
+	case ShapeType::ConvexTransform:
+		// childShape is an embedded hkpSingleShapeContainer {vtable, childShape*}
+		readChild("childShape.childShape");
+		info.childTransform = ReadTransformField(Field(offset, "transform"));
 		break;
-	}
 
-	case ShapeType::ConvexTranslate: {
-		uint32_t childOffset = ResolvePointer(offset + Off::CTSB_ChildShape);
-		if (childOffset != 0xFFFFFFFF) {
-			info.children.push_back(ReadShape(childOffset, depth + 1));
-		}
-		if (remaining >= Off::CTrS_Translation + 16) {
-			info.translation = ReadVector4(objData + Off::CTrS_Translation);
-		}
+	case ShapeType::ConvexTranslate:
+		readChild("childShape.childShape");
+		info.translation = ReadVec(Field(offset, "translation"));
 		break;
-	}
+
+	case ShapeType::Transform:
+		readChild("childShape.childShape");
+		info.childTransform = ReadTransformField(Field(offset, "transform"));
+		break;
 
 	case ShapeType::Mopp: {
-		if (remaining >= Off::Mopp_Child + 4) {
-			info.moppCodeOffset = ResolvePointer(offset + Off::Mopp_Code);
-			uint32_t childOffset = ResolvePointer(offset + Off::Mopp_Child);
-			if (childOffset != 0xFFFFFFFF) {
-				info.children.push_back(ReadShape(childOffset, depth + 1));
-			}
-		}
+		uint32_t code = ReadPtr(Field(offset, "code"));
+		info.moppCodeOffset = code == kNull ? 0 : code;
+		readChild("child.childShape");
 		break;
 	}
 
 	case ShapeType::List: {
-		if (remaining >= Off::List_AabbCenter + 16) {
-			info.disableWelding = ReadU8(objData + Off::ShapeCollection_DisableWelding) != 0;
-			info.collectionType = ReadU8(objData + Off::ShapeCollection_CollectionType);
-			info.listFlags = ReadU16(objData + Off::List_Flags);
-			info.numDisabledChildren = ReadU16(objData + Off::List_NumDisabledChildren);
-			info.listAabbHalfExtents = ReadVector4(objData + Off::List_AabbHalfExtents);
-			info.listAabbCenter = ReadVector4(objData + Off::List_AabbCenter);
-
-			// Read child info array
-			uint32_t childInfoSize = ReadU32(objData + Off::List_ChildInfo + 4);
-			uint32_t childInfoDst = ResolveLocalPointer(offset + Off::List_ChildInfo);
-
-			if (childInfoDst != 0xFFFFFFFF && childInfoSize > 0) {
-				// Each serialized ChildInfo is 16 bytes:
-				//   shape ptr (4) + collisionFilterInfo (4) + numChildShapeKeys (4) + shapeKey (4)
-				for (uint32_t i = 0; i < childInfoSize; i++) {
-					uint32_t childEntryOff = childInfoDst + i * 16;
-					// The shape ptr in the child info is a global fixup (inter-object pointer)
-					uint32_t childShapeOff = ResolvePointer(childEntryOff);
-					if (childShapeOff != 0xFFFFFFFF) {
-						info.children.push_back(ReadShape(childShapeOff, depth + 1));
-					}
-					if (childEntryOff + 8 <= m_DataSectionSize) {
-						info.childCollisionFilterInfos.push_back(
-							ReadU32(m_DataSection + childEntryOff + 4));
-					}
-				}
-			}
+		info.listFlags = static_cast<uint16_t>(ReadInt(Field(offset, "flags")));
+		info.numDisabledChildren = static_cast<uint16_t>(ReadInt(Field(offset, "numDisabledChildren")));
+		info.listAabbHalfExtents = ReadVec(Field(offset, "aabbHalfExtents"));
+		info.listAabbCenter = ReadVec(Field(offset, "aabbCenter"));
+		ArrayRef ci = ReadArray(Field(offset, "childInfo"));
+		for (uint32_t i = 0; i < ci.count && ci.elementClass; i++) {
+			uint32_t e = ci.data + i * ci.stride;
+			uint32_t child = ReadPtr(FieldOf(ci.elementClass, e, "shape"));
+			if (child != kNull) info.children.push_back(ReadShape(child, depth + 1));
+			info.childCollisionFilterInfos.push_back(
+				static_cast<uint32_t>(ReadInt(FieldOf(ci.elementClass, e, "collisionFilterInfo"))));
 		}
 		break;
 	}
 
-	case ShapeType::Transform: {
-		uint32_t childOffset = ResolvePointer(offset + Off::TransformShape_Child);
-		if (childOffset != 0xFFFFFFFF) {
-			info.children.push_back(ReadShape(childOffset, depth + 1));
+	case ShapeType::SimpleContainer: { // hkpSimpleMeshShape
+		info.meshRadius = ReadReal(Field(offset, "radius"));
+		info.weldingType = static_cast<uint8_t>(ReadInt(Field(offset, "weldingType")));
+		ArrayRef v = ReadArray(Field(offset, "vertices"));
+		info.numVertices = static_cast<int32_t>(v.count);
+		for (uint32_t i = 0; i < v.count && v.stride == 16; i++) {
+			info.planeEquations.push_back(ReadVector4(m_DataSection + v.data + i * 16)); // vertex storage
 		}
-		if (remaining >= Off::TransformShape_Transform + 64) {
-			info.childTransform = ReadTransform(objData + Off::TransformShape_Transform);
-		}
-		break;
-	}
-
-	case ShapeType::SimpleContainer: {
-		info.disableWelding = ReadU8(objData + Off::ShapeCollection_DisableWelding) != 0;
-		info.collectionType = ReadU8(objData + Off::ShapeCollection_CollectionType);
-
-		if (remaining >= Off::SimpleMesh_WeldingType + 1) {
-			info.meshRadius = ReadFloat(objData + Off::SimpleMesh_Radius);
-			info.weldingType = ReadU8(objData + Off::SimpleMesh_WeldingType);
-
-			uint32_t numTris = ReadU32(objData + Off::SimpleMesh_Triangles + 4);
-			info.numTriangles = static_cast<int32_t>(numTris);
-
-			// Read vertex count
-			uint32_t numVerts = ReadU32(objData + Off::SimpleMesh_Vertices + 4);
-			info.numVertices = static_cast<int32_t>(numVerts);
-
-			// Read actual vertices via fixup
-			uint32_t vertDst = ResolveLocalPointer(offset + Off::SimpleMesh_Vertices);
-			if (vertDst != 0xFFFFFFFF && numVerts > 0 &&
-				vertDst + numVerts * 16 <= m_DataSectionSize) {
-				for (uint32_t i = 0; i < numVerts; i++) {
-					info.planeEquations.push_back( // reuse planeEquations as vertex storage
-						ReadVector4(m_DataSection + vertDst + i * 16));
-				}
-			}
-
-			// Read triangle indices via fixup
-			// Each triangle is 3x uint32_t (vertex indices) + 1x uint32_t (welding info) = 16 bytes
-			uint32_t triDst = ResolveLocalPointer(offset + Off::SimpleMesh_Triangles);
-			if (triDst != 0xFFFFFFFF && numTris > 0 &&
-				triDst + numTris * 16 <= m_DataSectionSize) {
-				for (uint32_t i = 0; i < numTris; i++) {
-					const uint8_t* triData = m_DataSection + triDst + i * 16;
-					ShapeInfo::Triangle tri;
-					tri.a = ReadU32(triData);
-					tri.b = ReadU32(triData + 4);
-					tri.c = ReadU32(triData + 8);
-					info.triangles.push_back(tri);
-				}
-			}
+		ArrayRef t = ReadArray(Field(offset, "triangles"));
+		info.numTriangles = static_cast<int32_t>(t.count);
+		for (uint32_t i = 0; i < t.count && t.elementClass; i++) {
+			uint32_t e = t.data + i * t.stride;
+			info.triangles.push_back({static_cast<uint32_t>(ReadInt(FieldOf(t.elementClass, e, "a"))),
+			                          static_cast<uint32_t>(ReadInt(FieldOf(t.elementClass, e, "b"))),
+			                          static_cast<uint32_t>(ReadInt(FieldOf(t.elementClass, e, "c")))});
 		}
 		break;
 	}
 
-	case ShapeType::ExtendedMesh: {
-		// hkpStorageExtendedMeshShape / hkpExtendedMeshShape
-		// Read mesh subpart storage objects to extract vertices and triangles.
-		// The shape has meshSubparts array; each subpart points to a storage object
-		// containing vertex and index arrays.
-		info.disableWelding = ReadU8(objData + Off::ShapeCollection_DisableWelding) != 0;
-		info.collectionType = ReadU8(objData + Off::ShapeCollection_CollectionType);
-
-		// Scan fixups in a wide range and also follow one level of indirection
-		// (ExtendedMeshShape -> subpart array -> storage objects)
-		auto fixups = GetFixupsInRange(offset, offset + 512);
-		// Also follow destinations to find storage objects
-		std::vector<std::pair<uint32_t, uint32_t>> extraFixups;
-		for (const auto& [src, dst] : fixups) {
-			auto indirect = GetFixupsInRange(dst, dst + 256);
-			extraFixups.insert(extraFixups.end(), indirect.begin(), indirect.end());
-		}
-		fixups.insert(fixups.end(), extraFixups.begin(), extraFixups.end());
-
-		for (const auto& [src, dst] : fixups) {
-			auto childClassIt = m_ObjectClasses.find(dst);
-			if (childClassIt == m_ObjectClasses.end()) continue;
-			const auto& childClass = childClassIt->second;
-
-			if (childClass.find("MeshSubpartStorage") != std::string::npos) {
-				// hkpStorageExtendedMeshShapeMeshSubpartStorage
-				// Layout: vtable(4) + memSizeAndFlags(2) + refCount(2) = 8 bytes base
-				// +0x08: vertices hkArray<hkVector4> (ptr, size, cap) - 16 bytes per vertex
-				// +0x14: indices8 hkArray<uint8>
-				// +0x20: indices16 hkArray<uint16>
-				// +0x2C: indices32 hkArray<uint32> - 4 uint32 per triangle (a,b,c,0)
-				if (dst + 0x38 > m_DataSectionSize) continue;
-				const uint8_t* storData = m_DataSection + dst;
-
-				uint32_t numVerts = ReadU32(storData + 0x0C);
-				uint32_t numIdx32 = ReadU32(storData + 0x30);
-
-				uint32_t vertDst = ResolveLocalPointer(dst + 0x08);
-				uint32_t idx32Dst = ResolveLocalPointer(dst + 0x2C);
-
-				// Track vertex base for this subpart (indices are local to subpart)
-				uint32_t vertexBase = static_cast<uint32_t>(info.planeEquations.size());
-
-				// Read vertices (hkVector4: x, y, z, w)
-				if (vertDst != 0xFFFFFFFF && numVerts > 0 && numVerts < 100000 &&
-					vertDst + numVerts * 16 <= m_DataSectionSize) {
-					for (uint32_t v = 0; v < numVerts; v++) {
-						info.planeEquations.push_back(
-							ReadVector4(m_DataSection + vertDst + v * 16));
-					}
-				}
-
-				// Read triangle indices (every 4th uint32 is padding/material)
-				// Offset indices by vertexBase for multi-subpart meshes
-				bool gotTriangles = false;
-				if (idx32Dst != 0xFFFFFFFF && numIdx32 > 0 && numIdx32 < 1000000 &&
-					idx32Dst + numIdx32 * 4 <= m_DataSectionSize) {
-					// Stride: 4 uint32 per triangle (a, b, c, materialIndex/padding)
-					uint32_t numTris = numIdx32 / 4;
-					for (uint32_t t = 0; t < numTris; t++) {
-						const uint8_t* triData = m_DataSection + idx32Dst + t * 16;
-						ShapeInfo::Triangle tri;
-						tri.a = ReadU32(triData) + vertexBase;
-						tri.b = ReadU32(triData + 4) + vertexBase;
-						tri.c = ReadU32(triData + 8) + vertexBase;
-						info.triangles.push_back(tri);
-					}
-					gotTriangles = true;
-				}
-
-				// Also check indices16 if indices32 didn't have data
-				if (!gotTriangles) {
-					uint32_t numIdx16 = ReadU32(storData + 0x24);
-					uint32_t idx16Dst = ResolveLocalPointer(dst + 0x20);
-					if (idx16Dst != 0xFFFFFFFF && numIdx16 >= 3 &&
-						idx16Dst + numIdx16 * 2 <= m_DataSectionSize) {
-						uint32_t numTris = numIdx16 / 3;
-						for (uint32_t t = 0; t < numTris; t++) {
-							ShapeInfo::Triangle tri;
-							tri.a = ReadU16(m_DataSection + idx16Dst + t * 6) + vertexBase;
-							tri.b = ReadU16(m_DataSection + idx16Dst + t * 6 + 2) + vertexBase;
-							tri.c = ReadU16(m_DataSection + idx16Dst + t * 6 + 4) + vertexBase;
-							info.triangles.push_back(tri);
-						}
-					}
-				}
-
-				info.numVertices = static_cast<int32_t>(info.planeEquations.size());
-				info.numTriangles = static_cast<int32_t>(info.triangles.size());
-			}
-		}
-
-		// Change type to SimpleContainer so the renderer draws it as a mesh
-		if (!info.planeEquations.empty()) {
-			info.type = ShapeType::SimpleContainer;
-		}
+	case ShapeType::ExtendedMesh:
+		ReadExtendedMeshShape(info, offset);
 		break;
-	}
 
-	case ShapeType::CompressedMesh: {
-		ReadCompressedMeshShape(info, offset, objData, remaining);
+	case ShapeType::CompressedMesh:
+		ReadCompressedMeshShape(info, offset);
 		break;
-	}
 
 	case ShapeType::BvTree:
-	case ShapeType::Triangle:
-		// BvTree/Triangle shapes: follow fixups to find child shapes
-		{
-			auto fixups = GetFixupsInRange(offset, offset + 256);
-			for (const auto& [src, dst] : fixups) {
-				auto childClassIt = m_ObjectClasses.find(dst);
-				if (childClassIt != m_ObjectClasses.end()) {
-					ShapeType childType = ClassifyShape(childClassIt->second);
-					if (childType != ShapeType::Unknown) {
-						info.children.push_back(ReadShape(dst, depth + 1));
-					}
-				}
-			}
-		}
-		break;
-
 	default:
 		break;
 	}
@@ -368,877 +316,518 @@ ShapeInfo HkxFile::ReadShape(uint32_t offset, int depth) {
 	return info;
 }
 
+// hkpStorageExtendedMeshShape: each triangles subpart i takes its vertices and
+// indices from meshstorage[i]. The subpart's stridingType says which index
+// array is used (INDICES_INT8 / INT16 / INT32) and indexStriding is the byte
+// distance between triangles, so 16-bit triangles are 3 indices apart and
+// 32-bit ones 4 (a, b, c and a material/padding slot) in LU's files.
+void HkxFile::ReadExtendedMeshShape(ShapeInfo& info, uint32_t offset) {
+	ArrayRef storage = ReadArray(Field(offset, "meshstorage"));
+	ArrayRef subparts = ReadArray(Field(offset, "trianglesSubparts"));
+	const HkClass* subClass = subparts.elementClass;
+	if (subparts.count && !subClass) subparts.count = 0;
+	// From 6.5, a single subpart is kept in embeddedTrianglesSubpart and
+	// trianglesSubparts points at it.
+	if (!subparts.count) {
+		if (auto emb = Field(offset, "embeddedTrianglesSubpart"); emb && storage.count == 1) {
+			subClass = m_Registry->MemberClass(*emb.member);
+			subparts = {emb.at, 1, subClass ? subClass->size : 0u, subClass};
+		}
+	}
+
+	for (uint32_t s = 0; s < storage.count; s++) {
+		uint32_t st = ResolvePointer(storage.data + s * 4);
+		if (st == kNull || !ClassAt(st)) continue;
+
+		uint32_t vertexBase = static_cast<uint32_t>(info.planeEquations.size());
+		ArrayRef verts = ReadArray(Field(st, "vertices"));
+		for (uint32_t i = 0; i < verts.count && verts.stride == 16; i++) {
+			info.planeEquations.push_back(ReadVector4(m_DataSection + verts.data + i * 16));
+		}
+
+		int64_t numTris = -1, indexStriding = 0;
+		std::string_view stridingType; // IndexStridingType item name; the values differ by version
+		if (s < subparts.count && subClass) {
+			uint32_t e = subparts.data + s * subparts.stride;
+			numTris = ReadInt(FieldOf(subClass, e, "numTriangleShapes"), -1);
+			indexStriding = ReadInt(FieldOf(subClass, e, "indexStriding"));
+			if (auto f = FieldOf(subClass, e, "stridingType"); f && f.member->enum_def) {
+				const char* n = f.member->enum_def->NameOf(static_cast<int32_t>(ReadInt(f)));
+				if (n) stridingType = n;
+			}
+		}
+
+		struct Src { const char* name; uint32_t width; std::string_view type; };
+		const Src sources[] = {{"indices16", 2, "INDICES_INT16"}, {"indices32", 4, "INDICES_INT32"},
+		                       {"indices8", 1, "INDICES_INT8"}};
+		for (const auto& src : sources) {
+			if (!stridingType.empty() && stridingType != src.type) continue;
+			ArrayRef idx = ReadArray(Field(st, src.name));
+			if (!idx.count || idx.stride != src.width) continue;
+			uint32_t step = indexStriding > 0 ? static_cast<uint32_t>(indexStriding) / src.width
+			                                  : (src.width == 4 ? 4u : 3u);
+			if (step < 3) step = 3;
+			uint32_t n = idx.count / step;
+			if (numTris >= 0) n = std::min<uint32_t>(n, static_cast<uint32_t>(numTris));
+			auto at = [&](uint32_t k) -> uint32_t {
+				const uint8_t* p = m_DataSection + idx.data + k * src.width;
+				return src.width == 4 ? ReadU32(p) : src.width == 2 ? ReadU16(p) : p[0];
+			};
+			for (uint32_t t = 0; t < n; t++) {
+				info.triangles.push_back(
+					{at(t * step) + vertexBase, at(t * step + 1) + vertexBase, at(t * step + 2) + vertexBase});
+			}
+			break;
+		}
+	}
+
+	info.numVertices = static_cast<int32_t>(info.planeEquations.size());
+	info.numTriangles = static_cast<int32_t>(info.triangles.size());
+	// Shape subparts (child convex shapes)
+	ArrayRef shapes = ReadArray(Field(offset, "shapestorage"));
+	for (uint32_t s = 0; s < shapes.count; s++) {
+		uint32_t st = ResolvePointer(shapes.data + s * 4);
+		if (st == kNull) continue;
+		ArrayRef children = ReadArray(Field(st, "shapes"));
+		for (uint32_t c = 0; c < children.count; c++) {
+			uint32_t child = ResolvePointer(children.data + c * 4);
+			if (child != kNull) info.children.push_back(ReadShape(child, 1));
+		}
+	}
+	// Downstream renderers treat a filled vertex/triangle list as a mesh.
+	if (!info.planeEquations.empty()) info.type = ShapeType::SimpleContainer;
+}
+
+// hkpCompressedMeshShape (Havok 7.0 / 7.1 only; no LU file uses it).
+// Vertex dequantization: world = chunk.offset + float3(quantized_u16) * error.
+void HkxFile::ReadCompressedMeshShape(ShapeInfo& info, uint32_t offset) {
+	auto cms = std::make_shared<ShapeInfo::CompressedMeshData>();
+	cms->bitsPerIndex = static_cast<int32_t>(ReadInt(Field(offset, "bitsPerIndex")));
+	cms->bitsPerWIndex = static_cast<int32_t>(ReadInt(Field(offset, "bitsPerWIndex")));
+	cms->wIndexMask = static_cast<int32_t>(ReadInt(Field(offset, "wIndexMask")));
+	cms->indexMask = static_cast<int32_t>(ReadInt(Field(offset, "indexMask")));
+	cms->error = ReadReal(Field(offset, "error"));
+	info.radius = ReadReal(Field(offset, "radius"));
+	info.weldingType = static_cast<uint8_t>(ReadInt(Field(offset, "weldingType")));
+
+	ArrayRef tf = ReadArray(Field(offset, "transforms"));
+	for (uint32_t i = 0; i < tf.count && tf.stride == 64; i++) {
+		cms->transforms.push_back(ReadTransform(m_DataSection + tf.data + i * 64));
+	}
+	ArrayRef bv = ReadArray(Field(offset, "bigVertices"));
+	for (uint32_t i = 0; i < bv.count && bv.stride == 16; i++) {
+		cms->bigVertices.push_back(ReadVector4(m_DataSection + bv.data + i * 16));
+	}
+	ArrayRef bt = ReadArray(Field(offset, "bigTriangles"));
+	for (uint32_t i = 0; i < bt.count && bt.elementClass; i++) {
+		uint32_t e = bt.data + i * bt.stride;
+		ShapeInfo::CompressedMeshBigTriangle t;
+		t.a = static_cast<uint16_t>(ReadInt(FieldOf(bt.elementClass, e, "a")));
+		t.b = static_cast<uint16_t>(ReadInt(FieldOf(bt.elementClass, e, "b")));
+		t.c = static_cast<uint16_t>(ReadInt(FieldOf(bt.elementClass, e, "c")));
+		t.material = static_cast<uint32_t>(ReadInt(FieldOf(bt.elementClass, e, "material")));
+		t.weldingInfo = static_cast<uint16_t>(ReadInt(FieldOf(bt.elementClass, e, "weldingInfo")));
+		cms->bigTriangles.push_back(t);
+	}
+	ArrayRef ch = ReadArray(Field(offset, "chunks"));
+	for (uint32_t i = 0; i < ch.count && ch.elementClass; i++) {
+		uint32_t e = ch.data + i * ch.stride;
+		ShapeInfo::CompressedMeshChunk c;
+		c.offset = ReadVec(FieldOf(ch.elementClass, e, "offset"));
+		c.vertices = ReadU16Array(FieldOf(ch.elementClass, e, "vertices"));
+		c.indices = ReadU16Array(FieldOf(ch.elementClass, e, "indices"));
+		c.stripLengths = ReadU16Array(FieldOf(ch.elementClass, e, "stripLengths"));
+		c.weldingInfo = ReadU16Array(FieldOf(ch.elementClass, e, "weldingInfo"));
+		c.materialInfo = static_cast<uint32_t>(ReadInt(FieldOf(ch.elementClass, e, "materialInfo")));
+		c.reference = static_cast<uint16_t>(ReadInt(FieldOf(ch.elementClass, e, "reference"), 0xFFFF));
+		c.transformIndex = static_cast<uint16_t>(ReadInt(FieldOf(ch.elementClass, e, "transformIndex"), 0xFFFF));
+		cms->chunks.push_back(std::move(c));
+	}
+	ArrayRef cp = ReadArray(Field(offset, "convexPieces"));
+	for (uint32_t i = 0; i < cp.count && cp.elementClass; i++) {
+		uint32_t e = cp.data + i * cp.stride;
+		ShapeInfo::CompressedMeshConvexPiece p;
+		p.offset = ReadVec(FieldOf(cp.elementClass, e, "offset"));
+		p.vertices = ReadU16Array(FieldOf(cp.elementClass, e, "vertices"));
+		p.faceVertices = ReadU8Array(FieldOf(cp.elementClass, e, "faceVertices"));
+		p.faceOffsets = ReadU16Array(FieldOf(cp.elementClass, e, "faceOffsets"));
+		p.reference = static_cast<uint16_t>(ReadInt(FieldOf(cp.elementClass, e, "reference"), 0xFFFF));
+		p.transformIndex = static_cast<uint16_t>(ReadInt(FieldOf(cp.elementClass, e, "transformIndex"), 0xFFFF));
+		cms->convexPieces.push_back(std::move(p));
+	}
+	info.compressedMesh = cms;
+
+	// Flatten into planeEquations (vertices) + triangles for mesh consumers.
+	for (const auto& v : cms->bigVertices) info.planeEquations.push_back(v);
+	for (const auto& t : cms->bigTriangles) {
+		if (t.a < cms->bigVertices.size() && t.b < cms->bigVertices.size() && t.c < cms->bigVertices.size()) {
+			info.triangles.push_back({t.a, t.b, t.c});
+		}
+	}
+	for (const auto& chunk : cms->chunks) {
+		uint32_t base = static_cast<uint32_t>(info.planeEquations.size());
+		uint32_t numVerts = static_cast<uint32_t>(chunk.vertices.size()) / 3;
+		for (uint32_t v = 0; v < numVerts; v++) {
+			Vector4 p{chunk.offset.x + chunk.vertices[v * 3] * cms->error,
+			          chunk.offset.y + chunk.vertices[v * 3 + 1] * cms->error,
+			          chunk.offset.z + chunk.vertices[v * 3 + 2] * cms->error, 0.0f};
+			if (chunk.transformIndex != 0xFFFF && chunk.transformIndex < cms->transforms.size()) {
+				const auto& t = cms->transforms[chunk.transformIndex];
+				p = {t.col0.x * p.x + t.col1.x * p.y + t.col2.x * p.z + t.translation.x,
+				     t.col0.y * p.x + t.col1.y * p.y + t.col2.y * p.z + t.translation.y,
+				     t.col0.z * p.x + t.col1.z * p.y + t.col2.z * p.z + t.translation.z, 0.0f};
+			}
+			info.planeEquations.push_back(p);
+		}
+		auto add = [&](uint32_t a, uint32_t b, uint32_t c) {
+			if (a < numVerts && b < numVerts && c < numVerts) info.triangles.push_back({base + a, base + b, base + c});
+		};
+		if (chunk.stripLengths.empty()) {
+			for (size_t j = 0; j + 2 < chunk.indices.size(); j += 3) add(chunk.indices[j], chunk.indices[j + 1], chunk.indices[j + 2]);
+		} else {
+			size_t pos = 0;
+			for (uint16_t len : chunk.stripLengths) {
+				if (pos + len > chunk.indices.size()) break;
+				for (uint16_t s = 0; s + 2 < len; s++) {
+					uint32_t a = chunk.indices[pos + s], b = chunk.indices[pos + s + 1], c = chunk.indices[pos + s + 2];
+					if (a == b || b == c || a == c) continue;
+					if (s % 2 == 0) add(a, b, c); else add(b, a, c);
+				}
+				pos += len;
+			}
+		}
+	}
+	info.numVertices = static_cast<int32_t>(info.planeEquations.size());
+	info.numTriangles = static_cast<int32_t>(info.triangles.size());
+	if (!info.planeEquations.empty()) info.type = ShapeType::SimpleContainer;
+}
+
+// ---------------------------------------------------------------------------
+// Rigid bodies and physics systems
+// ---------------------------------------------------------------------------
+
 RigidBodyInfo HkxFile::ReadRigidBody(uint32_t offset) {
 	RigidBodyInfo rb;
 	rb.dataOffset = offset;
+	if (offset >= m_DataSectionSize || !ClassAt(offset)) return rb;
+	auto F = [&](std::string_view path) { return Field(offset, path); };
 
-	if (offset >= m_DataSectionSize) return rb;
-
-	const uint8_t* objData = m_DataSection + offset;
-	auto sizeIt = m_ObjectSizes.find(offset);
-	size_t objSize = (sizeIt != m_ObjectSizes.end()) ? sizeIt->second : (m_DataSectionSize - offset);
-	size_t remaining = std::min(objSize, m_DataSectionSize - offset);
-
-	// hkpRigidBody layout — exact offsets from Havok reflection metadata.
-	//
-	// All offsets verified via hkClass/hkClassMember tables extracted from
-	// legouniverse.exe (Havok 5.5, 32-bit). Binary packfiles store objects
-	// at their full runtime size (0x220 bytes) with nosave fields zeroed.
-	// See HkxOffsets.h for the complete field map.
-
-	// --- Shape pointer (at +0x10, hkpCdBody::m_shape) ---
-	uint32_t shapeOff = ResolvePointer(offset + Off::RB_Shape);
-	if (shapeOff != 0xFFFFFFFF) {
+	uint32_t shapeOff = ReadPtr(F("collidable.shape"));
+	if (shapeOff != kNull) {
 		auto classIt = m_ObjectClasses.find(shapeOff);
 		if (classIt != m_ObjectClasses.end() && ClassifyShape(classIt->second) != ShapeType::Unknown) {
 			rb.shapeOffset = shapeOff;
 			rb.shape = ReadShape(shapeOff);
 		}
 	}
+	rb.shapeKey = static_cast<uint32_t>(ReadInt(F("collidable.shapeKey"), 0xFFFFFFFF));
+	rb.userData = static_cast<uint32_t>(ReadInt(F("userData")));
+	rb.collisionFilterInfo = static_cast<uint32_t>(ReadInt(F("collidable.broadPhaseHandle.collisionFilterInfo")));
+	rb.qualityType = static_cast<int8_t>(ReadInt(F("collidable.broadPhaseHandle.objectQualityType")));
+	rb.allowedPenetrationDepth = ReadReal(F("collidable.allowedPenetrationDepth"));
 
-	// Fallback: search first few fixups if shape not found at canonical offset
-	if (rb.shapeOffset == 0) {
-		auto fixups = GetFixupsInRange(offset, offset + 64);
-		for (const auto& [src, dst] : fixups) {
-			auto classIt = m_ObjectClasses.find(dst);
-			if (classIt != m_ObjectClasses.end() && ClassifyShape(classIt->second) != ShapeType::Unknown) {
-				rb.shapeOffset = dst;
-				rb.shape = ReadShape(dst);
-				break;
-			}
-		}
+	rb.material.responseType = static_cast<int8_t>(ReadInt(F("material.responseType")));
+	rb.material.friction = ReadReal(F("material.friction"), rb.material.friction);
+	rb.material.restitution = ReadReal(F("material.restitution"), rb.material.restitution);
+	rb.friction = rb.material.friction;
+	rb.restitution = rb.material.restitution;
+
+	rb.damageMultiplier = ReadReal(F("damageMultiplier"), rb.damageMultiplier);
+	// 7.1 renamed processContactCallbackDelay to contactPointCallbackDelay.
+	if (auto f = F("contactPointCallbackDelay")) rb.contactPointCallbackDelay = static_cast<uint16_t>(ReadInt(f));
+	else if (auto g = F("processContactCallbackDelay")) rb.contactPointCallbackDelay = static_cast<uint16_t>(ReadInt(g));
+	rb.autoRemoveLevel = static_cast<int8_t>(ReadInt(F("autoRemoveLevel")));
+	if (auto f = F("numShapeKeysInContactPointProperties")) rb.numShapeKeysInContactPointProperties = static_cast<uint8_t>(ReadInt(f));
+	else if (auto g = F("numUserDatasInContactPointProperties")) rb.numShapeKeysInContactPointProperties = static_cast<uint8_t>(ReadInt(g));
+	rb.responseModifierFlags = static_cast<uint8_t>(ReadInt(F("responseModifierFlags")));
+	rb.uid = static_cast<uint32_t>(ReadInt(F("uid"), 0xFFFFFFFF));
+
+	auto& m = rb.motion;
+	m.type = static_cast<MotionType>(ReadInt(F("motion.type")));
+	m.deactivationIntegrateCounter = static_cast<uint8_t>(ReadInt(F("motion.deactivationIntegrateCounter")));
+	if (auto f = F("motion.deactivationNumInactiveFrames"); Fits(f)) {
+		m.deactivationNumInactiveFrames[0] = ReadU16(m_DataSection + f.at);
+		if (f.member->size >= 4) m.deactivationNumInactiveFrames[1] = ReadU16(m_DataSection + f.at + 2);
 	}
 
-	// --- Scalar fields at known offsets ---
+	auto& ms = m.motionState;
+	ms.transform = ReadTransformField(F("motion.motionState.transform"));
+	ms.centerOfMass0 = ReadVec(F("motion.motionState.sweptTransform.centerOfMass0"));
+	ms.centerOfMass1 = ReadVec(F("motion.motionState.sweptTransform.centerOfMass1"));
+	ms.rotation0 = ReadQuatField(F("motion.motionState.sweptTransform.rotation0"));
+	ms.rotation1 = ReadQuatField(F("motion.motionState.sweptTransform.rotation1"));
+	ms.centerOfMassLocal = ReadVec(F("motion.motionState.sweptTransform.centerOfMassLocal"));
+	ms.deltaAngle = ReadVec(F("motion.motionState.deltaAngle"));
+	ms.objectRadius = ReadReal(F("motion.motionState.objectRadius"));
+	ms.linearDamping = ReadReal(F("motion.motionState.linearDamping"));
+	ms.angularDamping = ReadReal(F("motion.motionState.angularDamping"));
+	// A float in 4.5; from 5.1 an hkUFloat8 code (stored here as the raw code).
+	ms.maxLinearVelocity = ReadReal(F("motion.motionState.maxLinearVelocity"));
+	ms.maxAngularVelocity = ReadReal(F("motion.motionState.maxAngularVelocity"));
+	ms.deactivationClass = static_cast<uint8_t>(ReadInt(F("motion.motionState.deactivationClass")));
+	rb.position = ms.transform.translation;
+	rb.rotation = ms.rotation1;
 
-	if (remaining >= Off::RB_ShapeKey + 4) {
-		rb.shapeKey = ReadU32(objData + Off::RB_ShapeKey);
-	}
+	m.inertiaAndMassInv = ReadVec(F("motion.inertiaAndMassInv"));
+	m.linearVelocity = ReadVec(F("motion.linearVelocity"));
+	m.angularVelocity = ReadVec(F("motion.angularVelocity"));
+	m.deactivationRefPosition[0] = ReadVec(F("motion.deactivationRefPosition"), 0);
+	m.deactivationRefPosition[1] = ReadVec(F("motion.deactivationRefPosition"), 1);
+	if (m.inertiaAndMassInv.w != 0.0f) rb.mass = 1.0f / m.inertiaAndMassInv.w;
+	m.gravityFactor = ReadReal(F("motion.gravityFactor"), 1.0f); // 6.5+
 
-	if (remaining >= Off::RB_UserData + 4) {
-		rb.userData = ReadU32(objData + Off::RB_UserData);
-	}
-
-	if (remaining >= Off::RB_CollFilterInfo + 4) {
-		rb.collisionFilterInfo = ReadU32(objData + Off::RB_CollFilterInfo);
-	}
-
-	if (remaining >= Off::RB_QualityType + 1) {
-		rb.qualityType = ReadI8(objData + Off::RB_QualityType);
-	}
-
-	if (remaining >= Off::RB_AllowedPenDepth + 4) {
-		rb.allowedPenetrationDepth = ReadFloat(objData + Off::RB_AllowedPenDepth);
-	}
-
-	// --- Material (hkpMaterial at +0x8C, 12 bytes) ---
-
-	if (remaining >= Off::RB_Restitution + 4) {
-		rb.material.responseType = ReadI8(objData + Off::RB_ResponseType);
-		rb.material.friction = ReadFloat(objData + Off::RB_Friction);
-		rb.material.restitution = ReadFloat(objData + Off::RB_Restitution);
-		rb.friction = rb.material.friction;
-		rb.restitution = rb.material.restitution;
-	}
-
-	// --- Entity fields ---
-
-	if (remaining >= Off::RB_DamageMultiplier + 4) {
-		rb.damageMultiplier = ReadFloat(objData + Off::RB_DamageMultiplier);
-	}
-
-	if (remaining >= Off::RB_ContactCBDelay + 2) {
-		rb.contactPointCallbackDelay = ReadU16(objData + Off::RB_ContactCBDelay);
-	}
-
-	if (remaining >= Off::RB_RespModFlags + 1) {
-		rb.autoRemoveLevel = ReadI8(objData + Off::RB_AutoRemoveLevel);
-		rb.numShapeKeysInContactPointProperties = ReadU8(objData + Off::RB_NumShapeKeysCPP);
-		rb.responseModifierFlags = ReadU8(objData + Off::RB_RespModFlags);
-	}
-
-	if (remaining >= Off::RB_UID + 4) {
-		rb.uid = ReadU32(objData + Off::RB_UID);
-	}
-
-	// --- Motion (hkpMotion at +0xE0, 0x120 bytes) ---
-
-	if (remaining >= Off::RB_MotionType + 1) {
-		rb.motion.type = static_cast<MotionType>(ReadU8(objData + Off::RB_MotionType));
-	}
-
-	if (remaining >= Off::RB_DeactIntCounter + 1) {
-		rb.motion.deactivationIntegrateCounter = ReadU8(objData + Off::RB_DeactIntCounter);
-	}
-
-	if (remaining >= Off::RB_DeactNumFrames + 4) {
-		rb.motion.deactivationNumInactiveFrames[0] = ReadU16(objData + Off::RB_DeactNumFrames);
-		rb.motion.deactivationNumInactiveFrames[1] = ReadU16(objData + Off::RB_DeactNumFrames + 2);
-	}
-
-	// --- MotionState transform (hkTransform at +0xF0, 64 bytes) ---
-
-	if (remaining >= Off::RB_Translation + 16) {
-		rb.motion.motionState.transform.col0 = ReadVector4(objData + Off::RB_TransformCol0);
-		rb.motion.motionState.transform.col1 = ReadVector4(objData + Off::RB_TransformCol1);
-		rb.motion.motionState.transform.col2 = ReadVector4(objData + Off::RB_TransformCol2);
-		rb.motion.motionState.transform.translation = ReadVector4(objData + Off::RB_Translation);
-		rb.position = rb.motion.motionState.transform.translation;
-	}
-
-	// --- SweptTransform (5 hkVector4s at +0x130) ---
-
-	if (remaining >= Off::RB_COMLocal + 16) {
-		rb.motion.motionState.centerOfMass0 = ReadVector4(objData + Off::RB_CenterOfMass0);
-		rb.motion.motionState.centerOfMass1 = ReadVector4(objData + Off::RB_CenterOfMass1);
-		rb.motion.motionState.rotation0 = ReadQuat(objData + Off::RB_Rotation0);
-		rb.motion.motionState.rotation1 = ReadQuat(objData + Off::RB_Rotation1);
-		rb.motion.motionState.centerOfMassLocal = ReadVector4(objData + Off::RB_COMLocal);
-		rb.rotation = rb.motion.motionState.rotation1;
-	}
-
-	// --- MotionState scalar fields ---
-
-	if (remaining >= Off::RB_DeltaAngle + 16) {
-		rb.motion.motionState.deltaAngle = ReadVector4(objData + Off::RB_DeltaAngle);
-	}
-
-	if (remaining >= Off::RB_AngularDamping + 4) {
-		rb.motion.motionState.objectRadius = ReadFloat(objData + Off::RB_ObjectRadius);
-		rb.motion.motionState.linearDamping = ReadFloat(objData + Off::RB_LinearDamping);
-		rb.motion.motionState.angularDamping = ReadFloat(objData + Off::RB_AngularDamping);
-	}
-
-	if (remaining >= Off::RB_DeactClass + 1) {
-		// maxLinearVelocity and maxAngularVelocity are stored as UINT8 in the
-		// packfile (quantized). The runtime float value is reconstructed as
-		// value * 256.0 / 128.0 (Havok's hkUFloat8 encoding). We store the
-		// raw byte cast to float for now; the caller can rescale if needed.
-		rb.motion.motionState.maxLinearVelocity = static_cast<float>(ReadU8(objData + Off::RB_MaxLinVel));
-		rb.motion.motionState.maxAngularVelocity = static_cast<float>(ReadU8(objData + Off::RB_MaxAngVel));
-		rb.motion.motionState.deactivationClass = ReadU8(objData + Off::RB_DeactClass);
-	}
-
-	// --- Motion physics fields (inertia, velocity, etc.) ---
-
-	if (remaining >= Off::RB_AngularVelocity + 16) {
-		rb.motion.inertiaAndMassInv = ReadVector4(objData + Off::RB_InertiaInvMass);
-		rb.motion.linearVelocity = ReadVector4(objData + Off::RB_LinearVelocity);
-		rb.motion.angularVelocity = ReadVector4(objData + Off::RB_AngularVelocity);
-
-		// Compute mass from inverse mass (.w component)
-		if (rb.motion.inertiaAndMassInv.w != 0.0f) {
-			rb.mass = 1.0f / rb.motion.inertiaAndMassInv.w;
-		}
-	}
-
-	if (remaining >= Off::RB_DeactRefPos + 32) {
-		rb.motion.deactivationRefPosition[0] = ReadVector4(objData + Off::RB_DeactRefPos);
-		rb.motion.deactivationRefPosition[1] = ReadVector4(objData + Off::RB_DeactRefPos + 16);
-	}
-
-	if (remaining >= Off::RB_GravityFactor + 2) {
-		// gravityFactor is stored as hkHalf (16-bit float). Havok's hkHalf uses
-		// a simple encoding: value = int16 / 16384.0f (hkHalf::getReal()).
-		// However, in packfile version 5 the field may also just be IEEE 754
-		// half-precision. We use the Havok-specific encoding since that matches
-		// the client's runtime behavior.
-		int16_t halfRaw;
-		std::memcpy(&halfRaw, objData + Off::RB_GravityFactor, 2);
-		rb.motion.gravityFactor = static_cast<float>(halfRaw) / 16384.0f;
-	}
-
-	// --- Name (hkStringPtr at +0x74, resolved via fixup) ---
-
-	uint32_t nameDst = ResolvePointer(offset + Off::RB_Name);
-	if (nameDst != 0xFFFFFFFF && nameDst < m_DataSectionSize) {
-		const char* str = reinterpret_cast<const char*>(m_DataSection + nameDst);
-		size_t len = strnlen(str, m_DataSectionSize - nameDst);
-		if (len > 0 && len < 256) {
-			bool allPrint = true;
-			for (size_t i = 0; i < len && allPrint; i++) {
-				allPrint = (str[i] >= 0x20 && str[i] < 0x7F);
-			}
-			if (allPrint) {
-				rb.name = std::string(str, len);
-			}
-		}
-	}
-
+	rb.name = ReadStr(F("name"));
 	return rb;
 }
 
 PhysicsSystemInfo HkxFile::ReadPhysicsSystem(uint32_t offset) {
 	PhysicsSystemInfo sys;
+	if (offset >= m_DataSectionSize || !ClassAt(offset)) return sys;
 
-	if (offset >= m_DataSectionSize) return sys;
-
-	const uint8_t* objData = m_DataSection + offset;
-	size_t remaining = m_DataSectionSize - offset;
-
-	if (remaining < Off::PhysSys_Active + 1) return sys;
-
-	// Read rigid bodies array
-	// Array data pointer is local fixup, but entries within are global fixups (object pointers)
-	uint32_t rbCount = ReadU32(objData + Off::PhysSys_RigidBodies + 4);
-	uint32_t rbArrayDst = ResolveLocalPointer(offset + Off::PhysSys_RigidBodies);
-	if (rbArrayDst != 0xFFFFFFFF && rbCount > 0) {
-		for (uint32_t i = 0; i < rbCount; i++) {
-			uint32_t rbPtrOff = rbArrayDst + i * 4;
-			uint32_t rbOff = ResolvePointer(rbPtrOff);
-			if (rbOff != 0xFFFFFFFF) {
-				sys.rigidBodyOffsets.push_back(rbOff);
-				sys.rigidBodies.push_back(ReadRigidBody(rbOff));
-			}
+	auto pointers = [&](std::string_view path, std::vector<uint32_t>& out) {
+		ArrayRef a = ReadArray(Field(offset, path));
+		for (uint32_t i = 0; i < a.count && a.stride == 4; i++) {
+			uint32_t p = ResolvePointer(a.data + i * 4);
+			if (p != kNull) out.push_back(p);
 		}
-	}
-
-	// Read constraints array
-	uint32_t constraintCount = ReadU32(objData + Off::PhysSys_Constraints + 4);
-	uint32_t constraintArrayDst = ResolveLocalPointer(offset + Off::PhysSys_Constraints);
-	if (constraintArrayDst != 0xFFFFFFFF && constraintCount > 0) {
-		for (uint32_t i = 0; i < constraintCount; i++) {
-			uint32_t off = ResolvePointer(constraintArrayDst + i * 4);
-			if (off != 0xFFFFFFFF) sys.constraintOffsets.push_back(off);
-		}
-	}
-
-	// Read actions array
-	uint32_t actionCount = ReadU32(objData + Off::PhysSys_Actions + 4);
-	uint32_t actionArrayDst = ResolveLocalPointer(offset + Off::PhysSys_Actions);
-	if (actionArrayDst != 0xFFFFFFFF && actionCount > 0) {
-		for (uint32_t i = 0; i < actionCount; i++) {
-			uint32_t off = ResolvePointer(actionArrayDst + i * 4);
-			if (off != 0xFFFFFFFF) sys.actionOffsets.push_back(off);
-		}
-	}
-
-	// Read phantoms array
-	uint32_t phantomCount = ReadU32(objData + Off::PhysSys_Phantoms + 4);
-	uint32_t phantomArrayDst = ResolveLocalPointer(offset + Off::PhysSys_Phantoms);
-	if (phantomArrayDst != 0xFFFFFFFF && phantomCount > 0) {
-		for (uint32_t i = 0; i < phantomCount; i++) {
-			uint32_t off = ResolvePointer(phantomArrayDst + i * 4);
-			if (off != 0xFFFFFFFF) sys.phantomOffsets.push_back(off);
-		}
-	}
-
-	// Name
-	sys.name = ResolveString(offset + Off::PhysSys_Name);
-
-	// UserData and active flag
-	sys.userData = ReadU32(objData + Off::PhysSys_UserData);
-	sys.active = ReadU8(objData + Off::PhysSys_Active) != 0;
-
+	};
+	pointers("rigidBodies", sys.rigidBodyOffsets);
+	for (uint32_t rb : sys.rigidBodyOffsets) sys.rigidBodies.push_back(ReadRigidBody(rb));
+	pointers("constraints", sys.constraintOffsets);
+	pointers("actions", sys.actionOffsets);
+	pointers("phantoms", sys.phantomOffsets);
+	sys.name = ReadStr(Field(offset, "name"));
+	sys.userData = static_cast<uint32_t>(ReadInt(Field(offset, "userData")));
+	sys.active = ReadInt(Field(offset, "active"), 1) != 0;
 	return sys;
 }
 
 PhysicsDataInfo HkxFile::ReadPhysicsData(uint32_t offset) {
 	PhysicsDataInfo data;
-
-	if (offset >= m_DataSectionSize) return data;
-
-	const uint8_t* objData = m_DataSection + offset;
-
-	data.worldCinfoOffset = ResolvePointer(offset + Off::PhysData_WorldCinfo);
-
-	// Read systems array
-	uint32_t sysCount = ReadU32(objData + Off::PhysData_Systems + 4);
-	uint32_t sysArrayDst = ResolveLocalPointer(offset + Off::PhysData_Systems);
-	if (sysArrayDst != 0xFFFFFFFF && sysCount > 0) {
-		for (uint32_t i = 0; i < sysCount; i++) {
-			uint32_t sysOff = ResolvePointer(sysArrayDst + i * 4);
-			if (sysOff != 0xFFFFFFFF) {
-				data.systemOffsets.push_back(sysOff);
-				data.systems.push_back(ReadPhysicsSystem(sysOff));
-			}
-		}
+	if (offset >= m_DataSectionSize || !ClassAt(offset)) return data;
+	data.worldCinfoOffset = ReadPtr(Field(offset, "worldCinfo"));
+	ArrayRef a = ReadArray(Field(offset, "systems"));
+	for (uint32_t i = 0; i < a.count && a.stride == 4; i++) {
+		uint32_t s = ResolvePointer(a.data + i * 4);
+		if (s == kNull) continue;
+		data.systemOffsets.push_back(s);
+		data.systems.push_back(ReadPhysicsSystem(s));
 	}
-
 	return data;
 }
 
+// hkRootLevelContainer::namedVariants: until 6.5 a SimpleArray of
+// {name, className, hkVariant{object, class}} (16 bytes); from 7.0 an hkArray of
+// {name, className, object*} (12 bytes).
 RootLevelContainerInfo HkxFile::ReadRootLevelContainer(uint32_t offset) {
 	RootLevelContainerInfo rlc;
-
-	if (offset >= m_DataSectionSize) return rlc;
-
-	const uint8_t* objData = m_DataSection + offset;
-
-	// hkRootLevelContainer has m_namedVariants as hkArray (ptr + size + cap = 12 bytes)
-	// Offset 0: ptr to NamedVariant array
-	// Offset 4: size
-	// Offset 8: capacityAndFlags
-
-	uint32_t variantCount = ReadU32(objData + 4);
-	uint32_t variantArrayDst = ResolveLocalPointer(offset);
-
-	if (variantArrayDst != 0xFFFFFFFF && variantCount > 0 && variantCount < 100) {
-		// Each NamedVariant is 12 bytes: name(ptr:4), className(ptr:4), variant(ptr:4)
-		// Confirmed by XML: hkRootLevelContainerNamedVariant has 3 fields × 4 bytes
-		for (uint32_t i = 0; i < variantCount; i++) {
-			uint32_t entryOff = variantArrayDst + i * 12;
-			NamedVariant nv;
-			nv.name = ResolveString(entryOff);
-			nv.className = ResolveString(entryOff + 4);
-			nv.objectOffset = ResolvePointer(entryOff + 8);
-			rlc.namedVariants.push_back(nv);
-		}
+	if (offset >= m_DataSectionSize || !ClassAt(offset)) return rlc;
+	ArrayRef a = ReadArray(Field(offset, "namedVariants"));
+	for (uint32_t i = 0; i < a.count && a.elementClass; i++) {
+		uint32_t e = a.data + i * a.stride;
+		NamedVariant nv;
+		nv.name = ReadStr(FieldOf(a.elementClass, e, "name"));
+		nv.className = ReadStr(FieldOf(a.elementClass, e, "className"));
+		nv.objectOffset = ReadPtr(FieldOf(a.elementClass, e, "variant")); // object pointer comes first in hkVariant
+		rlc.namedVariants.push_back(nv);
 	}
-
 	return rlc;
 }
 
+// ---------------------------------------------------------------------------
+// hkxScene
+// ---------------------------------------------------------------------------
+
+// Vertex positions (and normals) of an hkxVertexBuffer, by version:
+//   4.5 / 5.1: vertexData is a homogeneous array of a vertex struct; `format`
+//              (hkxVertexFormat) gives its stride and position/normal offsets.
+//   6.5:       vertexData as above; `vertexDesc` (hkxVertexDescription) gives
+//              the stride and per-usage byte offsets.
+//   7.0 / 7.1: `data` (hkxVertexBufferVertexData) keeps each component kind in
+//              its own array; `desc.decls` gives each usage's byteOffset and
+//              byteStride within the array for its data type.
 SceneMesh HkxFile::ReadSceneMesh(uint32_t meshSectionOffset) {
 	SceneMesh mesh;
+	if (!ClassAt(meshSectionOffset)) return mesh;
+	uint32_t vb = ReadPtr(Field(meshSectionOffset, "vertexBuffer"));
+	if (vb == kNull || !ClassAt(vb)) return mesh;
 
-	if (meshSectionOffset >= m_DataSectionSize) return mesh;
-	const uint8_t* msData = m_DataSection + meshSectionOffset;
-
-	// hkxMeshSection layout (Havok 7.x):
-	// +0x00: vtable(4) + memSizeAndFlags(2) + refCount(2) = 8
-	// +0x08: vertexBuffer ptr (global fixup to hkxVertexBuffer object)
-	// +0x0C: indexBuffers hkArray (ptr, size, cap = 12)
-	// +0x18: material ptr
-	// +0x1C: userChannels hkArray
-
-	// Get vertex buffer via fixup
-	uint32_t vbOff = ResolvePointer(meshSectionOffset + 0x08);
-	if (vbOff == 0xFFFFFFFF || vbOff >= m_DataSectionSize) return mesh;
-
-	const uint8_t* vbData = m_DataSection + vbOff;
-
-	// hkxVertexBuffer: inline hkxVertexBufferVertexData at +0x08
-	// VertexData layout (from Ghidra RE):
-	//   +0x08: vectorData hkArray<hkVector4> (ptr, size, cap)  — position/normal as hkVector4
-	//   +0x14: floatData hkArray<float> (ptr, size, cap)
-	//   +0x44: numVerts (uint32)
-	//   +0x48: vectorStride (uint32) — hkVector4s per vertex in vectorData
-
-	uint32_t numVerts = ReadU32(vbData + 0x44);
-	uint32_t vecArraySize = ReadU32(vbData + 0x0C); // vectorData array size (total hkVector4 count)
-	uint32_t vecStride = ReadU32(vbData + 0x48);    // vectorStride (bytes per vertex, 0 = blocked layout)
-
-	if (numVerts == 0 || numVerts > 100000) return mesh;
-
-	// Determine vec4s per vertex. vectorStride > 0 means interleaved layout
-	// (position + normal etc. interleaved per vertex, stride in bytes).
-	// vectorStride == 0 means blocked layout: all positions first, then all
-	// normals. In blocked mode, positions are simply the first numVerts vec4s.
-	uint32_t vecsPerVert;
-	if (vecStride > 0) {
-		vecsPerVert = vecStride / 16;
-		if (vecsPerVert < 1) vecsPerVert = 1;
-	} else {
-		// Blocked layout — detect by checking if vecArraySize > numVerts
-		// (positions + normals stored in separate contiguous blocks).
-		// Positions are the first numVerts vec4 entries.
-		vecsPerVert = 1;
-	}
-
-	bool blockedLayout = (vecStride == 0 && vecArraySize > numVerts);
-
-	// Read vertex positions from vectorData
-	uint32_t vecDataOff = ResolveLocalPointer(vbOff + 0x08);
-	if (vecDataOff != 0xFFFFFFFF && vecDataOff + vecArraySize * 16 <= m_DataSectionSize) {
-		mesh.vertices.reserve(numVerts);
-		for (uint32_t v = 0; v < numVerts; v++) {
-			// In interleaved mode: position at v * vecsPerVert
-			// In blocked mode: position at v (consecutive)
-			Vector4 pos = ReadVector4(m_DataSection + vecDataOff + v * vecsPerVert * 16);
-			mesh.vertices.push_back(pos);
+	auto readVerts = [&](uint32_t base, uint32_t count, uint32_t stride, int64_t posOff, int64_t nrmOff, uint32_t limit) {
+		if (!stride || posOff < 0) return;
+		for (uint32_t v = 0; v < count; v++) {
+			uint64_t p = static_cast<uint64_t>(base) + static_cast<uint64_t>(v) * stride + posOff;
+			if (p + 16 > limit) break;
+			mesh.vertices.push_back(ReadVector4(m_DataSection + p));
 		}
+		if (nrmOff < 0) return;
+		for (uint32_t v = 0; v < count; v++) {
+			uint64_t p = static_cast<uint64_t>(base) + static_cast<uint64_t>(v) * stride + nrmOff;
+			if (p + 16 > limit) break;
+			mesh.normals.push_back(ReadVector4(m_DataSection + p));
+		}
+	};
+	const uint32_t limit = static_cast<uint32_t>(m_DataSectionSize);
 
-		// Read normals
-		if (blockedLayout && vecArraySize >= numVerts * 2) {
-			// Blocked: normals start right after all positions
-			uint32_t normOff = vecDataOff + numVerts * 16;
-			for (uint32_t v = 0; v < numVerts; v++) {
-				Vector4 nrm = ReadVector4(m_DataSection + normOff + v * 16);
-				mesh.normals.push_back(nrm);
-			}
-		} else if (!blockedLayout && vecsPerVert >= 2) {
-			// Interleaved: normal is the second vec4 per vertex
-			for (uint32_t v = 0; v < numVerts; v++) {
-				Vector4 nrm = ReadVector4(m_DataSection + vecDataOff + v * vecsPerVert * 16 + 16);
-				mesh.normals.push_back(nrm);
+	if (auto data = Field(vb, "data")) {
+		// 7.0 / 7.1
+		const HkClass* dataClass = m_Registry->MemberClass(*data.member);
+		ArrayRef vec = ReadArray(FieldOf(dataClass, data.at, "vectorData"));
+		ArrayRef flt = ReadArray(FieldOf(dataClass, data.at, "floatData"));
+		uint32_t numVerts = static_cast<uint32_t>(ReadInt(FieldOf(dataClass, data.at, "numVerts")));
+		auto desc = Field(vb, "desc");
+		const HkClass* descClass = desc ? m_Registry->MemberClass(*desc.member) : nullptr;
+		ArrayRef decls = ReadArray(FieldOf(descClass, desc.at, "decls"));
+		int64_t posOff = -1, nrmOff = -1;
+		uint32_t posStride = 0, nrmStride = 0;
+		bool posInVec = true, nrmInVec = true;
+		for (uint32_t i = 0; i < decls.count && decls.elementClass; i++) {
+			uint32_t e = decls.data + i * decls.stride;
+			int64_t usage = ReadInt(FieldOf(decls.elementClass, e, "usage"));
+			int64_t type = ReadInt(FieldOf(decls.elementClass, e, "type"));
+			int64_t off = ReadInt(FieldOf(decls.elementClass, e, "byteOffset"));
+			uint32_t stride = static_cast<uint32_t>(ReadInt(FieldOf(decls.elementClass, e, "byteStride")));
+			bool inVec = type == 6 || type == 7; // HKX_DT_FLOAT3 / FLOAT4 live in vectorData
+			if (usage == 1 && posOff < 0) { posOff = off; posStride = stride; posInVec = inVec; }
+			if (usage == 4 && nrmOff < 0) { nrmOff = off; nrmStride = stride; nrmInVec = inVec; }
+		}
+		uint32_t vecStride = static_cast<uint32_t>(ReadInt(FieldOf(dataClass, data.at, "vectorStride")));
+		if (posOff < 0) { posOff = 0; posStride = vecStride ? vecStride : 16; } // no declarations: first vector
+		if (!posStride) posStride = vecStride ? vecStride : 16;
+		if (!nrmStride) nrmStride = vecStride ? vecStride : 16;
+		if (!numVerts) return mesh;
+		const ArrayRef& ps = posInVec ? vec : flt;
+		if (ps.count) {
+			uint32_t end = ps.data + ps.count * ps.stride;
+			readVerts(ps.data, numVerts, posStride, posOff, -1, end);
+			if (nrmOff >= 0) {
+				const ArrayRef& ns = nrmInVec ? vec : flt;
+				uint32_t nend = ns.data + ns.count * ns.stride;
+				for (uint32_t v = 0; v < numVerts && ns.count; v++) {
+					uint64_t p = static_cast<uint64_t>(ns.data) + static_cast<uint64_t>(v) * nrmStride + nrmOff;
+					if (p + 16 > nend) break;
+					mesh.normals.push_back(ReadVector4(m_DataSection + p));
+				}
 			}
 		}
+	} else if (auto vd = Field(vb, "vertexData")) {
+		ArrayRef arr = ReadArray(vd);
+		uint32_t stride = 0;
+		int64_t posOff = -1, nrmOff = -1;
+		if (auto fmt = Field(vb, "format")) {
+			// 4.5 / 5.1: hkxVertexFormat (byte offsets, 0xFF = absent... normal 0 is valid)
+			uint32_t f = ReadPtr(fmt);
+			if (f != kNull && ClassAt(f)) {
+				stride = static_cast<uint32_t>(ReadInt(Field(f, "stride")));
+				posOff = ReadInt(Field(f, "positionOffset"), -1);
+				int64_t n = ReadInt(Field(f, "normalOffset"), -1);
+				if (n != 0xFF && n != posOff) nrmOff = n;
+			}
+		} else if (auto desc = Field(vb, "vertexDesc")) {
+			// 6.5: hkxVertexDescription {stride, decls[]}
+			uint32_t d = ReadPtr(desc);
+			if (d != kNull && ClassAt(d)) {
+				stride = static_cast<uint32_t>(ReadInt(Field(d, "stride")));
+				ArrayRef decls = ReadArray(Field(d, "decls"));
+				for (uint32_t i = 0; i < decls.count && decls.elementClass; i++) {
+					uint32_t e = decls.data + i * decls.stride;
+					int64_t usage = ReadInt(FieldOf(decls.elementClass, e, "usage"));
+					int64_t off = ReadInt(FieldOf(decls.elementClass, e, "byteOffset"));
+					if (usage == 1 && posOff < 0) posOff = off;
+					if (usage == 4 && nrmOff < 0) nrmOff = off;
+				}
+			}
+		}
+		if (arr.data != kNull && stride) {
+			uint64_t end = static_cast<uint64_t>(arr.data) + static_cast<uint64_t>(arr.count) * stride;
+			readVerts(arr.data, arr.count, stride, posOff, nrmOff, static_cast<uint32_t>(std::min<uint64_t>(end, limit)));
+		}
 	}
-
 	if (mesh.vertices.empty()) return mesh;
 
-	// Read index buffer(s)
-	uint32_t ibCount = ReadU32(msData + 0x10); // indexBuffers array size
-	uint32_t ibArrayOff = ResolveLocalPointer(meshSectionOffset + 0x0C);
-
-	if (ibArrayOff != 0xFFFFFFFF && ibCount > 0) {
-		for (uint32_t ib = 0; ib < ibCount; ib++) {
-			uint32_t ibPtrOff = ibArrayOff + ib * 4;
-			uint32_t ibOff = ResolvePointer(ibPtrOff);
-			if (ibOff == 0xFFFFFFFF || ibOff >= m_DataSectionSize) continue;
-
-			const uint8_t* ibData = m_DataSection + ibOff;
-
-			// hkxIndexBuffer layout (from Ghidra RE of hkxMeshSection::collectTriangles):
-			// +0x08: indexType (1=triangle list, 2=triangle strip)
-			// +0x0C: indices16 hkArray<uint16> (ptr, size, cap)
-			// +0x18: indices32 hkArray<uint32> (ptr, size, cap)
-			// +0x24: vertexBaseOffset
-			// +0x28: length
-
-			uint32_t indexType = ReadU32(ibData + 0x08);
-			uint32_t idx16Size = ReadU32(ibData + 0x10);
-			uint32_t idx32Size = ReadU32(ibData + 0x1C);
-
-			// Read raw indices into a flat vector (from whichever array has data)
-			std::vector<uint32_t> indices;
-			if (idx16Size > 0) {
-				uint32_t idx16DataOff = ResolveLocalPointer(ibOff + 0x0C);
-				if (idx16DataOff != 0xFFFFFFFF &&
-					idx16DataOff + idx16Size * 2 <= m_DataSectionSize) {
-					indices.reserve(idx16Size);
-					for (uint32_t j = 0; j < idx16Size; j++) {
-						indices.push_back(ReadU16(m_DataSection + idx16DataOff + j * 2));
-					}
-				}
-			} else if (idx32Size > 0) {
-				uint32_t idx32DataOff = ResolveLocalPointer(ibOff + 0x18);
-				if (idx32DataOff != 0xFFFFFFFF &&
-					idx32DataOff + idx32Size * 4 <= m_DataSectionSize) {
-					indices.reserve(idx32Size);
-					for (uint32_t j = 0; j < idx32Size; j++) {
-						indices.push_back(ReadU32(m_DataSection + idx32DataOff + j * 4));
-					}
-				}
-			}
-
-			if (indices.size() < 3) continue;
-
-			if (indexType == 1) {
-				// Triangle list: every 3 indices = 1 triangle
-				for (size_t j = 0; j + 2 < indices.size(); j += 3) {
-					mesh.triangles.push_back({indices[j], indices[j+1], indices[j+2]});
-				}
-			} else if (indexType == 2) {
-				// Triangle strip: first 3 = tri, then each next index adds a tri
-				// Winding alternates: even tris = (i, i+1, i+2), odd = (i+1, i, i+2)
-				for (size_t j = 0; j + 2 < indices.size(); j++) {
-					uint32_t a = indices[j], b = indices[j+1], c = indices[j+2];
-					if (a == b || b == c || a == c) continue; // degenerate
-					if (j % 2 == 0) {
-						mesh.triangles.push_back({a, b, c});
-					} else {
-						mesh.triangles.push_back({b, a, c});
-					}
-				}
+	ArrayRef ibs = ReadArray(Field(meshSectionOffset, "indexBuffers"));
+	for (uint32_t b = 0; b < ibs.count && ibs.stride == 4; b++) {
+		uint32_t ib = ResolvePointer(ibs.data + b * 4);
+		if (ib == kNull || !ClassAt(ib)) continue;
+		int64_t indexType = ReadInt(Field(ib, "indexType"));
+		uint32_t vertexBase = static_cast<uint32_t>(ReadInt(Field(ib, "vertexBaseOffset")));
+		std::vector<uint32_t> indices;
+		ArrayRef i16 = ReadArray(Field(ib, "indices16"));
+		ArrayRef i32 = ReadArray(Field(ib, "indices32"));
+		if (i16.count && i16.stride == 2) {
+			for (uint32_t j = 0; j < i16.count; j++) indices.push_back(ReadU16(m_DataSection + i16.data + j * 2));
+		} else if (i32.count && i32.stride == 4) {
+			for (uint32_t j = 0; j < i32.count; j++) indices.push_back(ReadU32(m_DataSection + i32.data + j * 4));
+		} else {
+			// No index array: `length` consecutive vertices from vertexBaseOffset.
+			uint32_t len = static_cast<uint32_t>(ReadInt(Field(ib, "length")));
+			for (uint32_t j = 0; j < len; j++) indices.push_back(vertexBase + j);
+		}
+		// hkxIndexBuffer::IndexType: 1 = INDEX_TYPE_TRI_LIST, 2 = INDEX_TYPE_TRI_STRIP
+		if (indexType == 1) {
+			for (size_t j = 0; j + 2 < indices.size(); j += 3) mesh.triangles.push_back({indices[j], indices[j + 1], indices[j + 2]});
+		} else if (indexType == 2) {
+			for (size_t j = 0; j + 2 < indices.size(); j++) {
+				uint32_t a = indices[j], b2 = indices[j + 1], c = indices[j + 2];
+				if (a == b2 || b2 == c || a == c) continue;
+				if (j % 2 == 0) mesh.triangles.push_back({a, b2, c}); else mesh.triangles.push_back({b2, a, c});
 			}
 		}
 	}
-
 	return mesh;
 }
 
-// ---------------------------------------------------------------------------
-// hkxScene / hkxNode binary extraction
-// ---------------------------------------------------------------------------
-//
-// hkxNode layout (Havok 7.0, 32-bit pointers):
-// Inherits hkxAttributeHolder which inherits hkReferencedObject.
-//   +0x00: hkReferencedObject (vtable:4 + memSizeAndFlags:2 + refCount:2) = 8
-//   +0x08: attributeGroups hkArray<hkxAttributeGroup> (ptr:4, size:4, cap:4) = 12
-//   +0x14: name ptr (char*)
-//   +0x18: object ptr (hkReferencedObject* — hkxMesh, hkxLight, hkxCamera, etc.)
-//   +0x1C: keyFrames hkArray<hkMatrix4> (ptr:4, size:4, cap:4) = 12
-//   +0x28: children hkArray<hkxNode*> (ptr:4, size:4, cap:4) = 12
-//   +0x34: annotations hkArray
-//   +0x40: userProperties ptr
-//
-// hkxScene layout (Havok 7.0, 32-bit):
-// Inherits hkxAttributeHolder.
-//   +0x00: hkReferencedObject = 8
-//   +0x08: attributeGroups hkArray = 12
-//   +0x14: modeller ptr (char*)  — confirmed by probe: string at +0x08 on scene
-//          Actually scene fixups show +0x08→string, +0x14→rootNode
-//          So scene has: base(8) + attributeGroups(12) = 0x14 for first field
-//          But probe showed +0x08→string. Scene may NOT inherit hkxAttributeHolder.
-//          Using confirmed probe offsets: +0x08=modeller, +0x14=rootNode
-
-SceneNode HkxFile::ReadSceneNode(uint32_t nodeOffset, SceneInfo& scene) {
+SceneNode HkxFile::ReadSceneNode(uint32_t nodeOffset, SceneInfo& scene, int depth) {
 	SceneNode node;
-	if (nodeOffset + 0x34 > m_DataSectionSize) return node;
+	if (!ClassAt(nodeOffset) || depth > 256) return node;
+	node.name = ReadStr(Field(nodeOffset, "name"));
 
-	// Name at +0x14 (after hkReferencedObject + attributeGroups)
-	node.name = ResolveString(nodeOffset + 0x14);
+	// keyFrames: the first matrix is the node's local transform.
+	ArrayRef kf = ReadArray(Field(nodeOffset, "keyFrames"));
+	if (kf.count && kf.stride == 64) node.transform = ReadTransform(m_DataSection + kf.data);
 
-	// keyFrames array at +0x1C — first matrix is the node's local transform
-	uint32_t kfSize = ReadU32(m_DataSection + nodeOffset + 0x20); // keyFrames array size
-	if (kfSize > 0) {
-		uint32_t kfDataOff = ResolveLocalPointer(nodeOffset + 0x1C);
-		if (kfDataOff != 0xFFFFFFFF && kfDataOff + 64 <= m_DataSectionSize) {
-			const uint8_t* m = m_DataSection + kfDataOff;
-			node.transform.col0 = ReadVector4(m);
-			node.transform.col1 = ReadVector4(m + 16);
-			node.transform.col2 = ReadVector4(m + 32);
-			node.transform.translation = ReadVector4(m + 48);
-		}
-	}
-
-	// Object pointer at +0x18 — check if it's an hkxMesh
-	uint32_t objOff = ResolvePointer(nodeOffset + 0x18);
-	if (objOff != 0xFFFFFFFF) {
-		// Check if this offset is a known hkxMesh
-		auto meshIt = m_Result.objectsByClass.find("hkxMesh");
-		if (meshIt != m_Result.objectsByClass.end()) {
-			for (uint32_t meshOff : meshIt->second) {
-				if (meshOff == objOff) {
-					// Found the mesh — read its sections
-					// hkxMesh: +0x08 = sections hkArray<hkxMeshSection*>
-					uint32_t secCount = ReadU32(m_DataSection + meshOff + 0x0C);
-					uint32_t secArrayOff = ResolveLocalPointer(meshOff + 0x08);
-					if (secArrayOff != 0xFFFFFFFF && secCount > 0) {
-						for (uint32_t s = 0; s < secCount && s < 100; s++) {
-							uint32_t secOff = ResolvePointer(secArrayOff + s * 4);
-							if (secOff != 0xFFFFFFFF) {
-								SceneMesh mesh = ReadSceneMesh(secOff);
-								if (!mesh.vertices.empty()) {
-									node.meshIndex = static_cast<int>(scene.meshes.size());
-									scene.meshes.push_back(std::move(mesh));
-								}
-							}
-						}
-					}
-					break;
+	// object: a pointer from 7.0, an hkVariant {object, class} before.
+	uint32_t obj = ReadPtr(Field(nodeOffset, "object"));
+	if (obj != kNull) {
+		auto it = m_ObjectClasses.find(obj);
+		if (it != m_ObjectClasses.end() && it->second == "hkxMesh") {
+			ArrayRef secs = ReadArray(Field(obj, "sections"));
+			for (uint32_t s = 0; s < secs.count && secs.stride == 4; s++) {
+				uint32_t sec = ResolvePointer(secs.data + s * 4);
+				if (sec == kNull) continue;
+				SceneMesh mesh = ReadSceneMesh(sec);
+				if (!mesh.vertices.empty()) {
+					node.meshIndex = static_cast<int>(scene.meshes.size());
+					scene.meshes.push_back(std::move(mesh));
 				}
 			}
 		}
 	}
 
-	// Children array at +0x28
-	uint32_t childCount = ReadU32(m_DataSection + nodeOffset + 0x2C); // children array size
-	uint32_t childArrayOff = ResolveLocalPointer(nodeOffset + 0x28);
-	if (childArrayOff != 0xFFFFFFFF && childCount > 0 && childCount < 10000) {
-		for (uint32_t c = 0; c < childCount; c++) {
-			uint32_t childNodeOff = ResolvePointer(childArrayOff + c * 4);
-			if (childNodeOff != 0xFFFFFFFF && childNodeOff + 0x28 <= m_DataSectionSize) {
-				int childIdx = static_cast<int>(scene.nodes.size());
-				scene.nodes.push_back({}); // placeholder
-				scene.nodes[childIdx] = ReadSceneNode(childNodeOff, scene);
-				node.childIndices.push_back(childIdx);
-			}
-		}
+	ArrayRef ch = ReadArray(Field(nodeOffset, "children"));
+	for (uint32_t c = 0; c < ch.count && ch.stride == 4; c++) {
+		uint32_t child = ResolvePointer(ch.data + c * 4);
+		if (child == kNull) continue;
+		int idx = static_cast<int>(scene.nodes.size());
+		scene.nodes.push_back({});
+		SceneNode n = ReadSceneNode(child, scene, depth + 1);
+		scene.nodes[idx] = std::move(n);
+		node.childIndices.push_back(idx);
 	}
-
 	return node;
 }
 
 SceneInfo HkxFile::ReadScene(uint32_t sceneOffset) {
 	SceneInfo scene;
-	if (sceneOffset + 0x20 > m_DataSectionSize) return scene;
-
-	scene.modeller = ResolveString(sceneOffset + 0x08);
-
-	// rootNode pointer — at +0x14 (global fixup to hkxNode)
-	// Layout: +0x08=modeller, +0x0C=sceneTransform(ptr or inline?), +0x14=rootNode
-	uint32_t rootNodeOff = ResolvePointer(sceneOffset + 0x14);
-	if (rootNodeOff != 0xFFFFFFFF && rootNodeOff + 0x28 <= m_DataSectionSize) {
+	if (!ClassAt(sceneOffset)) return scene;
+	scene.modeller = ReadStr(Field(sceneOffset, "modeller"));
+	uint32_t root = ReadPtr(Field(sceneOffset, "rootNode"));
+	if (root != kNull) {
 		scene.rootNodeIndex = static_cast<int>(scene.nodes.size());
-		scene.nodes.push_back({}); // placeholder
-		scene.nodes[scene.rootNodeIndex] = ReadSceneNode(rootNodeOff, scene);
+		scene.nodes.push_back({});
+		SceneNode n = ReadSceneNode(root, scene, 0);
+		scene.nodes[scene.rootNodeIndex] = std::move(n);
 	}
-
 	return scene;
-}
-
-// --- hkpCompressedMeshShape extraction helpers ---
-
-std::vector<uint16_t> HkxFile::ReadInlineArrayU16(uint32_t dataOffset) const {
-	std::vector<uint16_t> result;
-	if (dataOffset + 12 > m_DataSectionSize) return result;
-
-	const uint8_t* arrData = m_DataSection + dataOffset;
-	uint32_t count = ReadU32(arrData + 4);
-	if (count == 0 || count > 1000000) return result;
-
-	uint32_t dataDst = ResolveLocalPointer(dataOffset);
-	if (dataDst == 0xFFFFFFFF) return result;
-	if (dataDst + count * 2 > m_DataSectionSize) return result;
-
-	result.reserve(count);
-	for (uint32_t i = 0; i < count; i++) {
-		result.push_back(ReadU16(m_DataSection + dataDst + i * 2));
-	}
-	return result;
-}
-
-std::vector<uint8_t> HkxFile::ReadInlineArrayU8(uint32_t dataOffset) const {
-	std::vector<uint8_t> result;
-	if (dataOffset + 12 > m_DataSectionSize) return result;
-
-	const uint8_t* arrData = m_DataSection + dataOffset;
-	uint32_t count = ReadU32(arrData + 4);
-	if (count == 0 || count > 1000000) return result;
-
-	uint32_t dataDst = ResolveLocalPointer(dataOffset);
-	if (dataDst == 0xFFFFFFFF) return result;
-	if (dataDst + count > m_DataSectionSize) return result;
-
-	result.reserve(count);
-	for (uint32_t i = 0; i < count; i++) {
-		result.push_back(m_DataSection[dataDst + i]);
-	}
-	return result;
-}
-
-void HkxFile::ReadCompressedMeshShape(ShapeInfo& info, uint32_t offset,
-                                       const uint8_t* objData, size_t remaining) {
-	// hkpCompressedMeshShape (Havok 5.5) — total 0xE0 bytes
-	// See HkxOffsets.h for the full field layout derived from Ghidra RE.
-	//
-	// The shape stores collision geometry in three forms:
-	//   1. Chunks (quantized triangles in spatial regions)
-	//   2. BigTriangles (full-precision triangles using bigVertices)
-	//   3. ConvexPieces (quantized convex hulls)
-	//
-	// Vertex dequantization: world_pos = chunk.offset + float3(quantized_u16) * error
-
-	if (remaining < Off::CMS_NamedMaterials + 12) return;
-
-	auto cms = std::make_shared<ShapeInfo::CompressedMeshData>();
-
-	// Read shape parameters
-	cms->bitsPerIndex  = static_cast<int32_t>(ReadU32(objData + Off::CMS_BitsPerIndex));
-	cms->bitsPerWIndex = static_cast<int32_t>(ReadU32(objData + Off::CMS_BitsPerWIndex));
-	cms->wIndexMask    = static_cast<int32_t>(ReadU32(objData + Off::CMS_WIndexMask));
-	cms->indexMask     = static_cast<int32_t>(ReadU32(objData + Off::CMS_IndexMask));
-	info.radius        = ReadFloat(objData + Off::CMS_Radius);
-	cms->error         = ReadFloat(objData + Off::CMS_Error);
-
-	info.disableWelding = ReadU8(objData + Off::ShapeCollection_DisableWelding) != 0;
-	info.collectionType = ReadU8(objData + Off::ShapeCollection_CollectionType);
-	info.weldingType    = ReadU8(objData + Off::CMS_WeldingType);
-
-	// --- Read transforms array (hkQsTransform, 64 bytes each) ---
-	{
-		uint32_t count = ReadU32(objData + Off::CMS_Transforms + 4);
-		uint32_t dataDst = ResolveLocalPointer(offset + Off::CMS_Transforms);
-		if (dataDst != 0xFFFFFFFF && count > 0 && count < 10000 &&
-			dataDst + count * 0x40 <= m_DataSectionSize) {
-			cms->transforms.reserve(count);
-			for (uint32_t i = 0; i < count; i++) {
-				// hkQsTransform: rotation (quaternion, 16 bytes), translation (16 bytes),
-				// scale (16 bytes), padding (16 bytes) — 64 bytes total.
-				// But serialized as 3 hkVector4s + 1 hkVector4 = translation, rotation, scale, ?
-				// Actually in Havok 5.5 the hkQsTransform is stored as a 4x4 matrix (hkTransform).
-				// We read it as a standard hkTransform (3 rotation columns + translation).
-				const uint8_t* tData = m_DataSection + dataDst + i * 0x40;
-				cms->transforms.push_back(ReadTransform(tData));
-			}
-		}
-	}
-
-	// --- Read bigVertices array (hkVector4, 16 bytes each) ---
-	{
-		uint32_t count = ReadU32(objData + Off::CMS_BigVertices + 4);
-		uint32_t dataDst = ResolveLocalPointer(offset + Off::CMS_BigVertices);
-		if (dataDst != 0xFFFFFFFF && count > 0 && count < 1000000 &&
-			dataDst + count * 16 <= m_DataSectionSize) {
-			cms->bigVertices.reserve(count);
-			for (uint32_t i = 0; i < count; i++) {
-				cms->bigVertices.push_back(
-					ReadVector4(m_DataSection + dataDst + i * 16));
-			}
-		}
-	}
-
-	// --- Read bigTriangles array (BigTriangle, 16 bytes each) ---
-	{
-		uint32_t count = ReadU32(objData + Off::CMS_BigTriangles + 4);
-		uint32_t dataDst = ResolveLocalPointer(offset + Off::CMS_BigTriangles);
-		if (dataDst != 0xFFFFFFFF && count > 0 && count < 1000000 &&
-			dataDst + count * Off::CMSBigTri_Size <= m_DataSectionSize) {
-			cms->bigTriangles.reserve(count);
-			for (uint32_t i = 0; i < count; i++) {
-				const uint8_t* btData = m_DataSection + dataDst + i * Off::CMSBigTri_Size;
-				ShapeInfo::CompressedMeshBigTriangle bt;
-				bt.a = ReadU16(btData + Off::CMSBigTri_A);
-				bt.b = ReadU16(btData + Off::CMSBigTri_B);
-				bt.c = ReadU16(btData + Off::CMSBigTri_C);
-				bt.material = ReadU32(btData + Off::CMSBigTri_Material);
-				bt.weldingInfo = ReadU16(btData + Off::CMSBigTri_WeldingInfo);
-				cms->bigTriangles.push_back(bt);
-			}
-		}
-	}
-
-	// --- Read chunks array (Chunk, 80 bytes each) ---
-	{
-		uint32_t count = ReadU32(objData + Off::CMS_Chunks + 4);
-		uint32_t dataDst = ResolveLocalPointer(offset + Off::CMS_Chunks);
-		if (dataDst != 0xFFFFFFFF && count > 0 && count < 100000 &&
-			dataDst + count * Off::CMSChunk_Size <= m_DataSectionSize) {
-			cms->chunks.reserve(count);
-			for (uint32_t i = 0; i < count; i++) {
-				uint32_t chunkBase = dataDst + i * Off::CMSChunk_Size;
-				const uint8_t* cData = m_DataSection + chunkBase;
-
-				ShapeInfo::CompressedMeshChunk chunk;
-				chunk.offset = ReadVector4(cData + Off::CMSChunk_Offset);
-
-				// Read inline hkArrays — each is at a data-section-absolute offset
-				chunk.vertices     = ReadInlineArrayU16(chunkBase + Off::CMSChunk_Vertices);
-				chunk.indices      = ReadInlineArrayU16(chunkBase + Off::CMSChunk_Indices);
-				chunk.stripLengths = ReadInlineArrayU16(chunkBase + Off::CMSChunk_StripLengths);
-				chunk.weldingInfo  = ReadInlineArrayU16(chunkBase + Off::CMSChunk_WeldingInfo);
-
-				chunk.materialInfo   = ReadU32(cData + Off::CMSChunk_MaterialInfo);
-				chunk.reference      = ReadU16(cData + Off::CMSChunk_Reference);
-				chunk.transformIndex = ReadU16(cData + Off::CMSChunk_TransformIndex);
-
-				cms->chunks.push_back(std::move(chunk));
-			}
-		}
-	}
-
-	// --- Read convexPieces array (ConvexPiece, 64 bytes each) ---
-	{
-		uint32_t count = ReadU32(objData + Off::CMS_ConvexPieces + 4);
-		uint32_t dataDst = ResolveLocalPointer(offset + Off::CMS_ConvexPieces);
-		if (dataDst != 0xFFFFFFFF && count > 0 && count < 100000 &&
-			dataDst + count * Off::CMSConvex_Size <= m_DataSectionSize) {
-			cms->convexPieces.reserve(count);
-			for (uint32_t i = 0; i < count; i++) {
-				uint32_t pieceBase = dataDst + i * Off::CMSConvex_Size;
-				const uint8_t* cpData = m_DataSection + pieceBase;
-
-				ShapeInfo::CompressedMeshConvexPiece piece;
-				piece.offset = ReadVector4(cpData + Off::CMSConvex_Offset);
-
-				piece.vertices     = ReadInlineArrayU16(pieceBase + Off::CMSConvex_Vertices);
-				piece.faceVertices = ReadInlineArrayU8(pieceBase + Off::CMSConvex_FaceVertices);
-				piece.faceOffsets  = ReadInlineArrayU16(pieceBase + Off::CMSConvex_FaceOffsets);
-
-				piece.reference      = ReadU16(cpData + Off::CMSConvex_Reference);
-				piece.transformIndex = ReadU16(cpData + Off::CMSConvex_TransformIndex);
-
-				cms->convexPieces.push_back(std::move(piece));
-			}
-		}
-	}
-
-	info.compressedMesh = cms;
-
-	// Also extract world-space triangles into the flat triangles/planeEquations arrays
-	// so existing code that reads SimpleContainer-style data can render this shape too.
-	//
-	// Phase 1: BigTriangles — already world-space, just reference bigVertices directly.
-	uint32_t vertexBase = 0;
-	for (const auto& bv : cms->bigVertices) {
-		info.planeEquations.push_back(bv);
-	}
-	for (const auto& bt : cms->bigTriangles) {
-		if (bt.a < cms->bigVertices.size() &&
-			bt.b < cms->bigVertices.size() &&
-			bt.c < cms->bigVertices.size()) {
-			info.triangles.push_back({bt.a, bt.b, bt.c});
-		}
-	}
-	vertexBase = static_cast<uint32_t>(info.planeEquations.size());
-
-	// Phase 2: Chunks — dequantize vertices then extract triangle indices.
-	for (const auto& chunk : cms->chunks) {
-		uint32_t chunkVertBase = static_cast<uint32_t>(info.planeEquations.size());
-
-		// Dequantize vertices: world = chunk.offset + float(quantized) * error
-		// Vertices are stored as interleaved u16 triples: x0,y0,z0,x1,y1,z1,...
-		uint32_t numVerts = static_cast<uint32_t>(chunk.vertices.size()) / 3;
-		for (uint32_t v = 0; v < numVerts; v++) {
-			float qx = static_cast<float>(chunk.vertices[v * 3 + 0]);
-			float qy = static_cast<float>(chunk.vertices[v * 3 + 1]);
-			float qz = static_cast<float>(chunk.vertices[v * 3 + 2]);
-			Vector4 worldPos;
-			worldPos.x = chunk.offset.x + qx * cms->error;
-			worldPos.y = chunk.offset.y + qy * cms->error;
-			worldPos.z = chunk.offset.z + qz * cms->error;
-			worldPos.w = 0.0f;
-
-			// Apply chunk transform if present
-			if (chunk.transformIndex != 0xFFFF &&
-				chunk.transformIndex < cms->transforms.size()) {
-				const auto& tf = cms->transforms[chunk.transformIndex];
-				// Apply rotation (3x3 matrix stored as column vectors) + translation
-				float rx = tf.col0.x * worldPos.x + tf.col1.x * worldPos.y + tf.col2.x * worldPos.z + tf.translation.x;
-				float ry = tf.col0.y * worldPos.x + tf.col1.y * worldPos.y + tf.col2.y * worldPos.z + tf.translation.y;
-				float rz = tf.col0.z * worldPos.x + tf.col1.z * worldPos.y + tf.col2.z * worldPos.z + tf.translation.z;
-				worldPos.x = rx;
-				worldPos.y = ry;
-				worldPos.z = rz;
-			}
-
-			info.planeEquations.push_back(worldPos);
-		}
-
-		// Extract triangles from indices.
-		// The indices array contains triangle vertex indices. According to getChildShape,
-		// indices are accessed in groups — each index points into the vertices array
-		// as a vertex index (not a component index), and 3 consecutive indices form
-		// a triangle. The index values in the indices array are multiplied by 3 in
-		// getChildShape to get the component offset: idx*3 -> vertices[idx*3+0..2].
-		//
-		// If stripLengths is empty, indices are a flat triangle list (groups of 3).
-		// If stripLengths is non-empty, indices form triangle strips.
-		if (chunk.stripLengths.empty()) {
-			// Flat triangle list: every 3 indices = 1 triangle
-			for (size_t j = 0; j + 2 < chunk.indices.size(); j += 3) {
-				uint32_t ia = chunk.indices[j];
-				uint32_t ib = chunk.indices[j + 1];
-				uint32_t ic = chunk.indices[j + 2];
-				if (ia < numVerts && ib < numVerts && ic < numVerts) {
-					info.triangles.push_back({
-						chunkVertBase + ia,
-						chunkVertBase + ib,
-						chunkVertBase + ic
-					});
-				}
-			}
-		} else {
-			// Triangle strips: each strip has a length from stripLengths
-			size_t idxPos = 0;
-			for (uint16_t stripLen : chunk.stripLengths) {
-				if (idxPos + stripLen > chunk.indices.size()) break;
-				for (uint16_t s = 0; s + 2 < stripLen; s++) {
-					uint32_t ia = chunk.indices[idxPos + s];
-					uint32_t ib = chunk.indices[idxPos + s + 1];
-					uint32_t ic = chunk.indices[idxPos + s + 2];
-					if (ia == ib || ib == ic || ia == ic) continue; // degenerate
-					if (ia < numVerts && ib < numVerts && ic < numVerts) {
-						if (s % 2 == 0) {
-							info.triangles.push_back({
-								chunkVertBase + ia,
-								chunkVertBase + ib,
-								chunkVertBase + ic
-							});
-						} else {
-							info.triangles.push_back({
-								chunkVertBase + ib,
-								chunkVertBase + ia,
-								chunkVertBase + ic
-							});
-						}
-					}
-				}
-				idxPos += stripLen;
-			}
-		}
-	}
-
-	info.numVertices = static_cast<int32_t>(info.planeEquations.size());
-	info.numTriangles = static_cast<int32_t>(info.triangles.size());
-
-	// If we extracted geometry, mark as SimpleContainer for downstream rendering
-	if (!info.planeEquations.empty()) {
-		info.type = ShapeType::SimpleContainer;
-	}
 }
 
 } // namespace Hkx

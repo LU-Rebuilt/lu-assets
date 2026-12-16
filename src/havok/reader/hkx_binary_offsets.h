@@ -1,11 +1,9 @@
-// Havok 5.5 / 7.1 32-bit binary packfile field offsets.
+// Havok 7.1 32-bit binary packfile field offsets, used by the HKX writer.
 //
-// These offsets describe the in-packfile binary layout used by the binary
-// packfile extraction code to read physics shapes, rigid bodies, physics
-// systems, and physics data from the raw data section bytes.
-//
-// LEGO Universe ships Havok 5.5 and 7.1 HKX files. Binary packfiles
-// store objects at their full runtime size with nosave fields zeroed.
+// These hold for Havok-7.1.0-r1 only. LU's files also come from 4.5, 5.1, 6.5
+// and 7.0, whose layouts differ; the reader takes every offset from
+// havok/classes instead. tests/havok/test_hk_classes.cpp checks each constant
+// here against the client's 7.1 class layout.
 //
 // Shape base hierarchy:
 //   hkBaseObject:          vtable (4 bytes)
@@ -94,9 +92,10 @@ namespace Off {
 	constexpr uint32_t Mopp_Code = 20;      // ptr to hkpMoppCode
 	constexpr uint32_t Mopp_Child = 52;     // ptr in hkpSingleShapeContainer (+20+4+16+4+4+4=52)
 
-	// hkpShapeCollection : hkpShape (+16 disableWelding(u8) + collectionType(u8) + pad = 20 bytes)
-	constexpr uint32_t ShapeCollection_DisableWelding = 16;
-	constexpr uint32_t ShapeCollection_CollectionType = 17;
+	// hkpShapeCollection : hkpShape, hkpShapeContainer (interface vtable at +16),
+	// then disableWelding(u8) at +20 and collectionType(u8) at +21; 24 bytes.
+	constexpr uint32_t ShapeCollection_DisableWelding = 20;
+	constexpr uint32_t ShapeCollection_CollectionType = 21;
 
 	// hkpListShape : hkpShapeCollection (base = 20 bytes)
 	constexpr uint32_t List_ChildInfo = 24;     // hkArray<ChildInfo> (12 bytes) - after ShapeCollection base(20) + pad
@@ -132,7 +131,7 @@ namespace Off {
 	constexpr uint32_t PhysSys_UserData = 60;
 	constexpr uint32_t PhysSys_Active = 64;        // bool
 
-	// hkpCompressedMeshShape : hkpShapeCollection (Havok 5.5)
+	// hkpCompressedMeshShape : hkpShapeCollection (Havok 7.0 / 7.1)
 	//
 	// Full serialized layout (0xE0 = 224 bytes) from Ghidra RE of Havok reflection data
 	// in legouniverse.exe. The class inherits hkpShapeCollection which ends at +0x18
@@ -159,8 +158,8 @@ namespace Off {
 	constexpr uint32_t CMS_ConvexPieces   = 0x84; // hkArray<ConvexPiece> (12 bytes, element=0x40)
 	constexpr uint32_t CMS_Error          = 0x90; // float — quantization scale
 	constexpr uint32_t CMS_Bounds         = 0xA0; // hkAabb (32 bytes: min hkVector4 + max hkVector4)
-	constexpr uint32_t CMS_NumMaterials   = 0xC4; // u16
-	constexpr uint32_t CMS_MaterialStride = 0xC6; // u16
+	constexpr uint32_t CMS_MaterialStride = 0xC4; // u16 (materialStriding)
+	constexpr uint32_t CMS_NumMaterials   = 0xC6; // u16
 	constexpr uint32_t CMS_NamedMaterials = 0xC8; // hkArray<NamedMaterial> (12 bytes)
 
 	// hkpCompressedMeshShape::Chunk (0x50 = 80 bytes)
@@ -194,9 +193,8 @@ namespace Off {
 	// =========================================================================
 	// hkpRigidBody / hkpEntity / hkpWorldObject (runtime layout)
 	//
-	// LEGO Universe ships Havok 5.5 and 7.1 HKX files (packfile versions 5 and 7, 32-bit).
-	// Binary packfiles store objects at their full runtime size with
-	// nosave fields zeroed, so these runtime offsets apply directly.
+	// Havok 7.1 layout. Binary packfiles store objects at their full runtime
+	// size with nosave fields zeroed.
 	//
 	// Class hierarchy (all offsets from object start):
 	//   hkBaseObject          +0x00  vtable

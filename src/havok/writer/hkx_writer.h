@@ -9,6 +9,8 @@
 
 namespace Hkx {
 
+// Only Havok-7.1.0-r1 / file version 7 / 4-byte pointers can be written; Write
+// fails with GetError() set for anything else.
 struct WriteOptions {
     std::string havokVersion = "Havok-7.1.0-r1";
     uint32_t fileVersion = 7;
@@ -106,7 +108,6 @@ private:
     std::string m_Error;
 
     // Known Havok 7.1.0 class signatures (from LU client)
-    static const std::unordered_map<std::string, uint32_t> s_ClassSignatures;
 };
 
 } // namespace Hkx

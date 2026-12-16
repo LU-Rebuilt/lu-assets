@@ -1,7 +1,10 @@
 // HKX file parser — reads Havok binary packfile, tagged binary, and XML formats.
 //
 // Dispatches to the correct reader based on file magic bytes:
-//   0x57E0E057 / 0x10C0C010 → binary packfile (Havok 5.5/7.1, used by LU client)
+//   0x57E0E057 / 0x10C0C010 → binary packfile (Havok 4.5, 5.1, 6.5, 7.0 and 7.1
+//                             in LU's files; each object is read with the
+//                             layout of its class in the version that saved
+//                             it, from havok/classes)
 //   0xCAB00D1E / 0xD011FACE → tagged binary (Havok 2010+)
 //   "<?xml" / "<hkpackfile"  → Havok XML format
 //
@@ -20,9 +23,11 @@
 //   - Ghidra RE of legouniverse.exe — binary offsets and class identification
 #pragma once
 
+#include "havok/classes/hk_classes.h"
 #include "havok/types/hkx_types.h"
 
 #include <memory>
+#include <string_view>
 #include <filesystem>
 
 namespace Hkx {
@@ -57,9 +62,42 @@ private:
     RootLevelContainerInfo ReadRootLevelContainer(uint32_t offset);
     SceneMesh ReadSceneMesh(uint32_t meshSectionOffset);
     SceneInfo ReadScene(uint32_t sceneOffset);
-    SceneNode ReadSceneNode(uint32_t nodeOffset, SceneInfo& scene);
-    void ReadShapeCommon(ShapeInfo& info, const uint8_t* objData, size_t remaining);
-    void ReadCompressedMeshShape(ShapeInfo& info, uint32_t offset, const uint8_t* objData, size_t remaining);
+    SceneNode ReadSceneNode(uint32_t nodeOffset, SceneInfo& scene, int depth);
+    void ReadShapeCommon(ShapeInfo& info, uint32_t offset);
+    void ReadCompressedMeshShape(ShapeInfo& info, uint32_t offset);
+    void ReadExtendedMeshShape(ShapeInfo& info, uint32_t offset);
+
+    // --- Member access through the file version's class layouts ---
+    // A member located in the data section: `at` is its data-section offset.
+    struct FieldRef {
+        uint32_t at = 0;
+        const lu::assets::havok::HkMember* member = nullptr;
+        explicit operator bool() const { return member != nullptr; }
+    };
+    // An array member's contents: `data` is the data-section offset of the
+    // first element (0xFFFFFFFF if none), `stride` the element size.
+    struct ArrayRef {
+        uint32_t data = 0xFFFFFFFF;
+        uint32_t count = 0;
+        uint32_t stride = 0;
+        const lu::assets::havok::HkClass* elementClass = nullptr;
+    };
+    const lu::assets::havok::HkClass* ClassAt(uint32_t objectOffset) const;
+    // Member `path` of the object at `objectOffset` (class from its virtual fixup).
+    FieldRef Field(uint32_t objectOffset, std::string_view path) const;
+    // Member `path` of a `cls` instance at `base` (array elements, embedded structs).
+    FieldRef FieldOf(const lu::assets::havok::HkClass* cls, uint32_t base, std::string_view path) const;
+    bool Fits(const FieldRef& f) const;
+    int64_t ReadInt(const FieldRef& f, int64_t fallback = 0) const;
+    float ReadReal(const FieldRef& f, float fallback = 0.0f) const;
+    Vector4 ReadVec(const FieldRef& f, uint32_t index = 0) const;
+    Quaternion ReadQuatField(const FieldRef& f) const;
+    Transform ReadTransformField(const FieldRef& f) const;
+    uint32_t ReadPtr(const FieldRef& f) const;
+    std::string ReadStr(const FieldRef& f) const;
+    ArrayRef ReadArray(const FieldRef& f) const;
+    std::vector<uint16_t> ReadU16Array(const FieldRef& f) const;
+    std::vector<uint8_t> ReadU8Array(const FieldRef& f) const;
 
     uint32_t ReadU32(const uint8_t* ptr) const;
     uint16_t ReadU16(const uint8_t* ptr) const;
@@ -76,8 +114,6 @@ private:
     std::string ResolveString(uint32_t ptrOffset) const;
     std::vector<std::pair<uint32_t, uint32_t>> GetFixupsInRange(uint32_t start, uint32_t end) const;
     ShapeType ClassifyShape(const std::string& className) const;
-    std::vector<uint16_t> ReadInlineArrayU16(uint32_t dataOffset) const;
-    std::vector<uint8_t> ReadInlineArrayU8(uint32_t dataOffset) const;
 
     // Binary packfile internal state
     const uint8_t* m_Data = nullptr;
@@ -139,7 +175,11 @@ private:
     uint32_t m_ClassnamesSectionStart = 0;
     const uint8_t* m_ClassnamesSection = nullptr;
 
-    std::unordered_map<uint32_t, std::string> m_ObjectClasses;
+    // Class layouts of the file's Havok version (set by ParseHeader).
+    const lu::assets::havok::HkClassRegistry* m_Registry = nullptr;
+    // Data-section offset -> class, for every object with a virtual fixup.
+    std::unordered_map<uint32_t, const lu::assets::havok::HkClass*> m_ObjectClassDefs;
+    std::unordered_map<uint32_t, std::string> m_ObjectClasses; // canonical names
     std::map<uint32_t, uint32_t> m_ObjectSizes;
     ParseResult m_Result;
 };

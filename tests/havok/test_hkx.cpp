@@ -74,6 +74,15 @@ struct LFix {
     uint32_t dstOff;
 };
 
+// Header of the packfiles build_packfile makes. Defaults to an LU 7.1 file
+// (the layouts the object helpers below use); tests may change it.
+struct PackfileVersion {
+    uint32_t fileVersion = 7;
+    const char* contents = "Havok-7.1.0-r1";
+    uint8_t emptyBaseClassOptimization = 1;
+};
+static PackfileVersion g_version;
+
 // Build a complete minimal binary packfile.
 // classEntries: all class names in the __classnames__ section.
 // vfixups: virtual fixup table (binds objects to class names).
@@ -154,11 +163,11 @@ static std::vector<uint8_t> build_packfile(
     b.u32(BINARY_MAGIC_0);        // magic[0]
     b.u32(BINARY_MAGIC_1);        // magic[1]
     b.u32(0);                      // userTag
-    b.u32(8);                      // fileVersion = 8 (Havok 2010.2)
+    b.u32(g_version.fileVersion);  // fileVersion
     b.u8(4);                       // pointerSize
     b.u8(1);                       // littleEndian
     b.u8(0);                       // reusePaddingOptimization
-    b.u8(0);                       // emptyBaseClassOptimization
+    b.u8(g_version.emptyBaseClassOptimization);
     b.u32(NUM_SECTIONS);           // numSections
     b.u32(1);                      // contentsSectionIndex -> __data__
     b.u32(0);                      // contentsSectionOffset
@@ -166,9 +175,9 @@ static std::vector<uint8_t> build_packfile(
     b.u32(0);                      // contentsClassNameSectionOffset
     // contentsVersion[16]
     {
-        const char ver[] = "hk_2010.2.0-r1";
-        b.bytes(ver, sizeof(ver) - 1);
-        b.zeros(16 - (sizeof(ver) - 1));
+        size_t n = strlen(g_version.contents);
+        b.bytes(g_version.contents, n);
+        b.zeros(16 - n);
     }
     b.u32(0);                      // flags
     b.i16(-1);                     // maxPredicate
@@ -320,9 +329,31 @@ TEST(HKX, MinimalPackfileParses) {
     HkxFile hkx;
     auto r = hkx.Parse(data.data(), data.size());
     EXPECT_TRUE(r.success) << r.error;
-    EXPECT_EQ(r.fileVersion, 8u);
+    EXPECT_EQ(r.fileVersion, 7u);
     EXPECT_EQ(r.pointerSize, 4u);
-    EXPECT_EQ(r.havokVersion, "hk_2010.2.0-r1");
+    EXPECT_EQ(r.havokVersion, "Havok-7.1.0-r1");
+}
+
+// Packfiles from a Havok version LU's client has no class layouts for are
+// rejected, not read with the wrong layout.
+TEST(HKX, UnknownHavokVersionRejected) {
+    g_version = {8, "hk_2010.2.0-r1", 1};
+    auto data = build_packfile({}, {}, {}, {});
+    g_version = {};
+    HkxFile hkx;
+    auto r = hkx.Parse(data.data(), data.size());
+    EXPECT_FALSE(r.success);
+    EXPECT_NE(r.error.find("Unsupported Havok version 'hk_2010.2.0-r1'"), std::string::npos) << r.error;
+}
+
+TEST(HKX, OtherLayoutRulesRejected) {
+    g_version = {7, "Havok-7.1.0-r1", 0};
+    auto data = build_packfile({}, {}, {}, {});
+    g_version = {};
+    HkxFile hkx;
+    auto r = hkx.Parse(data.data(), data.size());
+    EXPECT_FALSE(r.success);
+    EXPECT_NE(r.error.find("layout rules"), std::string::npos) << r.error;
 }
 
 // A packfile with a single class entry in __classnames__ must populate classEntries.
@@ -1119,4 +1150,133 @@ TEST(HKX, UnsupportedVersionFails) {
     auto r = hkx.Parse(data.data(), data.size());
     EXPECT_FALSE(r.success);
     EXPECT_FALSE(r.error.empty());
+}
+
+// ============================================================================
+// Writer: 7.1 only, and what it writes reads back through the class layouts.
+// ============================================================================
+
+#include "havok/writer/hkx_writer.h"
+
+#include <filesystem>
+
+TEST(HKXWriter, RejectsVersionsOtherThan71) {
+    HkxWriter w;
+    WriteOptions opts;
+    opts.havokVersion = "Havok-6.5.0-r1";
+    opts.fileVersion = 6;
+    auto out = std::filesystem::temp_directory_path() / "lu_assets_hkx_writer_reject.hkx";
+    EXPECT_FALSE(w.Write(out, std::vector<RigidBodyInfo>{}, opts));
+    EXPECT_NE(w.GetError().find("Havok-7.1.0-r1"), std::string::npos) << w.GetError();
+    EXPECT_FALSE(std::filesystem::exists(out));
+}
+
+TEST(HKXWriter, BoxRigidBodyRoundTrips) {
+    RigidBodyInfo rb;
+    rb.name = "crate";
+    rb.material.friction = 0.25f;
+    rb.material.restitution = 0.125f;
+    rb.collisionFilterInfo = 0x1234;
+    rb.motion.type = MotionType::Fixed;
+    rb.motion.motionState.transform.col0 = {1, 0, 0, 0};
+    rb.motion.motionState.transform.col1 = {0, 1, 0, 0};
+    rb.motion.motionState.transform.col2 = {0, 0, 1, 0};
+    rb.motion.motionState.transform.translation = {4, 5, 6, 1};
+    rb.motion.gravityFactor = 1.0f;
+    rb.shape.type = ShapeType::Box;
+    rb.shape.className = "hkpBoxShape";
+    rb.shape.radius = 0.05f;
+    rb.shape.halfExtents = {1, 2, 3, 0};
+
+    auto out = std::filesystem::temp_directory_path() / "lu_assets_hkx_writer_box.hkx";
+    HkxWriter w;
+    ASSERT_TRUE(w.Write(out, std::vector<RigidBodyInfo>{rb})) << w.GetError();
+
+    HkxFile hkx;
+    auto r = hkx.Parse(out);
+    std::filesystem::remove(out);
+    ASSERT_TRUE(r.success) << r.error;
+    EXPECT_EQ(r.havokVersion, "Havok-7.1.0-r1");
+    ASSERT_EQ(r.rigidBodies.size(), 1u);
+    const auto& back = r.rigidBodies[0];
+    EXPECT_EQ(back.name, "crate");
+    EXPECT_FLOAT_EQ(back.material.friction, 0.25f);
+    EXPECT_FLOAT_EQ(back.material.restitution, 0.125f);
+    EXPECT_EQ(back.collisionFilterInfo, 0x1234u);
+    EXPECT_EQ(back.motion.type, MotionType::Fixed);
+    EXPECT_FLOAT_EQ(back.position.x, 4.0f);
+    EXPECT_FLOAT_EQ(back.position.z, 6.0f);
+    EXPECT_EQ(back.shape.type, ShapeType::Box);
+    EXPECT_FLOAT_EQ(back.shape.halfExtents.y, 2.0f);
+    EXPECT_FLOAT_EQ(back.shape.radius, 0.05f);
+    // __classnames__ carries the client's 7.1 signatures.
+    bool sawRigidBody = false;
+    for (const auto& c : r.classEntries) {
+        if (c.name == "hkpRigidBody") {
+            sawRigidBody = true;
+            EXPECT_EQ(c.signature, 0xaa8c3b19u);
+        }
+    }
+    EXPECT_TRUE(sawRigidBody);
+}
+
+// Collections: list children, simple mesh triangles and a storage extended mesh
+// come back through the reader at the client's 7.1 offsets.
+TEST(HKXWriter, CollectionsRoundTrip) {
+    ShapeInfo box;
+    box.type = ShapeType::Box;
+    box.halfExtents = {1, 1, 1, 0};
+
+    ShapeInfo mesh;
+    mesh.type = ShapeType::SimpleContainer;
+    mesh.collectionType = 4; // COLLECTION_SIMPLE_MESH
+    mesh.planeEquations = {{0, 0, 0, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+    mesh.triangles = {{0, 1, 2}, {0, 2, 3}};
+    mesh.numTriangles = 2;
+
+    ShapeInfo ems;
+    ems.type = ShapeType::ExtendedMesh;
+    ems.disableWelding = true;
+    ems.planeEquations = {{0, 0, 0, 0}, {2, 0, 0, 0}, {0, 2, 0, 0}, {0, 0, 2, 0}, {2, 2, 2, 0}};
+    ems.triangles = {{0, 1, 2}, {1, 2, 3}, {2, 3, 4}};
+
+    ShapeInfo list;
+    list.type = ShapeType::List;
+    list.children = {box, mesh, ems};
+    list.childCollisionFilterInfos = {7, 8, 9};
+
+    RigidBodyInfo rb;
+    rb.name = "collections";
+    rb.shape = list;
+
+    auto out = std::filesystem::temp_directory_path() / "lu_assets_hkx_writer_collections.hkx";
+    HkxWriter w;
+    ASSERT_TRUE(w.Write(out, std::vector<RigidBodyInfo>{rb})) << w.GetError();
+    HkxFile hkx;
+    auto r = hkx.Parse(out);
+    std::filesystem::remove(out);
+    ASSERT_TRUE(r.success) << r.error;
+    ASSERT_EQ(r.rigidBodies.size(), 1u);
+    const auto& l = r.rigidBodies[0].shape;
+    ASSERT_EQ(l.type, ShapeType::List);
+    ASSERT_EQ(l.children.size(), 3u);
+    EXPECT_EQ(l.childCollisionFilterInfos, (std::vector<uint32_t>{7, 8, 9}));
+    EXPECT_EQ(l.children[0].type, ShapeType::Box);
+
+    const auto& m = l.children[1];
+    EXPECT_EQ(m.className, "hkpSimpleMeshShape");
+    EXPECT_EQ(m.collectionType, 4);
+    ASSERT_EQ(m.triangles.size(), 2u);
+    EXPECT_EQ(m.triangles[1].c, 3u);
+    EXPECT_EQ(m.planeEquations.size(), 4u);
+
+    const auto& e = l.children[2];
+    EXPECT_EQ(e.className, "hkpStorageExtendedMeshShape");
+    EXPECT_TRUE(e.disableWelding);
+    EXPECT_EQ(e.collectionType, 1); // COLLECTION_EXTENDED_MESH
+    ASSERT_EQ(e.triangles.size(), 3u);
+    EXPECT_EQ(e.triangles[2].a, 2u);
+    EXPECT_EQ(e.triangles[2].c, 4u);
+    ASSERT_EQ(e.planeEquations.size(), 5u);
+    EXPECT_FLOAT_EQ(e.planeEquations[4].y, 2.0f);
 }

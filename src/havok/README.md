@@ -48,7 +48,7 @@ Offset  Size  Type      Field
 - Mopp (hkpMoppBvTreeShape): MOPP code for BVH acceleration
 - ConvexTransform/ConvexTranslate: shape with additional transform
 
-**hkpCompressedMeshShape** (Havok 5.5):
+**hkpCompressedMeshShape** (Havok 7.0 / 7.1 only; no LU file uses it):
 - Chunks (80 bytes each): quantized vertices + triangle indices + offset for dequantization
 - BigTriangles (16 bytes each): full-precision triangle indices into bigVertices
 - ConvexPieces (64 bytes each): quantized convex hulls with face topology
@@ -67,15 +67,27 @@ The LEGO Universe client ships HKX files in multiple Havok versions:
 | **Havok 7.1** | 7 | `Havok-7.1.0-` |
 | **Tagged binary** | — | (type metadata inline) |
 
-The parser supports **packfile versions 4-11** and handles version-conditional field offsets:
-- `hkpConvexVerticesShape` plane equations offset differs between v5 (0x60) and v7 (0x70)
-- `hkpConvexVerticesShape` connectivity offset differs between v5 (0x70) and v7 (0x80)
+The semantic reader reads every object with the layout its class has in the
+file's own Havok version. Those layouts come from the client's class registries
+(see `classes/README.md`). Packfiles from other Havok versions, or with other
+layout rules than LU's, are rejected with an error. Examples of how far the
+layouts move between versions:
+- `hkpConvexVerticesShape::planeEquations` is at +0x50 in 4.5 to 6.5 and at
+  +0x54 in 7.x, where `convexPiece` is inserted before it. `connectivity`
+  arrives in 6.5 at +0x5C and moves to +0x60 in 7.x.
+- `hkpRigidBody::material` is at +88 (4.5), +128 (5.1), +136 (6.5) and +140
+  (7.x). `motion` is at +160, +208, +224 and +224.
+- The `hkx*` scene classes are plain structs with SimpleArrays until 6.5, and
+  hkReferencedObjects with hkArrays from 7.0.
+- `hkRootLevelContainer` variants are 16 bytes until 6.5 and 12 bytes from 7.0.
+- Havok 4.5 physics classes have no `hkp` prefix (`hkRigidBody`, `hkBoxShape`,
+  ...). The reader reports them under their `hkp` names.
 
 The **tagged binary format** (magic 0xCAB00D1E) encodes type metadata inline — used by Havok 2010+.
 
 The **XML format** (`<hkpackfile>`) is human-readable and version-independent.
 
-The HKX writer outputs **Havok 7.1.0** format by default (packfile version 7).
+The HKX writer outputs **Havok 7.1.0** packfiles only (packfile version 7) and refuses any other version.
 
 ## Key Details
 

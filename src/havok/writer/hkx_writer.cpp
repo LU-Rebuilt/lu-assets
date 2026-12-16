@@ -1,4 +1,5 @@
 #include "havok/writer/hkx_writer.h"
+#include "havok/classes/hk_classes.h"
 
 #include <fstream>
 #include <cstring>
@@ -8,29 +9,6 @@
 
 namespace Hkx {
 
-const std::unordered_map<std::string, uint32_t> HkxWriter::s_ClassSignatures = {
-    {"hkClass",                    0x14425e51},
-    {"hkClassMember",              0x4a986551},
-    {"hkClassEnum",                0x8a3609cf},
-    {"hkClassEnumItem",            0xce6f8a6c},
-    {"hkRootLevelContainer",       0x2772c11e},
-    {"hkpPhysicsData",             0xc2a461e4},
-    {"hkpPhysicsSystem",           0xff724c17},
-    {"hkpRigidBody",               0xaa8c3b19},
-    {"hkpBoxShape",                0x3444d2d5},
-    {"hkpSphereShape",             0x0795d9fa},
-    {"hkpCapsuleShape",            0x06d47650},
-    {"hkpCylinderShape",           0x3e463c3a},
-    {"hkpConvexVerticesShape",     0x4e8ab2b7},
-    {"hkpConvexTransformShape",    0xae3e5017},
-    {"hkpConvexTranslateShape",    0x5ba0a5f7},
-    {"hkpListShape",               0xa1937cbd},
-    {"hkpTransformShape",          0x787ef513},
-    {"hkpMoppBvTreeShape",         0x90b29d39},
-    {"hkpMoppCode",                0x924c2661},
-    {"hkpSimpleMeshShape",         0x16b3c811},
-    {"hkpStorageExtendedMeshShape",0x5db9a717},
-};
 
 // --- Primitive write helpers ---
 
@@ -139,9 +117,11 @@ uint32_t HkxWriter::RegisterClass(const std::string& name) {
     auto it = m_RegisteredClasses.find(name);
     if (it != m_RegisteredClasses.end()) return it->second.nameOffset;
 
+    // The signature the 1.10.64 client computes for the 7.1 class (hkClass::getSignature).
     uint32_t sig = 0;
-    auto sigIt = s_ClassSignatures.find(name);
-    if (sigIt != s_ClassSignatures.end()) sig = sigIt->second;
+    if (const auto* reg = lu::assets::havok::FindHkClassRegistry("Havok-7.1.0-r1")) {
+        if (const auto* cls = reg->Find(name)) sig = cls->signature;
+    }
 
     // Write to classnames section: [u32 signature][u8 0x09][null-terminated name]
     auto& cs = m_ClassnamesSection;
@@ -359,14 +339,18 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
     }
 
     case ShapeType::List: {
+        // hkpListShape (7.1, 112 bytes): hkpShapeCollection puts the
+        // hkpShapeContainer interface vtable at +0x10, disableWelding at +0x14,
+        // collectionType at +0x15.
         AddVirtualFixup(offset, "hkpListShape");
         WriteU32(0);               // +0x00
         WriteU16(0); WriteU16(0);  // +0x04
         WriteU32(shape.userData);   // +0x08
         WriteU32(shape.shapeTypeEnum); // +0x0C
-        WriteU8(shape.disableWelding ? 1 : 0); // +0x10
-        WriteU8(shape.collectionType);          // +0x11
-        PadTo(offset + 24);        // pad to +0x18 (ShapeCollection base=20, aligned to 24)
+        WriteU32(0);               // +0x10 hkpShapeContainer vtable
+        WriteU8(shape.disableWelding ? 1 : 0); // +0x14
+        WriteU8(shape.collectionType);          // +0x15 (COLLECTION_LIST = 0)
+        PadTo(offset + 24);
         // ChildInfo array at +0x18
         uint32_t childArrayPtrOff = WriteArray(static_cast<uint32_t>(shape.children.size()));
         WriteU16(shape.listFlags);       // +0x24
@@ -374,7 +358,8 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
         PadTo(offset + 48);        // pad to +0x30 for Vector4 alignment
         WriteVector4(shape.listAabbHalfExtents); // +0x30
         WriteVector4(shape.listAabbCenter);       // +0x40
-        Pad(16);
+        // +0x50 enabledChildren[8]: every child enabled, as in LU's files
+        for (int i = 0; i < 8; i++) WriteU32(0xFFFFFFFFu);
 
         // First write all child shapes so we have their offsets
         std::vector<uint32_t> childShapeOffsets;
@@ -387,31 +372,35 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
         uint32_t childInfoDataOff = Pos();
         AddLocalFixup(childArrayPtrOff, childInfoDataOff);
         for (size_t i = 0; i < shape.children.size(); i++) {
+            // ChildInfo {shape*, collisionFilterInfo, shapeSize, numChildShapes}
             uint32_t entryOff = Pos();
             WriteU32(0); // shape ptr (global fixup)
             uint32_t filterInfo = (i < shape.childCollisionFilterInfos.size()) ?
                 shape.childCollisionFilterInfos[i] : 0;
             WriteU32(filterInfo);
-            WriteU32(0); // numChildShapeKeys
-            WriteU32(0xFFFFFFFF); // shapeKey
+            WriteU32(0); // shapeSize (runtime)
+            WriteU32(0); // numChildShapes (runtime)
             AddGlobalFixup(entryOff, 2, childShapeOffsets[i]);
         }
         break;
     }
 
     case ShapeType::SimpleContainer: {
+        // hkpSimpleMeshShape (7.1, 68 bytes): container vtable at +0x10,
+        // disableWelding +0x14, collectionType +0x15 (COLLECTION_SIMPLE_MESH = 4).
         AddVirtualFixup(offset, "hkpSimpleMeshShape");
         WriteU32(0);               // +0x00
         WriteU16(0); WriteU16(0);  // +0x04
         WriteU32(shape.userData);   // +0x08
         WriteU32(shape.shapeTypeEnum); // +0x0C
-        WriteU8(shape.disableWelding ? 1 : 0); // +0x10
-        WriteU8(shape.collectionType);          // +0x11
-        PadTo(offset + 24);        // pad to +0x18
+        WriteU32(0);               // +0x10 hkpShapeContainer vtable
+        WriteU8(shape.disableWelding ? 1 : 0); // +0x14
+        WriteU8(shape.collectionType);          // +0x15
+        PadTo(offset + 24);
         // Vertices array at +0x18
         uint32_t vertArrayPtrOff = WriteArray(static_cast<uint32_t>(shape.planeEquations.size()));
         // Triangles array at +0x24
-        uint32_t triArrayPtrOff = WriteArray(shape.numTriangles);
+        uint32_t triArrayPtrOff = WriteArray(static_cast<uint32_t>(shape.triangles.size()));
         // MaterialIndices array at +0x30 (empty)
         WriteArray(0);
         // Radius at +0x3C
@@ -420,7 +409,6 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
         WriteU8(shape.weldingType);
         Pad(16);
 
-        // Write vertex data
         if (!shape.planeEquations.empty()) {
             Pad(16);
             uint32_t vertDataOff = Pos();
@@ -429,9 +417,16 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
                 WriteVector4(v);
             }
         }
-
-        // Triangle data would go here but we don't currently store triangle indices
-        // in the reader (only vertex count and triangle count)
+        // hkpSimpleMeshShape::Triangle {int a, b, c; uint16 weldingInfo} (16 bytes)
+        if (!shape.triangles.empty()) {
+            Pad(16);
+            uint32_t triDataOff = Pos();
+            AddLocalFixup(triArrayPtrOff, triDataOff);
+            for (const auto& t : shape.triangles) {
+                WriteU32(t.a); WriteU32(t.b); WriteU32(t.c);
+                WriteU16(0); WriteU16(0);
+            }
+        }
         break;
     }
 
@@ -501,57 +496,86 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
             WriteU32(tri.a); WriteU32(tri.b); WriteU32(tri.c); WriteU32(0); // material=0
         }
 
-        // Now write the ExtendedMeshShape itself
+        // Now the hkpStorageExtendedMeshShape itself, laid out from the
+        // client's 7.1 class table and filled the way LU's own files are: one
+        // triangles subpart (also copied into embeddedTrianglesSubpart), 32-bit
+        // indices 16 bytes apart, per-triangle weldingInfo.
+        const auto* reg = lu::assets::havok::FindHkClassRegistry("Havok-7.1.0-r1");
+        const auto* emsClass = reg->Find("hkpStorageExtendedMeshShape");
+        const auto* subClass = reg->Find("hkpExtendedMeshShapeTrianglesSubpart");
+        auto at = [&](const lu::assets::havok::HkClass* c, uint32_t base, const char* path) {
+            return base + reg->FindMember(*c, path).offset;
+        };
+        uint32_t numTris = static_cast<uint32_t>(shape.triangles.size());
+        uint32_t numVerts = static_cast<uint32_t>(shape.planeEquations.size());
+        auto writeSubpart = [&](uint32_t base) {
+            WriteU8At(at(subClass, base, "type"), 0);                      // SUBPART_TRIANGLES
+            WriteU8At(at(subClass, base, "materialIndexStridingType"), 1); // MATERIAL_INDICES_INT8
+            WriteU16At(at(subClass, base, "numMaterials"), 1);
+            WriteU32At(at(subClass, base, "numTriangleShapes"), numTris);
+            WriteU32At(at(subClass, base, "vertexStriding"), 16);
+            WriteU32At(at(subClass, base, "numVertices"), numVerts);
+            WriteU32At(at(subClass, base, "indexStriding"), 16);
+            WriteU8At(at(subClass, base, "stridingType"), 3);              // INDICES_INT32 (7.1 values)
+        };
+
         Pad(16);
-        offset = Pos(); // update offset to point to the shape, not the storage
+        offset = Pos(); // the shape, not the storage, is what callers point at
         AddVirtualFixup(offset, "hkpStorageExtendedMeshShape");
-        WriteU32(0); WriteU16(0); WriteU16(0); // base
-        WriteU32(shape.userData);  // +0x08
-        WriteU32(shape.shapeTypeEnum); // +0x0C
-        WriteU32(0); // disableWelding
-        WriteU32(7); // collectionType = COLLECTION_EXTENDED_MESH
+        PadTo(offset + emsClass->size);
+        WriteU32At(offset + 0x08, shape.userData);
+        WriteU32At(offset + 0x0C, shape.shapeTypeEnum);
+        WriteU8At(at(emsClass, offset, "disableWelding"), shape.disableWelding ? 1 : 0);
+        WriteU8At(at(emsClass, offset, "collectionType"), 1); // COLLECTION_EXTENDED_MESH
+        writeSubpart(at(emsClass, offset, "embeddedTrianglesSubpart"));
+        WriteVector4At(at(emsClass, offset, "scaling"), {1, 1, 1, 1});
 
-        // embeddedTrianglesSubpart (112 bytes of zeros for the inline struct)
-        for (int i = 0; i < 28; i++) WriteU32(0);
-
-        // aabbHalfExtents, aabbCenter (compute from vertices)
         float bmin[3] = {1e30f,1e30f,1e30f}, bmax[3] = {-1e30f,-1e30f,-1e30f};
         for (const auto& v : shape.planeEquations) {
             bmin[0]=std::min(bmin[0],v.x); bmin[1]=std::min(bmin[1],v.y); bmin[2]=std::min(bmin[2],v.z);
             bmax[0]=std::max(bmax[0],v.x); bmax[1]=std::max(bmax[1],v.y); bmax[2]=std::max(bmax[2],v.z);
         }
-        float hx=(bmax[0]-bmin[0])*0.5f, hy=(bmax[1]-bmin[1])*0.5f, hz=(bmax[2]-bmin[2])*0.5f;
-        float cx=(bmin[0]+bmax[0])*0.5f, cy=(bmin[1]+bmax[1])*0.5f, cz=(bmin[2]+bmax[2])*0.5f;
-        WriteFloat(hx); WriteFloat(hy); WriteFloat(hz); WriteFloat(0);
-        WriteFloat(cx); WriteFloat(cy); WriteFloat(cz); WriteFloat(0);
+        if (shape.planeEquations.empty()) { for (int i = 0; i < 3; i++) bmin[i] = bmax[i] = 0; }
+        WriteVector4At(at(emsClass, offset, "aabbHalfExtents"),
+            {(bmax[0]-bmin[0])*0.5f, (bmax[1]-bmin[1])*0.5f, (bmax[2]-bmin[2])*0.5f, 0});
+        WriteVector4At(at(emsClass, offset, "aabbCenter"),
+            {(bmin[0]+bmax[0])*0.5f, (bmin[1]+bmax[1])*0.5f, (bmin[2]+bmax[2])*0.5f, 1});
+        WriteU32At(at(emsClass, offset, "numBitsForSubpartIndex"), 12);
+        WriteU8At(at(emsClass, offset, "weldingType"), shape.weldingType);
+        WriteU32At(at(emsClass, offset, "cachedNumChildShapes"), numTris);
 
-        // Various fields until meshstorage
-        WriteU32(0); // numBitsForSubpartIndex
-        // trianglesSubparts, shapesSubparts, weldingInfo (hkArrays, empty)
-        for (int i = 0; i < 3; i++) { WriteU32(0); WriteU32(0); WriteU32(0x80000000u); }
-        WriteU16(0); WriteU16(0); // weldingType + padding
-        WriteU32(0); // defaultCollisionFilterInfo
-        WriteU32(0); // cachedNumChildShapes
-        WriteFloat(0.01f); // triangleRadius
+        auto writeArrayAt = [&](uint32_t field, uint32_t count) {
+            WriteU32At(field, 0);
+            WriteU32At(field + 4, count);
+            WriteU32At(field + 8, count | 0x80000000u);
+        };
+        uint32_t subArr = at(emsClass, offset, "trianglesSubparts");
+        uint32_t weldArr = at(emsClass, offset, "weldingInfo");
+        uint32_t msArr = at(emsClass, offset, "meshstorage");
+        writeArrayAt(subArr, 1);
+        writeArrayAt(at(emsClass, offset, "shapesSubparts"), 0);
+        writeArrayAt(weldArr, numTris);
+        writeArrayAt(msArr, 1);
+        writeArrayAt(at(emsClass, offset, "shapestorage"), 0);
 
-        // meshstorage hkArray<hkpStorageExtendedMeshShapeMeshSubpartStorage*>
-        uint32_t msArrayPtrOff = Pos();
-        WriteU32(0); // ptr
-        WriteU32(1); // size (1 storage)
-        WriteU32(1 | 0x80000000u);
-
-        // shapestorage (empty)
-        WriteU32(0); WriteU32(0); WriteU32(0x80000000u);
-
+        // trianglesSubparts[0]
         Pad(16);
-
-        // Write the meshstorage pointer array (1 entry pointing to storageOff)
-        uint32_t msArrayDataOff = Pos();
-        AddLocalFixup(msArrayPtrOff, msArrayDataOff);
-        uint32_t storagePtrOff = Pos();
-        WriteU32(0); // ptr to storage
-        AddLocalFixup(storagePtrOff, storageOff);
-
+        uint32_t subData = Pos();
+        PadTo(subData + subClass->size);
+        writeSubpart(subData);
+        AddLocalFixup(subArr, subData);
+        // weldingInfo: one uint16 per triangle
+        if (numTris) {
+            Pad(16);
+            AddLocalFixup(weldArr, Pos());
+            for (uint32_t i = 0; i < numTris; i++) WriteU16(0);
+        }
+        // meshstorage: pointer to the storage object
+        Pad(16);
+        uint32_t msData = Pos();
+        AddLocalFixup(msArr, msData);
+        WriteU32(0);
+        AddGlobalFixup(msData, 2, storageOff);
         break;
     }
 
@@ -574,7 +598,7 @@ uint32_t HkxWriter::WriteRigidBody(const RigidBodyInfo& rb) {
     uint32_t base = Pos();
     AddVirtualFixup(base, "hkpRigidBody");
 
-    // hkpRigidBody serialized layout (Havok 5.5/7.1, 32-bit):
+    // hkpRigidBody serialized layout (Havok 7.1, 32-bit):
     //
     // Binary packfiles store objects at their full runtime size (0x220 = 544 bytes)
     // with nosave fields zeroed. All offsets from hkx_binary_offsets.h, verified
@@ -818,6 +842,16 @@ bool HkxWriter::Write(const std::filesystem::path& outputPath,
                        const ParseResult& result,
                        const WriteOptions& options) {
     Reset();
+    // Objects are laid out with the 7.1 class layouts (hkx_binary_offsets.h,
+    // checked against havok/classes by the tests); other versions lay the same
+    // classes out differently, so refuse them rather than write a file the
+    // client would misread.
+    if (options.havokVersion != "Havok-7.1.0-r1" || options.fileVersion != 7 || options.pointerSize != 4) {
+        m_Error = "HkxWriter writes Havok-7.1.0-r1 packfiles (file version 7, 4-byte pointers) only; asked for '" +
+                  options.havokVersion + "', file version " + std::to_string(options.fileVersion) +
+                  ", pointer size " + std::to_string(options.pointerSize);
+        return false;
+    }
     m_FileVersion = options.fileVersion;
 
     // Write physics data hierarchy
