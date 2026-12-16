@@ -107,6 +107,17 @@ It writes what the client's `hkBinaryPackfileReader` expects:
   same, only slower.
 - Storage extended meshes with their triangle subpart and their convex
   children (one shapes subpart).
+- `hkpTransformShape::rotation`, the transform's rotation as a quaternion.
+  It used to be left zero. LU's files carry it: all 12,810 transform shapes in
+  the 7.0 and 7.1 files match the quaternion computed from their matrix to
+  within 1e-7.
+- The rigid-body members that every LU 7.1 body holds the same value in.
+  These used to be left zero:
+  - `collidable.broadPhaseHandle.type` = 1;
+  - `spuCollisionCallback.eventFilter` = 3 and `userFilter` = 1;
+  - `storageIndex` = 0xFFFF.
+  They were found by comparing every saved member of the 7.1 files' objects
+  with the same objects written back.
 
 `tests/havok/hkx_corpus_check <tsv> --write` reads the physics of every LU
 packfile, writes it back as 7.1, checks the written file's signatures, object

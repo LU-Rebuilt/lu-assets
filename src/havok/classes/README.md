@@ -124,3 +124,7 @@ LU's 5.1 to 7.1 bodies all hold 127, which is 202.8.
 `hk_classes.tsv`. To add a class, extend the dump script's class list and
 re-dump from the client. The generator's checks then cover the new class like
 the others.
+
+`python3 gen_hk_classes.py --py hk_layouts.py` also writes the same layouts as
+a Python module. blender-lu-physics keeps a copy as `hkx/hk_layouts.py`; copy
+it again whenever the table changes.

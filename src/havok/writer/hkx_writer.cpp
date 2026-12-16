@@ -2,6 +2,7 @@
 #include "havok/classes/hk_classes.h"
 #include "havok/classes/hk_ufloat8.h"
 
+#include <cmath>
 #include <fstream>
 #include <cstring>
 #include <algorithm>
@@ -156,6 +157,30 @@ void HkxWriter::AddVirtualFixup(uint32_t dataOffset, const std::string& classNam
     m_VirtualFixups.push_back({dataOffset, className});
 }
 
+// The rotation part of a Transform (columns col0..col2) as a quaternion
+// (x, y, z, w), w >= 0 when the trace is positive.
+static Quaternion QuaternionFromRotation(const Transform& t) {
+    const float m00 = t.col0.x, m10 = t.col0.y, m20 = t.col0.z;
+    const float m01 = t.col1.x, m11 = t.col1.y, m21 = t.col1.z;
+    const float m02 = t.col2.x, m12 = t.col2.y, m22 = t.col2.z;
+    Quaternion q;
+    float trace = m00 + m11 + m22;
+    if (trace > 0.0f) {
+        float s = std::sqrt(trace + 1.0f) * 2.0f;
+        q = {(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25f * s};
+    } else if (m00 > m11 && m00 > m22) {
+        float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        q = {0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s};
+    } else if (m11 > m22) {
+        float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        q = {(m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s};
+    } else {
+        float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        q = {(m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s};
+    }
+    return q;
+}
+
 // --- Shape serializers ---
 
 uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
@@ -286,7 +311,10 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
         WriteU32(0);               // +0x10 padding
         uint32_t childPtrOff = Pos(); // +0x14
         WriteU32(0);               // child shape ptr
-        PadTo(offset + 48);        // pad to +0x30 for transform alignment
+        PadTo(offset + 32);
+        // +0x20 rotation: the transform's rotation as a quaternion, which LU's
+        // files carry alongside the matrix
+        WriteQuaternion(QuaternionFromRotation(shape.childTransform));
         WriteTransform(shape.childTransform); // +0x30 (64 bytes)
         Pad(16);
 
@@ -705,6 +733,19 @@ uint32_t HkxWriter::WriteRigidBody(const RigidBodyInfo& rb) {
     WriteU32At(base + Off::RB_CollFilterInfo, rb.collisionFilterInfo);
     WriteI8At(base + Off::RB_QualityType, rb.qualityType);
     WriteFloatAt(base + Off::RB_AllowedPenDepth, rb.allowedPenetrationDepth);
+
+    // Saved members every LU 7.1 rigid body holds the same value in (the
+    // entity's defaults): broad-phase handle type 1 (an entity), SPU
+    // collision-callback filters 3 and 1, storageIndex 0xFFFF (none).
+    {
+        const auto* reg = lu::assets::havok::FindHkClassRegistry("Havok-7.1.0-r1");
+        const auto* rbClass = reg->Find("hkpRigidBody");
+        auto at = [&](const char* path) { return base + reg->FindMember(*rbClass, path).offset; };
+        WriteI8At(at("collidable.broadPhaseHandle.type"), 1);
+        WriteU8At(at("spuCollisionCallback.eventFilter"), 3);
+        WriteU8At(at("spuCollisionCallback.userFilter"), 1);
+        WriteU16At(at("storageIndex"), 0xFFFF);
+    }
 
     // Name pointer at +0x74 — patched via local fixup below
     uint32_t namePtrOff = base + Off::RB_Name;
