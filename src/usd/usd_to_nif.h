@@ -35,11 +35,9 @@
 namespace lu::assets {
 
 struct UsdToNifOptions {
-    // Target NIF version. Defaults to LU's shipping version (20.3.0.9, user
-    // version 12 / user version 2 = 34). Only LU-range versions are supported.
+    // Target NIF version: 20.3.0.9 (LU's usual version, the default) or
+    // 20.2.0.8. The user version is always 0, as in every LU file.
     uint32_t version = 0x14030009;
-    uint32_t user_version = 12;
-    uint32_t user_version_2 = 34;
     // When the stage is authored Y-up, rotate geometry back into NIF's Z-up so
     // the imported model sits upright in the client. Auto-detected from stage
     // upAxis metadata by default; this forces it on.

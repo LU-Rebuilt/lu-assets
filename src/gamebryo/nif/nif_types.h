@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gamebryo/nif/nif_object.h"
 #include "netdevil/zone/luz/luz_types.h"
 
 #include <cstdint>
@@ -18,19 +19,18 @@ namespace lu::assets {
 // NIF (Gamebryo/NetImmerse) model parser for LEGO Universe.
 // ============================================================================
 //
-// Target version: 20.3.0.9 (0x14030009), user_version 12, user_version_2 34.
+// Versions: 20.3.0.9 (0x14030009, most files) and 20.2.0.8 (0x14020008); user_version 0.
 //
 // Format verified against Ghidra RE of legouniverse.exe.
 // Field sizes cross-checked by tracing block bytes against known-good NIFs.
 //
 // ---- FILE HEADER ----
-// Text header: ";Gamebryo File Format, Version X.X.X.X\n" (ASCII, newline-terminated)
+// Text header: "Gamebryo File Format, Version X.X.X.X\n" (ASCII, newline-terminated)
 // u32  version           Binary version number (e.g. 0x14030009 = 20.3.0.9)
 // u8   endian_flag       1 = little-endian (always for LU)
-// u32  user_version      Gamebryo user version (12 for LU)
+// u32  user_version      Gamebryo user version (0 in every LU file)
 // u32  num_blocks        Total number of blocks in the file
-// u32  user_version_2    (only if user_version >= 10)
-// u8+data  export_info[3]  Three u8-length-prefixed export info strings (if user_version >= 3)
+//      (the client reads no user_version_2 / export info: header reader 0x01170c20)
 // u16  num_block_types   Number of unique block type names
 // (u32+data)[num_block_types]  Block type name strings (u32-length-prefixed)
 // u16[num_blocks]       Block type index per block
@@ -371,11 +371,18 @@ struct NifNode {
     std::vector<int32_t> material_name_indices;
     std::vector<int32_t> material_extra_data_refs;
     int32_t active_material = -1;       // Index into material_name_indices
+    bool material_needs_update = false; // (v >= 20.2.0.7)
+
+    // NiBillboardNode: how the node turns to face the camera (BillboardMode).
+    uint16_t billboard_mode = 0;
+
+    // NiSwitchNode (and NiLODNode, which derives from it): switch flags and the
+    // index of the active child.
+    uint16_t switch_flags = 0;
+    uint32_t switch_index = 0;
 
     // NiLODNode specific
     int32_t lod_data_ref = -1;          // Block index of NiRangeLODData (v >= 10.1.0.0)
-    uint32_t lod_level_count = 0;       // Authored child LOD count, when present
-    uint16_t lod_active_level = 0;      // Active level marker stored by newer Gamebryo files
     Vec3 lod_center;
     std::vector<std::pair<float, float>> lod_ranges; // (near, far) pairs
 
@@ -396,7 +403,7 @@ struct NifMesh {
     int lod_level = -1;         // -1 = unknown, 0 = highest detail
 
     // Geometry header fields
-    uint32_t group_id = 0;      // Group ID (v >= 20.3.0.9)
+    uint32_t group_id = 0;      // Group ID (v >= 10.1.0.114)
     uint16_t keep_flags = 0;    // Keep/compress flags
     uint16_t vector_flags = 0;  // Vector flags (UV set count + tangent space bit)
     bool has_tangents = false;  // True if tangent space data present
@@ -484,8 +491,7 @@ struct NifTransformInterpolator {
 // Verified against nif.xml (NifSkope) ControllerLink compound definition.
 struct NifControlledBlock {
     int32_t  interpolator_ref  = -1;  // Block index of NiTransformInterpolator/etc.
-    int32_t  controller_ref    = -1;  // Block index of controller (-1 = none)
-    uint8_t  priority          = 0;   // Blending priority (NI_PRIORITY_DEFAULT = 50)
+    int32_t  controller_ref    = -1;  // Block index of controller (-1 = none; LU's .kf files have none)
     std::string node_name;            // Target scene node name (string table)
     std::string property_type;        // Property class name ("" if node controller)
     std::string controller_type;      // Controller class (e.g. "NiTransformController")
@@ -493,14 +499,12 @@ struct NifControlledBlock {
     std::string interpolator_id;      // Variable 2 (interpolator identifier)
 };
 
-// NiControllerSequence: animation clip definition.
-// LU KF files use a NiSequence-derived payload, not the full nif.xml
-// NiObjectNET header at the start of NiControllerSequence. The parser preserves
-// the resolved clip name, target links, timing, and text-key refs used by
-// animation consumers.
+// NiControllerSequence: animation clip definition. It derives from NiSequence, so
+// it starts with its name, not a NiObjectNET header.
 struct NifControllerSequence {
     std::string name;
     uint32_t num_controlled_blocks = 0;
+    uint32_t array_grow_by = 0;
     std::vector<NifControlledBlock> controlled_blocks;
     float weight = 1.0f;
     int32_t text_keys_ref = -1;       // Block index of NiTextKeyExtraData
@@ -510,6 +514,7 @@ struct NifControllerSequence {
     float stop_time = 0.0f;
     int32_t manager_ref = -1;
     std::string accum_root_name;
+    uint32_t accum_flags = 0;         // (v >= 20.3.0.8)
     uint32_t block_index = 0;
 };
 
@@ -551,14 +556,14 @@ struct NifFloatData {
 
 struct NifFile {
     uint32_t version = 0;       // e.g., 0x14030009
-    uint32_t user_version = 0;
-    uint32_t user_version_2 = 0;
+    uint32_t user_version = 0;  // always 0 in LU's files; nif_parse/nif_write reject others
     uint32_t num_blocks = 0;
-    // Export info strings (user_version >= 3): 3 strings from the authoring tool.
-    // Typically: [exporter name, exporter version, author comment/scene name].
-    // Verified from nif.xml ExportInfo compound.
-    std::string export_info[3];
     std::vector<std::string> block_types;
+    // Per block: index into block_types, as stored. From 20.2.0.5 on the top bit (0x8000)
+    // marks a block the client may skip when it has no class registered for the type:
+    // NiStream::LoadRTTI (legouniverse.exe 0x011704f0) masks it off and stores a null
+    // object instead of failing. In LU's files only NiShadowGenerator blocks carry it.
+    // Kept as stored, so the bit round-trips; use block_type() for the name.
     std::vector<uint16_t> block_type_indices;
     std::vector<uint32_t> block_sizes;
 
@@ -583,6 +588,9 @@ struct NifFile {
     std::vector<std::vector<uint8_t>> block_data;
     // Footer: root-object refs (u32 count + Ref<NiObject>[count]).
     std::vector<int32_t> roots;
+    // Every block decoded field by field (gamebryo/nif/nif_object.h), indexed like
+    // block_data. nif_parse only returns once every block has decoded exactly.
+    std::vector<NifObject> objects;
 
     // Parsed data -- scene graph
     std::vector<NifNode> nodes;
@@ -604,6 +612,11 @@ struct NifFile {
     std::vector<NifSkinInstance> skin_instances;
     std::vector<NifSkinData> skin_data;
     std::vector<NifSkinPartition> skin_partitions;
+
+    // Type name of block i (the skippable bit masked off).
+    const std::string& block_type(size_t i) const {
+        return block_types.at(block_type_indices.at(i) & 0x7fff);
+    }
 
     // Resolves a node's base-slot texture filename by walking node.properties[] ->
     // NiTexturingProperty (matched by block_index) -> base_texture_source_ref ->

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "gamebryo/nif/nif_geometry.h"
 #include "gamebryo/nif/nif_reader.h"
+#include "gamebryo/nif/nif_writer.h"
 
 #include <cstring>
 #include <vector>
@@ -60,14 +61,8 @@ void write_header(NifBuilder& b,
     // Binary header
     b.u32(0x14030009); // version
     b.u8(1);           // endian flag
-    b.u32(12);         // user_version
+    b.u32(0);          // user_version (0 in every LU file)
     b.u32(static_cast<uint32_t>(block_type_indices.size())); // num_blocks
-
-    // user_version_2 (user_version >= 10)
-    b.u32(34);
-
-    // Export info strings (user_version >= 3): 3 empty
-    b.u8(0); b.u8(0); b.u8(0);
 
     // Block type names
     b.u16(static_cast<uint16_t>(block_type_names.size()));
@@ -270,8 +265,7 @@ TEST(NIF, ParseMinimalNifZeroBlocks) {
     auto nif = nif_parse(data);
 
     EXPECT_EQ(nif.version, 0x14030009u);
-    EXPECT_EQ(nif.user_version, 12u);
-    EXPECT_EQ(nif.user_version_2, 34u);
+    EXPECT_EQ(nif.user_version, 0u);
     EXPECT_EQ(nif.num_blocks, 0u);
     EXPECT_TRUE(nif.meshes.empty());
     EXPECT_TRUE(nif.nodes.empty());
@@ -291,12 +285,6 @@ TEST(NIF, StringTablePopulated) {
     EXPECT_EQ(nif.string_table[0], "hello");
     EXPECT_EQ(nif.string_table[1], "world");
     EXPECT_EQ(nif.string_table[2], "test");
-}
-
-TEST(NIF, UserVersion2Stored) {
-    auto data = build_minimal_nif();
-    auto nif = nif_parse(data);
-    EXPECT_EQ(nif.user_version_2, 34u);
 }
 
 TEST(NIF, ParseNiNodeBasic) {
@@ -732,32 +720,27 @@ TEST(NIF, ParseNiFloatInterpolatorAndData) {
 std::vector<uint8_t> build_kf_like_nif() {
     // Block 0: NiControllerSequence
     NifBuilder b0;
-    // LU NiControllerSequence starts with the sequence name, not full NiObjectNET.
-    b0.s32(0); // name_idx=0 ("idle")
-    // num_controlled_blocks
-    b0.u32(1);
-    // Controlled block for v20.3.0.9 (>= 10.1.0.6 and >= 20.1.0.3):
-    //   controller_ref, interpolator_ref, priority, then 4 string-table indices
-    b0.s32(-1);  // controller_ref
-    b0.s32(2);   // interpolator_ref -> block 2
-    b0.s32(0);   // priority
-    b0.s32(1);   // node_name (string table idx 1 = "Scene Root")
-    b0.s32(-1);  // property_type
-    b0.s32(4);   // controller_type = "NiTransformController"
-    b0.s32(-1);  // controller_id
-    // Sequence-level fields
-    b0.s32(-1);    // unknown/palette ref
+    // NiControllerSequence derives from NiSequence: it starts with the sequence name.
+    b0.s32(0);   // name_idx=0 ("idle")
+    b0.u32(1);   // number of controlled blocks
+    b0.u32(1);   // array grow-by
+    // Controlled block: interpolator and controller refs, then five strings.
+    b0.s32(2);   // interpolator -> block 2
+    b0.s32(-1);  // controller
+    b0.s32(1);   // node name (string table idx 1 = "Scene Root")
+    b0.s32(-1);  // property type
+    b0.s32(4);   // controller type = "NiTransformController"
+    b0.s32(-1);  // controller ID
+    b0.s32(-1);  // interpolator ID
     b0.f32(1.0f);  // weight
-    b0.s32(1);     // text_keys_ref -> block 1
-    b0.u32(0);     // cycle_type
+    b0.s32(1);     // text keys -> block 1
+    b0.u32(0);     // cycle type
     b0.f32(1.0f);  // frequency
-    b0.f32(0.0f);  // start_time
-    b0.f32(2.0f);  // stop_time
-    // manager ref
-    b0.s32(-1);
-    // accum root name (string table idx 1 = "Scene Root")
-    b0.s32(1);
-    b0.s32(64);     // string palette/state
+    b0.f32(0.0f);  // start time
+    b0.f32(2.0f);  // stop time
+    b0.s32(-1);    // manager
+    b0.s32(1);     // accum root name (string table idx 1 = "Scene Root")
+    b0.u32(64);    // accum flags (20.3.0.8 and later)
     uint32_t sz0 = static_cast<uint32_t>(b0.data.size());
 
     // Block 1: NiTextKeyExtraData
@@ -813,6 +796,12 @@ TEST(NIF, ParseKFLikeFile) {
     EXPECT_FLOAT_EQ(nif.sequences[0].stop_time, 2.0f);
     EXPECT_EQ(nif.sequences[0].manager_ref, -1);
     EXPECT_EQ(nif.sequences[0].accum_root_name, "Scene Root");
+    EXPECT_EQ(nif.sequences[0].accum_flags, 64u);
+    ASSERT_EQ(nif.sequences[0].controlled_blocks.size(), 1u);
+    EXPECT_EQ(nif.sequences[0].controlled_blocks[0].interpolator_ref, 2);
+    EXPECT_EQ(nif.sequences[0].controlled_blocks[0].controller_ref, -1);
+    EXPECT_EQ(nif.sequences[0].controlled_blocks[0].node_name, "Scene Root");
+    EXPECT_EQ(nif.sequences[0].controlled_blocks[0].controller_type, "NiTransformController");
     EXPECT_EQ(nif.sequences[0].block_index, 0u);
 
     // NiTextKeyExtraData
@@ -860,27 +849,27 @@ TEST(NIF, AnimStructDefaultValues) {
     EXPECT_EQ(fd.num_keys, 0u);
 }
 
-TEST(NIF, BlockSizeSafetyNet) {
-    // Build a NiNode block but give it a block_size that is LARGER than the actual
-    // data written. The parser should still advance to block_end, not get stuck.
+TEST(NIF, RejectsBlockWithUnreadBytes) {
+    // A NiNode block whose size table entry is 16 bytes larger than its fields:
+    // the layout does not account for those bytes, so the file is rejected and the
+    // error names the block.
     NifBuilder block;
     write_ni_av_object(block, 0, 0x000E);
     block.u32(0); // num_children
     block.u32(0); // num_effects
-
-    uint32_t actual_size = static_cast<uint32_t>(block.data.size());
-    // Pad with 16 extra bytes (simulating unknown trailing data)
-    uint32_t padded_size = actual_size + 16;
+    uint32_t padded_size = static_cast<uint32_t>(block.data.size()) + 16;
     for (int i = 0; i < 16; ++i) block.u8(0xCC);
 
     NifBuilder b;
     write_header(b, {"SafetyNode"}, {"NiNode"}, {0}, {padded_size});
     b.data.insert(b.data.end(), block.data.begin(), block.data.end());
-
-    b.u32(0); // footer: Num Roots = 0 (required by the container spec)
-    auto nif = nif_parse(b.data);
-    ASSERT_EQ(nif.nodes.size(), 1u);
-    EXPECT_EQ(nif.nodes[0].name, "SafetyNode");
+    b.u32(0); // footer: Num Roots = 0
+    try {
+        nif_parse(b.data);
+        FAIL() << "a block with unread bytes was accepted";
+    } catch (const NifError& e) {
+        EXPECT_NE(std::string(e.what()).find("block 0 (NiNode)"), std::string::npos) << e.what();
+    }
 }
 
 // ============================================================================
@@ -965,9 +954,7 @@ TEST(NIF, MaterialRefsStored) {
     block.s32(-1); // material_extra_data_refs[0]
     block.s32(-1); // material_extra_data_refs[1]
     block.s32(1);  // active_material = 1 (second material is active)
-    // NiTriShape v20.2.0.7+ extra refs
-    block.s32(-1); // shader_prop_ref
-    block.s32(-1); // alpha_prop_ref
+    block.u8(0);   // material needs update (since 20.2.0.7)
 
     NifBuilder b;
     write_header(b, {"Shape0", "Mat_Brick", "Mat_Stud"}, {"NiTriShape"}, {0},
@@ -983,39 +970,31 @@ TEST(NIF, MaterialRefsStored) {
     EXPECT_EQ(nif.nodes[0].active_material, 1);
 }
 
-// Export info strings are stored in nif.export_info[0..2].
-TEST(NIF, ExportInfoStored) {
-    // Build a NIF with non-empty export info strings.
-    // We need to use write_header which goes through the normal header path.
-    // Instead, build the raw bytes manually to include export info.
+// LU's client (NiStream header reader 0x01170c20) reads the object count right
+// after the user version: no user_version_2 and no export info. A file with a
+// non-zero user version (another game's layout) is rejected rather than misread.
+TEST(NIF, RejectsNonZeroUserVersion) {
     NifBuilder b;
-    // Header line
-    const char* hdr = "Gamebryo File Format, Version 20.3.0.9\n";
-    b.str(std::string(hdr));
+    b.str("Gamebryo File Format, Version 20.3.0.9\n");
     b.u32(0x14030009); // version
     b.u8(1);           // endian
-    b.u32(12);         // user_version (>= 10, so user_version_2 follows)
+    b.u32(12);         // user_version
     b.u32(0);          // num_blocks
-    b.u32(34);         // user_version_2
-    // Export info (user_version=12 >= 3): 3 x u8-length-prefixed strings
-    b.u8(7); b.str("TestApp");   // export_info[0]
-    b.u8(5); b.str("1.2.3");     // export_info[1]
-    b.u8(8); b.str("MyScene!");  // export_info[2]
-    // Block types: 0 types
-    b.u16(0); // num_block_types
-    // Block type indices: 0 blocks
-    // Block sizes: 0 blocks
-    // String table
-    b.u32(0); // num_strings
-    b.u32(0); // max_string_length
-    // Groups
-    b.u32(0); // num_groups
+    b.u32(34);         // user_version_2 (other games)
+    b.u8(0); b.u8(0); b.u8(0); // export info (other games)
+    b.u16(0); b.u32(0); b.u32(0); b.u32(0); b.u32(0);
+    try {
+        nif_parse(b.data);
+        FAIL() << "expected NifError";
+    } catch (const NifError& e) {
+        EXPECT_NE(std::string(e.what()).find("user version 12"), std::string::npos) << e.what();
+    }
+}
 
-    b.u32(0); // footer: Num Roots = 0 (required by the container spec)
-    auto nif = nif_parse(b.data);
-    EXPECT_EQ(nif.export_info[0], "TestApp");
-    EXPECT_EQ(nif.export_info[1], "1.2.3");
-    EXPECT_EQ(nif.export_info[2], "MyScene!");
+TEST(NIF, WriterRejectsNonZeroUserVersion) {
+    auto nif = nif_parse(build_minimal_nif());
+    nif.user_version = 12;
+    EXPECT_THROW(nif_write(nif), NifError);
 }
 
 // QUADRATIC translation keys store forward/backward tangent vectors.
@@ -1064,8 +1043,8 @@ TEST(NIF, NifNodeNewFieldDefaults) {
     EXPECT_TRUE(node.material_extra_data_refs.empty());
     EXPECT_EQ(node.active_material, -1);
     EXPECT_EQ(node.lod_data_ref, -1);
-    EXPECT_EQ(node.lod_level_count, 0u);
-    EXPECT_EQ(node.lod_active_level, 0u);
+    EXPECT_EQ(node.switch_flags, 0u);
+    EXPECT_EQ(node.switch_index, 0u);
 }
 
 TEST(NIF, RenderExtractionComposesParentTransforms) {
@@ -1297,7 +1276,6 @@ TEST(NIF, RenderExtractionAppliesRangeLODDataToRenderableChildren) {
     lod.translation = {10.0f, 0.0f, 0.0f};
     lod.children = {1, 2};
     lod.lod_data_ref = 5;
-    lod.lod_level_count = 2;
 
     NifNode near_node;
     near_node.name = "Near";

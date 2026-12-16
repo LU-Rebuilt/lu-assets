@@ -81,7 +81,6 @@ NifFile make_lod_nif(uint32_t levels, bool with_static) {
     lod.type_name = "NiLODNode";
     lod.block_index = 1;
     lod.lod_data_ref = static_cast<int32_t>(range_block);
-    lod.lod_level_count = levels;
 
     NifRangeLODData ranges;
     ranges.block_index = range_block;

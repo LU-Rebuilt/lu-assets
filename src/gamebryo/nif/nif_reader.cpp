@@ -1,5 +1,9 @@
 #include "gamebryo/nif/nif_reader.h"
 #include "common/binary_reader/binary_reader.h"
+#include "gamebryo/nif/nif_object.h"
+
+#include <cstdio>
+#include <string_view>
 
 #include <cmath>
 #include <cstring>
@@ -14,6 +18,29 @@ namespace {
 // ============================================================================
 // Header helpers
 // ============================================================================
+
+bool starts_with(std::span<const uint8_t> data, std::string_view prefix) {
+    return data.size() >= prefix.size() &&
+           std::memcmp(data.data(), prefix.data(), prefix.size()) == 0;
+}
+
+// What a non-NIF buffer looks like, for the rejection message.
+std::string describe_non_nif(std::span<const uint8_t> data) {
+    if (data.empty()) return "the file is empty";
+    if (starts_with(data, "<?xml")) return "it is XML; LU's .nif files that start this way are LXFML brick models";
+    if (starts_with(data, "\x57\xE0\xE0\x57\x10\xC0\xC0\x10")) return "it is a Havok packfile (.hkx)";
+    if (starts_with(data, "\x1E\x0D\xB0\xCA\xCE\xFA\x11\xD0")) return "it is a Havok tagged file (.hkx)";
+    if (starts_with(data, "DDS ")) return "it is a DDS texture";
+    if (starts_with(data, "CHNK")) return "it starts with a CHNK chunk header, not a NIF banner";
+    char buf[64];
+    size_t n = std::min<size_t>(data.size(), 8);
+    std::string hex;
+    for (size_t i = 0; i < n; ++i) {
+        std::snprintf(buf, sizeof buf, "%02x", data[i]);
+        hex += buf;
+    }
+    return "no 'Gamebryo File Format' banner; first bytes " + hex;
+}
 
 // Find the newline after the text header line.
 // Header format: "Gamebryo File Format, Version X.X.X.X\n"
@@ -225,20 +252,16 @@ NifNode parse_ni_sort_adjust_node(BinaryReader& r, uint32_t version,
 NifNode parse_ni_lod_node(BinaryReader& r, uint32_t version,
                           const std::vector<std::string>& string_table,
                           size_t block_end) {
+    (void)block_end;
     NifNode node = parse_ni_node(r, version, string_table);
     node.type_name = "NiLODNode";
 
-    // LOD data: LU's newer files store a level count, a small active-level marker,
-    // then a block ref to NiRangeLODData. Older files may inline the ranges.
+    // Since 10.1.0.0 NiLODNode derives from NiSwitchNode: switch flags (u16) and
+    // the active child index (u32), then a ref to its NiLODData block.
     if (version >= 0x0A010000) {
-        size_t remaining = block_end > r.pos() ? block_end - r.pos() : 0;
-        if (remaining >= 10) {
-            node.lod_level_count = r.read_u32();
-            node.lod_active_level = r.read_u16();
-            node.lod_data_ref = r.read_s32();
-        } else if (remaining >= 4) {
-            node.lod_data_ref = r.read_s32();
-        }
+        node.switch_flags = r.read_u16();
+        node.switch_index = r.read_u32();
+        node.lod_data_ref = r.read_s32();
     } else {
         // Inline: LOD center + levels
         node.lod_center.x = r.read_f32();
@@ -445,10 +468,10 @@ NifNode parse_ni_tri_shape(BinaryReader& r, uint32_t version,
         node.active_material = r.read_s32();
     }
 
-    // Shader property + alpha property (version >= 20.2.0.7)
+    // Material Needs Update (bool, since 20.2.0.7). The shader/alpha property refs
+    // nif.xml lists after it belong to Bethesda's stream variant only; LU's blocks end here.
     if (version >= 0x14020007) {
-        r.read_s32(); // shader property ref
-        r.read_s32(); // alpha property ref
+        node.material_needs_update = r.read_u8() != 0;
     }
 
     return node;
@@ -460,8 +483,8 @@ NifNode parse_ni_tri_shape(BinaryReader& r, uint32_t version,
 // ============================================================================
 
 void parse_geom_data_header(BinaryReader& r, uint32_t version, NifMesh& mesh) {
-    // Group ID (version >= 20.3.0.9)
-    if (version >= 0x14030009) {
+    // Group ID (since 10.1.0.114: present in both of LU's versions)
+    if (version >= 0x0A010072) {
         mesh.group_id = r.read_u32();
     }
 
@@ -1037,84 +1060,46 @@ NifTextKeyExtraData parse_text_key_extra_data(BinaryReader& r, uint32_t version,
 }
 
 // ============================================================================
-// NiControllerSequence: animation clip definition.
-//
-// Historical note: this used to assume the nif.xml NiObjectNET layout here,
-// but LU KF files store a leaner NiSequence-derived payload.
-//   string sequence_name
-//   u32 num_controlled_blocks
-//   ControllerLink[num_controlled_blocks]  — each for v >= 20.1.0.3:
-//     i32 controller_ref
-//     i32 interpolator_ref
-//     i32 priority
-//     i32 node_name       (string table index)
-//     i32 property_type   (string table index)
-//     i32 controller_type (string table index)
-//     i32 controller_id   (string table index)
-//   i32 unknown/palette ref
-//   f32 weight
-//   i32 text_keys_ref
-//   u32 cycle_type
-//   f32 frequency
-//   f32 start_time
-//   f32 stop_time
-//   i32 manager_ref
-//   i32 accum_root_name  (string table index for v >= 20.1.0.3)
-//   i32 string palette/state
+// NiControllerSequence: animation clip definition (NiSequence base, no NiObjectNET).
+// Field order from NiControllerSequence::LoadBinary (legouniverse.exe 0x011bc0c0),
+// for 20.1.0.1 and later:
+//   string name
+//   u32    array size (number of controlled blocks)
+//   u32    array grow-by
+//   per block: InterpArrayItem (0x011baf00): Ref interpolator, Ref controller
+//              IDTag (0x011bad40): 5 strings: node name, property type,
+//              controller type, controller ID, interpolator ID
+//   f32    weight
+//   Ref    text keys
+//   u32    cycle type
+//   f32    frequency
+//   f32    begin key time, f32 end key time
+//   Ptr    manager
+//   string accum root name
+//   u32    accum flags (file version above 20.3.0.7)
 // ============================================================================
 
-// Note: LU KF NiControllerSequence blocks are NiSequence-derived payloads.
-// They begin with a string-table name and controlled-block count, not a
-// NiObjectNET name/extra/controller header.
 NifControllerSequence parse_controller_sequence(BinaryReader& r, uint32_t version,
-                                                 const std::vector<std::string>& string_table,
-                                                 size_t block_end) {
-    NifControllerSequence seq;
-
-    if (version >= 0x14010003) {
-        seq.name = resolve_string(string_table, r.read_s32());
-    } else {
-        seq.name = r.read_string32();
+                                                 const std::vector<std::string>& string_table) {
+    if (version < 0x14010001) {
+        throw NifError("NIF: NiControllerSequence before 20.1.0.1 is not supported");
     }
-
-    // Controlled blocks
+    NifControllerSequence seq;
+    seq.name = resolve_string(string_table, r.read_s32());
     seq.num_controlled_blocks = r.read_u32();
-    seq.controlled_blocks.reserve(seq.num_controlled_blocks);
-
+    seq.array_grow_by = r.read_u32();
+    seq.controlled_blocks.reserve(bounded_count(r, seq.num_controlled_blocks, "controlled blocks"));
     for (uint32_t i = 0; i < seq.num_controlled_blocks; ++i) {
         NifControlledBlock cb;
-
-        cb.controller_ref = r.read_s32();
         cb.interpolator_ref = r.read_s32();
-
-        if (version >= 0x0A010006) {
-            cb.priority = static_cast<uint8_t>(std::clamp(r.read_s32(), 0, 255));
-        }
-
-        if (version >= 0x14010003) {
-            // v >= 20.1.0.3: names via string table indices
-            cb.node_name       = resolve_string(string_table, r.read_s32());
-            cb.property_type   = resolve_string(string_table, r.read_s32());
-            cb.controller_type = resolve_string(string_table, r.read_s32());
-            cb.controller_id   = resolve_string(string_table, r.read_s32());
-            cb.interpolator_id = {};
-        } else {
-            cb.node_name       = r.read_string32();
-            cb.property_type   = r.read_string32();
-            cb.controller_type = r.read_string32();
-            cb.controller_id   = r.read_string32();
-            cb.interpolator_id = r.read_string32();
-        }
-
+        cb.controller_ref = r.read_s32();
+        cb.node_name       = resolve_string(string_table, r.read_s32());
+        cb.property_type   = resolve_string(string_table, r.read_s32());
+        cb.controller_type = resolve_string(string_table, r.read_s32());
+        cb.controller_id   = resolve_string(string_table, r.read_s32());
+        cb.interpolator_id = resolve_string(string_table, r.read_s32());
         seq.controlled_blocks.push_back(std::move(cb));
     }
-
-    // Sequence-level fields (after all controlled blocks)
-    const size_t tail_bytes = block_end > r.pos() ? block_end - r.pos() : 0;
-    if (tail_bytes >= 40) {
-        (void)r.read_s32();
-    }
-
     seq.weight        = r.read_f32();
     seq.text_keys_ref = r.read_s32();
     seq.cycle_type    = r.read_u32();
@@ -1122,17 +1107,8 @@ NifControllerSequence parse_controller_sequence(BinaryReader& r, uint32_t versio
     seq.start_time    = r.read_f32();
     seq.stop_time     = r.read_f32();
     seq.manager_ref   = r.read_s32();
-
-    if (version >= 0x14010003) {
-        seq.accum_root_name = resolve_string(string_table, r.read_s32());
-    } else {
-        seq.accum_root_name = r.read_string32();
-    }
-
-    if (block_end >= r.pos() + 4) {
-        (void)r.read_s32();
-    }
-
+    seq.accum_root_name = resolve_string(string_table, r.read_s32());
+    if (version > 0x14030007) seq.accum_flags = r.read_u32();
     return seq;
 }
 
@@ -1328,47 +1304,42 @@ static const std::unordered_set<std::string> NODE_TYPES = {
 NifFile nif_parse(std::span<const uint8_t> data) {
     NifFile nif;
 
+    // A NIF starts with a "Gamebryo File Format, Version X.X.X.X" line ("NetImmerse
+    // File Format" before 10.1). Check that before anything else, so other data under
+    // a .nif name is rejected for what it is rather than misread as a header.
+    // LU's clients ship a few such files: LXFML brick models, a Havok packfile, a
+    // terrain chunk, a DDS texture and an empty file.
+    if (!starts_with(data, "Gamebryo File Format") && !starts_with(data, "NetImmerse File Format")) {
+        throw NifError("NIF: not a NIF file (" + describe_non_nif(data) + ")");
+    }
     size_t pos = find_header_end(data);
     nif.header_line.assign(reinterpret_cast<const char*>(data.data()), pos);
-
-    // Validate the magic before reading any binary. A NIF's first line is always
-    // a "<...> File Format, Version X.X.X.X" banner (NetImmerse originally,
-    // Gamebryo after the rename). Without this check, non-NIF input that merely
-    // contains an early newline within the first 256 bytes — notably the LXFML
-    // XML brick-model files stored under a .nif extension in res/BrickModels/,
-    // whose "<?xml ...?>\r\n" satisfies find_header_end — would parse its XML as
-    // a binary header and fail much later with a confusing, misleading error
-    // (e.g. "block type name too long"). Reject it clearly and up front instead.
-    if (nif.header_line.find("File Format") == std::string::npos) {
-        throw NifError("NIF: not a NIF file (missing 'File Format' header banner)");
-    }
     BinaryReader r(data);
     r.seek(pos);
 
     // Binary header
     nif.version = r.read_u32();
+    if (!nif_object_version_supported(nif.version)) {
+        const uint32_t v = nif.version;
+        throw NifError("NIF: version " + std::to_string(v >> 24) + "." +
+                       std::to_string((v >> 16) & 0xff) + "." + std::to_string((v >> 8) & 0xff) +
+                       "." + std::to_string(v & 0xff) +
+                       " is not supported (LU's files are 20.2.0.8 and 20.3.0.9)");
+    }
     nif.endian = r.read_u8(); // endian flag (1 = little-endian)
 
+    // legouniverse.exe's NiStream header reader (0x01170c20) reads the user version
+    // (versions >= 10.0.1.8), range-checks it, and reads the object count straight
+    // after it. It reads no second user version and no export-info strings, which
+    // other games' exporters add when user_version >= 3. Every LU file has 0, so
+    // anything else is not a file this client could load.
     nif.user_version = r.read_u32();
+    if (nif.user_version != 0) {
+        throw NifError("NIF: user version " + std::to_string(nif.user_version) +
+                       " is not supported (LU's files use 0; the client reads no user "
+                       "version 2 or export info)");
+    }
     nif.num_blocks = r.read_u32();
-
-    // User version 2 (if user_version >= 10)
-    if (nif.user_version >= 10) {
-        nif.user_version_2 = r.read_u32();
-    }
-
-    // Export info strings (if user_version >= 3): 3 x u8-length-prefixed ASCII strings.
-    // Authoring metadata: [0]=exporter name, [1]=exporter version, [2]=scene name/comment.
-    // Verified from nif.xml ExportInfo compound.
-    if (nif.user_version >= 3) {
-        for (int i = 0; i < 3; ++i) {
-            uint8_t len = r.read_u8();
-            nif.export_info[i].resize(len);
-            for (uint8_t j = 0; j < len; ++j) {
-                nif.export_info[i][j] = static_cast<char>(r.read_u8());
-            }
-        }
-    }
 
     // Block type names: u16 count, then u32-length-prefixed strings
     uint16_t num_block_types = r.read_u16();
@@ -1384,13 +1355,13 @@ NifFile nif_parse(std::span<const uint8_t> data) {
     }
 
     // Block type index per block: u16[num_blocks]
-    nif.block_type_indices.resize(nif.num_blocks);
+    nif.block_type_indices.resize(bounded_count(r, nif.num_blocks, "blocks"));
     for (uint32_t i = 0; i < nif.num_blocks; ++i) {
         nif.block_type_indices[i] = r.read_u16();
     }
 
-    // Block sizes (version >= 20.2.0.7): u32[num_blocks]
-    if (nif.version >= 0x14020007) {
+    // Block sizes (version >= 20.2.0.7, so in every supported file): u32[num_blocks]
+    {
         nif.block_sizes.resize(nif.num_blocks);
         for (uint32_t i = 0; i < nif.num_blocks; ++i) {
             nif.block_sizes[i] = r.read_u32();
@@ -1402,12 +1373,7 @@ NifFile nif_parse(std::span<const uint8_t> data) {
     nif.string_table_max_len = r.read_u32(); // max string length (informational, preserved)
     nif.string_table.resize(bounded_count(r, num_strings, "string_table"));
     for (uint32_t i = 0; i < num_strings; ++i) {
-        uint32_t len = r.read_u32();
-        if (len > 10000) {
-            // Sanity bound
-            nif.string_table[i] = {};
-            continue;
-        }
+        uint32_t len = bounded_count(r, r.read_u32(), "string length");
         std::string s(len, '\0');
         for (uint32_t j = 0; j < len; ++j) {
             s[j] = static_cast<char>(r.read_u8());
@@ -1423,145 +1389,166 @@ NifFile nif_parse(std::span<const uint8_t> data) {
     }
 
     // ========================================================================
-    // Parse blocks using block_sizes to guarantee correct advancement.
-    // Even if a block parser reads the wrong number of bytes, we ALWAYS seek
-    // to block_start + block_size before processing the next block.
+    // Blocks: each is sliced by the size table, decoded field by field
+    // (nif_decode_object), and read again into the typed views below. Both must
+    // account for exactly the block's bytes, or the file is rejected.
     // ========================================================================
-    if (!nif.block_sizes.empty()) {
-        nif.block_data.reserve(nif.num_blocks);
-    }
+    nif.block_data.reserve(nif.num_blocks);
+    nif.objects.reserve(nif.num_blocks);
     for (uint32_t block_idx = 0; block_idx < nif.num_blocks; ++block_idx) {
-        size_t block_start = r.pos();
-        uint32_t block_size = block_idx < nif.block_sizes.size() ? nif.block_sizes[block_idx] : 0;
-        size_t block_end = block_start + block_size;
+        const size_t block_start = r.pos();
+        const uint32_t block_size = nif.block_sizes[block_idx];
+        if (block_size > data.size() - block_start) {
+            throw NifError("NIF: block " + std::to_string(block_idx) + " (" + std::to_string(block_size) +
+                           " bytes at offset " + std::to_string(block_start) +
+                           ") runs past the end of the file; the file is truncated or damaged");
+        }
+        const std::span<const uint8_t> bytes = data.subspan(block_start, block_size);
+        nif.block_data.emplace_back(bytes.begin(), bytes.end());
+        r.seek(block_start + block_size);
 
-        // Preserve the block's raw bytes (byte-perfect round-trip via nif_write, and
-        // lossless carry-through for block types without a dedicated parser). Indexed 1:1
-        // with block_type_indices, so push unconditionally when the size table exists.
-        if (block_idx < nif.block_sizes.size()) {
-            if (block_end > data.size()) throw NifError("NIF: block extends past end of file");
-            nif.block_data.emplace_back(data.begin() + block_start, data.begin() + block_end);
+        // The top bit flags the block as skippable (see NifFile::block_type_indices).
+        const uint16_t type_idx = nif.block_type_indices[block_idx] & 0x7fff;
+        if (type_idx >= nif.block_types.size()) {
+            throw NifError("NIF: block " + std::to_string(block_idx) + " has type index " +
+                           std::to_string(type_idx) + " outside the type table");
+        }
+        const std::string& type_name = nif.block_types[type_idx];
+        auto block_error = [&](const std::string& what) {
+            return NifError("NIF: block " + std::to_string(block_idx) + " (" + type_name + "): " + what);
+        };
+
+        // Every field of the block, checked to account for every byte.
+        try {
+            nif.objects.push_back(nif_decode_object(type_name, bytes, nif.version));
+        } catch (const NifError& e) {
+            throw block_error(e.what());
         }
 
-        uint16_t type_idx = nif.block_type_indices[block_idx];
-        const std::string& type_name = (type_idx < nif.block_types.size())
-            ? nif.block_types[type_idx] : "";
-
+        // Typed views, read from the block's own bytes.
+        BinaryReader br(bytes);
+        const size_t block_end = block_size;
         try {
             // NiSortAdjustNode carries subtree sorting state after NiNode data.
             if (type_name == "NiSortAdjustNode") {
                 NifNode node = parse_ni_sort_adjust_node(
-                    r, nif.version, nif.string_table, block_end);
+                    br, nif.version, nif.string_table, block_end);
                 node.block_index = block_idx;
                 nif.nodes.push_back(std::move(node));
             }
             // NiNode and NiNode-like types (scene hierarchy)
             else if (NODE_TYPES.count(type_name)) {
-                NifNode node = parse_ni_node(r, nif.version, nif.string_table);
+                NifNode node = parse_ni_node(br, nif.version, nif.string_table);
                 node.type_name = type_name; // Preserve the specific type name
+                if (type_name == "NiBillboardNode") {
+                    node.billboard_mode = br.read_u16();
+                } else if (type_name == "NiSwitchNode") {
+                    node.switch_flags = br.read_u16();
+                    node.switch_index = br.read_u32();
+                }
                 node.block_index = block_idx;
                 nif.nodes.push_back(std::move(node));
             }
             // NiLODNode (scene hierarchy with LOD)
             else if (type_name == "NiLODNode") {
-                NifNode node = parse_ni_lod_node(r, nif.version, nif.string_table, block_end);
+                NifNode node = parse_ni_lod_node(br, nif.version, nif.string_table, block_end);
                 node.block_index = block_idx;
                 nif.nodes.push_back(std::move(node));
             }
             // NiTriShape / NiTriStrips (geometry containers)
             else if (type_name == "NiTriShape" || type_name == "NiTriStrips") {
-                NifNode node = parse_ni_tri_shape(r, nif.version, type_name, nif.string_table);
+                NifNode node = parse_ni_tri_shape(br, nif.version, type_name, nif.string_table);
                 node.block_index = block_idx;
                 nif.nodes.push_back(std::move(node));
             }
             // NiTriShapeData (indexed triangle geometry)
             else if (type_name == "NiTriShapeData") {
-                NifMesh mesh = parse_tri_shape_data(r, nif.version);
+                NifMesh mesh = parse_tri_shape_data(br, nif.version);
                 mesh.block_index = block_idx;
                 nif.meshes.push_back(std::move(mesh));
             }
             // NiTriStripsData (triangle strip geometry)
             else if (type_name == "NiTriStripsData") {
-                NifMesh mesh = parse_tri_strips_data(r, nif.version);
+                NifMesh mesh = parse_tri_strips_data(br, nif.version);
                 mesh.block_index = block_idx;
                 nif.meshes.push_back(std::move(mesh));
             }
             // NiMaterialProperty (material colors)
             else if (type_name == "NiMaterialProperty") {
-                NifMaterial mat = parse_material_property(r, nif.version, nif.string_table);
+                NifMaterial mat = parse_material_property(br, nif.version, nif.string_table);
                 mat.block_index = block_idx;
                 nif.materials.push_back(std::move(mat));
             }
             // NiSourceTexture (texture file/pixel-data reference)
             else if (type_name == "NiSourceTexture") {
-                NifTextureRef tex = parse_source_texture(r, nif.version, nif.string_table);
+                NifTextureRef tex = parse_source_texture(br, nif.version, nif.string_table);
                 tex.block_index = block_idx;
                 nif.textures.push_back(std::move(tex));
             }
             // NiTexturingProperty (texture-slot table attached to NiTriShape/NiTriStrips)
             else if (type_name == "NiTexturingProperty") {
                 NifTexturingProperty prop =
-                    parse_texturing_property(r, nif.version, nif.string_table);
+                    parse_texturing_property(br, nif.version, nif.string_table);
                 prop.block_index = block_idx;
                 nif.texturing_properties.push_back(std::move(prop));
             }
             // NiAlphaProperty (alpha blend/test state)
             else if (type_name == "NiAlphaProperty") {
                 NifAlphaProperty prop =
-                    parse_alpha_property(r, nif.version, nif.string_table, block_end);
+                    parse_alpha_property(br, nif.version, nif.string_table, block_end);
                 prop.block_index = block_idx;
                 nif.alpha_properties.push_back(std::move(prop));
             }
             else if (type_name == "NiVertexColorProperty") {
                 NifVertexColorProperty prop = parse_packed_flags_property<NifVertexColorProperty>(
-                    r, nif.version, nif.string_table, block_end);
+                    br, nif.version, nif.string_table, block_end);
                 prop.block_index = block_idx;
                 nif.vertex_color_properties.push_back(std::move(prop));
             }
             else if (type_name == "NiZBufferProperty") {
                 NifZBufferProperty prop = parse_packed_flags_property<NifZBufferProperty>(
-                    r, nif.version, nif.string_table, block_end);
+                    br, nif.version, nif.string_table, block_end);
                 prop.block_index = block_idx;
                 nif.z_buffer_properties.push_back(std::move(prop));
             }
             else if (type_name == "NiSpecularProperty") {
                 NifSpecularProperty prop = parse_packed_flags_property<NifSpecularProperty>(
-                    r, nif.version, nif.string_table, block_end);
+                    br, nif.version, nif.string_table, block_end);
                 prop.block_index = block_idx;
                 nif.specular_properties.push_back(std::move(prop));
             }
             else if (type_name == "NiShadeProperty") {
                 NifShadeProperty prop = parse_packed_flags_property<NifShadeProperty>(
-                    r, nif.version, nif.string_table, block_end);
+                    br, nif.version, nif.string_table, block_end);
                 prop.block_index = block_idx;
                 nif.shade_properties.push_back(std::move(prop));
             }
             else if (type_name == "NiStencilProperty") {
                 NifStencilProperty prop = parse_stencil_property(
-                    r, nif.version, nif.string_table, block_end);
+                    br, nif.version, nif.string_table, block_end);
                 prop.block_index = block_idx;
                 nif.stencil_properties.push_back(std::move(prop));
             }
             // NiRangeLODData (LOD center and near/far distance table)
             else if (type_name == "NiRangeLODData") {
-                NifRangeLODData data = parse_range_lod_data(r);
+                NifRangeLODData data = parse_range_lod_data(br);
                 data.block_index = block_idx;
                 nif.range_lod_data.push_back(std::move(data));
             }
             // NiSkinInstance (mesh -> skeleton/bone palette binding)
             else if (type_name == "NiSkinInstance") {
-                NifSkinInstance skin = parse_skin_instance(r);
+                NifSkinInstance skin = parse_skin_instance(br);
                 skin.block_index = block_idx;
                 nif.skin_instances.push_back(std::move(skin));
             }
             // NiSkinData (bind transforms and per-bone vertex weights)
             else if (type_name == "NiSkinData") {
-                NifSkinData skin = parse_skin_data(r);
+                NifSkinData skin = parse_skin_data(br);
                 skin.block_index = block_idx;
                 nif.skin_data.push_back(std::move(skin));
             }
             else if (type_name == "NiSkinPartition") {
-                NifSkinPartition skin = parse_skin_partition(r);
+                NifSkinPartition skin = parse_skin_partition(br);
                 skin.block_index = block_idx;
                 nif.skin_partitions.push_back(std::move(skin));
             }
@@ -1569,7 +1556,7 @@ NifFile nif_parse(std::span<const uint8_t> data) {
             // NiControllerSequence (animation clip definition)
             else if (type_name == "NiControllerSequence") {
                 NifControllerSequence seq =
-                    parse_controller_sequence(r, nif.version, nif.string_table, block_end);
+                    parse_controller_sequence(br, nif.version, nif.string_table);
                 seq.block_index = block_idx;
                 nif.sequences.push_back(std::move(seq));
             }
@@ -1579,56 +1566,51 @@ NifFile nif_parse(std::span<const uint8_t> data) {
             // it has the identical NiExtraData layout, so parse both here.
             else if (type_name == "NiTextKeyExtraData" ||
                      type_name == "NiExtraTextKeyExtraData") {
-                NifTextKeyExtraData tkd = parse_text_key_extra_data(r, nif.version, nif.string_table);
+                NifTextKeyExtraData tkd = parse_text_key_extra_data(br, nif.version, nif.string_table);
                 tkd.block_index = block_idx;
                 nif.text_key_data.push_back(std::move(tkd));
             }
             // NiTransformInterpolator (keyframe transform reference)
             else if (type_name == "NiTransformInterpolator") {
-                NifTransformInterpolator interp = parse_transform_interpolator(r);
+                NifTransformInterpolator interp = parse_transform_interpolator(br);
                 interp.block_index = block_idx;
                 nif.transform_interpolators.push_back(std::move(interp));
             }
             // NiTransformData (transform keyframe data)
             else if (type_name == "NiTransformData") {
-                NifTransformData td = parse_transform_data(r);
+                NifTransformData td = parse_transform_data(br);
                 td.block_index = block_idx;
                 nif.transform_data.push_back(std::move(td));
             }
             // NiFloatInterpolator (float keyframe reference)
             else if (type_name == "NiFloatInterpolator") {
-                NifFloatInterpolator interp = parse_float_interpolator(r);
+                NifFloatInterpolator interp = parse_float_interpolator(br);
                 interp.block_index = block_idx;
                 nif.float_interpolators.push_back(std::move(interp));
             }
             // NiFloatData (float keyframe data)
             else if (type_name == "NiFloatData") {
-                NifFloatData fd = parse_float_data(r);
+                NifFloatData fd = parse_float_data(br);
                 fd.block_index = block_idx;
                 nif.float_data.push_back(std::move(fd));
             }
-        } catch (...) {
-            // Parse error in this block -- skip to next via block_end below
+        } catch (const std::exception& e) {
+            throw block_error(e.what());
         }
-
-        // ALWAYS advance to block_end, regardless of how much the parser read.
-        // This prevents cascading failures from one bad block.
-        if (block_size > 0) {
-            r.seek(block_end);
+        if (br.pos() != 0 && br.pos() != block_end) {
+            throw block_error("read " + std::to_string(br.pos()) + " of " + std::to_string(block_end) + " bytes");
         }
     }
 
-    // Footer (nif.xml niobject Footer): Num Roots (uint) + Roots (Ref<NiObject>[Num Roots]).
-    // Only reachable reliably when the block-size table positioned us past the last block —
-    // without it (pre-20.2.0.7, never shipped by LU) the stream position after the loop is
-    // wherever the last typed parser stopped, so don't misread arbitrary bytes as roots.
-    if (!nif.block_sizes.empty()) {
-        uint32_t num_roots = r.read_u32();
-        if (num_roots > nif.num_blocks) throw NifError("NIF: unreasonable footer root count");
-        nif.roots.resize(bounded_count(r, num_roots, "roots"));
-        for (uint32_t i = 0; i < num_roots; ++i) {
-            nif.roots[i] = r.read_s32();
-        }
+    // Footer: Num Roots (u32) and the root block refs.
+    uint32_t num_roots = r.read_u32();
+    if (num_roots > nif.num_blocks) throw NifError("NIF: footer lists more roots than blocks");
+    nif.roots.resize(num_roots);
+    for (uint32_t i = 0; i < num_roots; ++i) {
+        nif.roots[i] = r.read_s32();
+    }
+    if (r.remaining() != 0) {
+        throw NifError("NIF: " + std::to_string(r.remaining()) + " bytes follow the footer");
     }
 
     return nif;

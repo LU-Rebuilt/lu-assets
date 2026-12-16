@@ -11,8 +11,11 @@ The LU client ships NIF/KF files in two versions:
 
 | Version | Hex | Notes |
 |---------|-----|-------|
-| **20.3.0.9** | 0x14030009 | Primary version, user_version 12, user_version_2 34 |
-| **20.2.0.8** | 0x14020008 | Older assets |
+| **20.3.0.9** | 0x14030009 | Most files (11,093 of 12,370 distinct .nif; most .kf) |
+| **20.2.0.8** | 0x14020008 | Older assets (1,277 distinct .nif) |
+
+Every LU file has user_version 0. Other versions, and non-zero user versions, are
+rejected with an error by `nif_parse` and `nif_write`.
 
 ## Binary Layout
 
@@ -21,16 +24,15 @@ The LU client ships NIF/KF files in two versions:
 ```
 Offset  Size    Type        Field
 ------  ----    ----        -----
-0x00    var     ASCII       text_header — ";Gamebryo File Format, Version X.X.X.X\n"
+0x00    var     ASCII       text_header — "Gamebryo File Format, Version X.X.X.X\n"
 +0x00   4       u32         version — binary version (0x14030009 for LU)
 +0x04   1       u8          endian_flag — 1 = little-endian
-+0x05   4       u32         user_version (12 for LU)
++0x05   4       u32         user_version (0 in every LU file)
 +0x09   4       u32         num_blocks — total block count
-+0x0D   4       u32         user_version_2 (34 for LU, if user_version >= 10)
-+var    3*var   u8+str[3]   export_info — 3 u8-length-prefixed strings (if user_version >= 3)
 +var    2       u16         num_block_types
 +var    var     u32+str[]   block_type_names — u32-length-prefixed strings
-+var    2*N     u16[N]      block_type_indices — per-block type index (N = num_blocks)
++var    2*N     u16[N]      block_type_indices — per-block type index (N = num_blocks);
+                            bit 0x8000 = skippable (see below)
 +var    4*N     u32[N]      block_sizes — per-block byte sizes (version >= 20.2.0.7)
 +var    4       u32         num_strings — string table count
 +var    4       u32         max_string_length
@@ -61,7 +63,7 @@ i32   collision_ref
 ### NiTriShapeData (geometry)
 
 ```
-u32   group_id (version >= 20.3.0.9)
+u32   group_id (version >= 10.1.0.114)
 u16   num_vertices
 u16   keep_flags
 bool  has_vertices
@@ -94,10 +96,76 @@ u16[3]*T  triangles — index triples (if has_triangles)
  12,430  NiTransformData         12,286  NiLODNode
 ```
 
+## Header facts from the client
+
+The client's header reader (legouniverse.exe, function at 0x01170c20) compares the
+banner, reads the version and checks it against the supported range, reads the
+endian byte (versions >= 20.0.0.3), then the user version (versions >= 10.0.1.8),
+range-checks it, and reads the object count straight after it. There is no
+user_version_2 and no export-info block: those belong to other games' variants
+of the format. That is why lu-assets accepts and writes only user_version 0.
+
+The high bit (0x8000) of a block-type index marks a block the client may skip.
+NiStream::LoadRTTI (0x011704f0) masks it off for versions after 20.2.0.4. If no
+class is registered for the type, it stores a null object instead of failing.
+SaveRTTI (0x01170890) sets the bit. In LU's files only NiShadowGenerator blocks
+carry it. `NifFile::block_type_indices` keeps the bit as written, so files
+round-trip. Use `NifFile::block_type(i)` for the name.
+
+## Block layouts (`nif_object.h`)
+
+`nif_parse` decodes every block of every file into `NifFile::objects`: an
+ordered, lossless field tree per block, with NifSkope's field names. A block is
+accepted only if its layout accounts for every byte of the block.
+`nif_encode_object` writes a tree back to the same bytes, so the trees can be
+edited. 67 block types have layouts, covering every type that appears in LU's
+.nif and .kf files at both versions.
+
+The layouts were written from the public format description. Where it and LU
+differ, the client's loaders settle it:
+
+| Class | Client loader | What LU does |
+|-------|---------------|--------------|
+| NiPSysEmitter (and NiPSysBoxEmitter) | LoadBinary 0x01111db0 | Ends after life span variation. nif.xml has two more floats, which LU's files do not contain. |
+| NiExtraTextKeyExtraData (LU's own class; every .etk file) | LoadBinary 0x01243fd0 = `JMP 0x011aeaa0` | Same layout as NiTextKeyExtraData: name, u32 count, (f32 time, string) per key. |
+| NiControllerSequence | LoadBinary 0x011bc0c0 | name, u32 array size, u32 array grow-by, then per block an interpolator ref, a controller ref and five strings (node, property type, controller type, controller ID, interpolator ID); weight, text keys ref, cycle type, frequency, start, stop, manager ref, accum root name, and u32 accum flags (versions > 20.3.0.7). |
+| NiTriShape / NiTriStrips | NiGeometry LoadBinary 0x01162570 | One u8 "material needs update" after the material list. There are no shader or alpha property refs. |
+
+Version gates that matter between LU's two versions: NiShadowGenerator
+near/far/frustum floats (since 20.3.0.7), NiControllerSequence accum flags
+(after 20.3.0.7), NiPixelFormat sRGB (since 20.3.0.4).
+
+## Corpus results
+
+`tests/gamebryo/nif_corpus_check` runs over every distinct .nif and .kf in
+LU's client history, 15,352 files. For every file except the eight below:
+
+- `nif_parse` succeeds;
+- every block decodes exactly and re-encodes byte-identical;
+- the typed views (`nodes`, `meshes`, ...) agree with the objects;
+- `nif_write` reproduces the file byte for byte.
+
+| Version | Files | Blocks | Block types | Failures |
+|---------|-------|--------|-------------|----------|
+| 20.2.0.8 | 1,334 | 150,986 | 53 | 0 |
+| 20.3.0.9 | 14,018 | 971,664 | 49 | 0 |
+
+`nif_parse` rejects eight files with a clear message:
+
+- Six are not NIFs:
+  - a Havok packfile;
+  - two LXFML brick models;
+  - a file that starts with a CHNK chunk header;
+  - a DDS texture;
+  - an empty file.
+- Two NIFs are damaged:
+  - One copy of env_nim_ns_nimbus-plaza-battle-glom.nif is 92 bytes shorter than its block table says. An intact copy of the same file exists.
+  - test_castle_exterior_07.nif from a test build has one NiTriShapeData that turns to garbage partway through, and 24 stray bytes at the end.
+
 ## Key Details
 
 - Little-endian byte order (endian_flag = 1)
-- LU target version: 20.3.0.9 (0x14030009), user_version 12, user_version_2 34
+- LU versions: 20.3.0.9 and 20.2.0.8, user_version 0
 - NiAVObject flags field is ALWAYS u16, not u32
 - All block references are by index (-1 = none/null)
 - .kf files use the same NIF format but contain NiControllerSequence animation blocks

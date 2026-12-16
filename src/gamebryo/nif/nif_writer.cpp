@@ -14,6 +14,11 @@ std::vector<uint8_t> nif_write(const NifFile& nif) {
         throw NifError("NIF write: block_data/block_type_indices size mismatch");
     }
 
+    if (nif.user_version != 0) {
+        throw NifError("NIF write: user version must be 0 (LU's client reads no user "
+                       "version 2 or export info)");
+    }
+
     BinaryWriter w;
 
     // Text header line, preserved verbatim (exporter spelling/formatting varies).
@@ -25,15 +30,6 @@ std::vector<uint8_t> nif_write(const NifFile& nif) {
     w.write_u8(nif.endian);
     w.write_u32(nif.user_version);
     w.write_u32(static_cast<uint32_t>(nif.block_data.size()));
-
-    if (nif.user_version >= 10) {
-        w.write_u32(nif.user_version_2);
-    }
-    if (nif.user_version >= 3) {
-        for (const std::string& s : nif.export_info) {
-            w.write_string8(s);
-        }
-    }
 
     // Block type table
     w.write_u16(static_cast<uint16_t>(nif.block_types.size()));

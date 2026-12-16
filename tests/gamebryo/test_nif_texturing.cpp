@@ -37,10 +37,8 @@ void write_header(NifBuilder& b,
     b.str("Gamebryo File Format, Version 20.3.0.9\n");
     b.u32(0x14030009);
     b.u8(1);
-    b.u32(12);
+    b.u32(0); // user_version (0 in every LU file)
     b.u32(static_cast<uint32_t>(block_type_indices.size()));
-    b.u32(34); // user_version_2
-    b.u8(0); b.u8(0); b.u8(0); // export info strings
 
     b.u16(static_cast<uint16_t>(block_type_names.size()));
     for (const auto& name : block_type_names) b.str32(name);
@@ -312,8 +310,8 @@ TEST(NifTexturing, ResolveBaseTextureFilenameWalksFullChain) {
     // NiTriShape: NiAVObject fields (NiObjectNET + flags(u16) + translation(3f) +
     // rotation(9f) + scale(f32) + properties[1]={block 1} + collision_ref), then NiTriShape's
     // own fields: data_ref, skin_instance_ref, material binding (since>=10.0.1.0: count + name
-    // idx array + extra data ref array + active_material), shader/alpha property refs
-    // (since>=20.2.0.7) — matches parse_ni_tri_shape exactly (nif_reader.cpp). data_ref/
+    // idx array + extra data ref array + active_material), and the material-needs-update
+    // byte (since 20.2.0.7) — matches parse_ni_tri_shape exactly (nif_reader.cpp). data_ref/
     // skin_instance_ref are -1 (no mesh data needed; ResolveBaseTextureFilename only reads
     // node.properties[]).
     NifBuilder triShapeBlock;
@@ -331,8 +329,7 @@ TEST(NifTexturing, ResolveBaseTextureFilenameWalksFullChain) {
     triShapeBlock.s32(-1);       // skin_instance_ref
     triShapeBlock.u32(0);        // num_materials = 0 (material binding, since >= 10.0.1.0)
     triShapeBlock.s32(-1);       // active_material
-    triShapeBlock.s32(-1);       // shader property ref (since >= 20.2.0.7)
-    triShapeBlock.s32(-1);       // alpha property ref (since >= 20.2.0.7)
+    triShapeBlock.u8(0);         // material needs update (since 20.2.0.7)
     uint32_t triShapeBlockSize = static_cast<uint32_t>(triShapeBlock.data.size());
 
     NifBuilder b;
@@ -371,8 +368,7 @@ TEST(NifTexturing, ResolveBaseTextureFilenameReturnsEmptyWhenNoTexturingProperty
     triShapeBlock.s32(-1); // skin_instance_ref
     triShapeBlock.u32(0);  // num_materials = 0
     triShapeBlock.s32(-1); // active_material
-    triShapeBlock.s32(-1); // shader property ref
-    triShapeBlock.s32(-1); // alpha property ref
+    triShapeBlock.u8(0);   // material needs update
     uint32_t triShapeBlockSize = static_cast<uint32_t>(triShapeBlock.data.size());
 
     NifBuilder b;

@@ -1,4 +1,7 @@
 #include "usd/usd_to_nif.h"
+#include "gamebryo/nif/nif_object.h"
+#include "gamebryo/nif/nif_reader.h"
+#include "gamebryo/nif/nif_writer.h"
 
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/prim.h>
@@ -294,13 +297,16 @@ NifFile usd_to_nif(const std::string& usd_path, const UsdToNifOptions& options) 
     // -----------------------------------------------------------------------
     NifFile nif;
     nif.version = options.version;
-    nif.user_version = options.user_version;
-    nif.user_version_2 = options.user_version_2;
+    if (!nif_object_version_supported(options.version)) {
+        throw NifError("usd_to_nif: only NIF versions 20.2.0.8 and 20.3.0.9 are supported");
+    }
+    nif.user_version = 0;  // LU's client reads no user_version_2 / export info
     nif.endian = 1;
-    nif.header_line = "Gamebryo File Format, Version 20.3.0.9\n";
-    nif.export_info[0] = "lu-assets usd_to_nif";
-    nif.export_info[1] = "";
-    nif.export_info[2] = "";
+    nif.header_line = "Gamebryo File Format, Version " +
+                      std::to_string(options.version >> 24) + "." +
+                      std::to_string((options.version >> 16) & 0xff) + "." +
+                      std::to_string((options.version >> 8) & 0xff) + "." +
+                      std::to_string(options.version & 0xff) + "\n";
 
     StringTable strings;
 
@@ -379,8 +385,7 @@ NifFile usd_to_nif(const std::string& usd_path, const UsdToNifOptions& options) 
             w.i32(-1);                         // skin instance ref
             w.u32(0);                          // num materials
             w.i32(-1);                         // active material
-            w.i32(-1);                         // shader property ref (v>=20.2.0.7)
-            w.i32(-1);                         // alpha property ref (v>=20.2.0.7)
+            w.u8(0);                           // material needs update (v>=20.2.0.7)
             block_types[mb.shape] = "NiTriShape";
             block_data[mb.shape] = std::move(w.bytes);
         }
@@ -388,7 +393,7 @@ NifFile usd_to_nif(const std::string& usd_path, const UsdToNifOptions& options) 
         // --- NiTriShapeData ---
         {
             ByteWriter w;
-            w.u32(0);                          // group id (v>=20.3.0.9)
+            w.u32(0);                          // group id (v>=10.1.0.114)
             w.u16(vcount);                     // num vertices
             w.u16(0);                          // keep flags (v>=10.1.0.0)
             w.u8(1);                           // has vertices
@@ -522,8 +527,15 @@ NifFile usd_to_nif(const std::string& usd_path, const UsdToNifOptions& options) 
     // Root: the scene node (block 0).
     nif.roots = {0};
 
-    // Block sizes are recomputed by nif_write from block_data.
-    return nif;
+    // Block sizes are recomputed by nif_write from block_data. Write the file
+    // and parse it back: nif_parse decodes every block with the client's layout
+    // and rejects leftover or missing bytes, so a block built wrongly here fails
+    // now instead of in the client. It also fills the typed views and objects.
+    try {
+        return nif_parse(nif_write(nif));
+    } catch (const NifError& e) {
+        throw NifError(std::string("usd_to_nif: built an invalid NIF: ") + e.what());
+    }
 }
 
 } // namespace lu::assets

@@ -1,5 +1,6 @@
 add_executable(test_gamebryo
     test_nif.cpp
+    test_nif_object.cpp
     test_nif_texturing.cpp
     test_kfm.cpp
     test_settings.cpp
@@ -7,3 +8,7 @@ add_executable(test_gamebryo
 
 target_link_libraries(test_gamebryo PRIVATE lu_assets GTest::gtest_main)
 gtest_discover_tests(test_gamebryo DISCOVERY_TIMEOUT ${LU_ASSETS_GTEST_DISCOVERY_TIMEOUT})
+
+# Corpus check of NIF/KF files (run by hand: nif_corpus_check <nif-corpus.tsv> ...).
+add_executable(nif_corpus_check nif_corpus_check.cpp)
+target_link_libraries(nif_corpus_check PRIVATE lu_assets)

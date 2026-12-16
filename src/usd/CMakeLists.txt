@@ -72,6 +72,11 @@ if(pxr_FOUND)
                 set(_drop FALSE)
                 if(IS_ABSOLUTE "${_lib}" AND NOT EXISTS "${_lib}")
                     set(_drop TRUE)
+                elseif(_lib MATCHES "^[A-Za-z0-9_]+::[A-Za-z0-9_]+$" AND NOT TARGET ${_lib})
+                    # A namespaced target its package never defined, e.g.
+                    # OpenSubdiv::osdGPU -> CUDA::cudart_static on a machine
+                    # without the CUDA toolkit. The GPU back-ends aren't used.
+                    set(_drop TRUE)
                 elseif(_lib MATCHES "^(hdf5|hdf5_cpp|hdf5_hl|hdf5_hl_cpp)(-shared)?$"
                        OR _lib MATCHES "^-l(hdf5|hdf5_cpp|hdf5_hl|hdf5_hl_cpp)")
                     # Alembic/HDF5 back-end: not needed to author USD, and the

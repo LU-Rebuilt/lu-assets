@@ -46,11 +46,9 @@ struct BW {
 std::vector<uint8_t> build_triangle_nif() {
     NifFile nif;
     nif.version = 0x14030009;
-    nif.user_version = 12;
-    nif.user_version_2 = 34;
+    nif.user_version = 0;
     nif.endian = 1;
     nif.header_line = "Gamebryo File Format, Version 20.3.0.9\n";
-    nif.export_info[0] = "test";
 
     std::vector<std::string> str = {"Root", "Tri", "Tri_mat"};
     auto sidx = [&](const std::string& s) -> int32_t {
@@ -83,7 +81,7 @@ std::vector<uint8_t> build_triangle_nif() {
       w.i32(2);                    // data ref
       w.i32(-1);                   // skin
       w.u32(0); w.i32(-1);         // materials, active
-      w.i32(-1); w.i32(-1);        // shader, alpha prop refs
+      w.u8(0);                     // material needs update (v>=20.2.0.7)
       nif.block_data[1] = std::move(w.b); }
 
     // NiTriShapeData: 3 verts, 1 triangle.
