@@ -4,6 +4,8 @@
 
 #include <cstring>
 #include <vector>
+#include <fstream>
+#include <iterator>
 
 using namespace Hkx;
 
@@ -1279,4 +1281,117 @@ TEST(HKXWriter, CollectionsRoundTrip) {
     EXPECT_EQ(e.triangles[2].c, 4u);
     ASSERT_EQ(e.planeEquations.size(), 5u);
     EXPECT_FLOAT_EQ(e.planeEquations[4].y, 2.0f);
+}
+
+// The header names the hkRootLevelContainer as the contents object, the way
+// hkBinaryPackfileReader finds it: object from [0x18]/[0x1C] (0x00abe390),
+// class name from [0x20]/[0x24] (0x00abe370). Its variant names the
+// hkpPhysicsData, and gravity/velocities use hkHalf/hkUFloat8 encodings.
+TEST(HKXWriter, HeaderNamesRootContainer) {
+    RigidBodyInfo rb;
+    rb.shape.type = ShapeType::Sphere;
+    rb.shape.radius = 1.0f;
+    rb.motion.gravityFactor = 0.5f;
+    rb.motion.motionState.maxLinearVelocity = 200.0f;
+    rb.motion.motionState.maxAngularVelocity = 50.0f;
+
+    auto out = std::filesystem::temp_directory_path() / "lu_assets_hkx_writer_header.hkx";
+    HkxWriter w;
+    ASSERT_TRUE(w.Write(out, std::vector<RigidBodyInfo>{rb})) << w.GetError();
+    std::ifstream in(out, std::ios::binary);
+    std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    HkxFile hkx;
+    auto r = hkx.Parse(d.data(), d.size());
+    std::filesystem::remove(out);
+    ASSERT_TRUE(r.success) << r.error;
+
+    auto u32 = [&](size_t at) { uint32_t v; std::memcpy(&v, d.data() + at, 4); return v; };
+    ASSERT_EQ(u32(0x18), 2u);
+    ASSERT_EQ(u32(0x20), 0u);
+    uint32_t cnStart = u32(64 + 20);
+    EXPECT_STREQ(reinterpret_cast<const char*>(d.data() + cnStart + u32(0x24)), "hkRootLevelContainer");
+    auto it = r.objectsByClass.find("hkRootLevelContainer");
+    ASSERT_NE(it, r.objectsByClass.end());
+    ASSERT_EQ(it->second.size(), 1u);
+    EXPECT_EQ(it->second[0], u32(0x1C));
+    EXPECT_EQ(u32(0x38), 0xFFFFFFFFu);
+    EXPECT_EQ(d[64 + 19], 0xFF);
+
+    ASSERT_EQ(r.rootContainers.size(), 1u);
+    ASSERT_EQ(r.rootContainers[0].namedVariants.size(), 1u);
+    const auto& nv = r.rootContainers[0].namedVariants[0];
+    EXPECT_EQ(nv.name, "hkpPhysicsData");
+    EXPECT_EQ(nv.className, "hkpPhysicsData");
+    ASSERT_EQ(r.physicsData.size(), 1u);
+    EXPECT_EQ(nv.objectOffset, r.objectsByClass["hkpPhysicsData"][0]);
+
+    ASSERT_EQ(r.rigidBodies.size(), 1u);
+    const auto& ms = r.rigidBodies[0].motion;
+    EXPECT_FLOAT_EQ(ms.gravityFactor, 0.5f);
+    EXPECT_NEAR(ms.motionState.maxLinearVelocity, 202.8f, 1e-3f); // code 127
+    EXPECT_GE(ms.motionState.maxAngularVelocity, 50.0f);
+    EXPECT_LT(ms.motionState.maxAngularVelocity, 55.0f);
+}
+
+// hkUFloat8 follows the client's table and rounding (0x014ecba0, 0x00ad3670).
+#include "havok/classes/hk_ufloat8.h"
+TEST(HkUFloat8, MatchesClientTable) {
+    using namespace lu::assets::havok;
+    EXPECT_EQ(HkUFloat8ToReal(0), 0.0f);
+    EXPECT_FLOAT_EQ(HkUFloat8ToReal(1), 0.01f);
+    EXPECT_FLOAT_EQ(HkUFloat8ToReal(127), 202.8f);
+    EXPECT_FLOAT_EQ(HkUFloat8ToReal(255), 1000002.0f);
+    EXPECT_EQ(HkUFloat8FromReal(-1.0f), 0);
+    EXPECT_EQ(HkUFloat8FromReal(0.005f), 0);
+    EXPECT_EQ(HkUFloat8FromReal(0.01f), 1);
+    EXPECT_EQ(HkUFloat8FromReal(200.0f), 127);
+    EXPECT_EQ(HkUFloat8FromReal(202.8f), 127);
+    EXPECT_EQ(HkUFloat8FromReal(1e9f), 255);
+    for (int i = 1; i < 256; i++) EXPECT_EQ(HkUFloat8FromReal(HkUFloat8ToReal(static_cast<uint8_t>(i))), i);
+}
+
+// A MOPP tree is written with its code, or replaced by its child when it has none.
+TEST(HKXWriter, MoppKeepsCodeOrFallsBackToChild) {
+    ShapeInfo mesh;
+    mesh.type = ShapeType::ExtendedMesh;
+    mesh.planeEquations = {{0, 0, 0, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}};
+    mesh.triangles = {{0, 1, 2}};
+
+    ShapeInfo mopp;
+    mopp.type = ShapeType::Mopp;
+    mopp.children = {mesh};
+
+    auto write = [&](const ShapeInfo& s) {
+        RigidBodyInfo rb;
+        rb.shape = s;
+        auto out = std::filesystem::temp_directory_path() / "lu_assets_hkx_writer_mopp.hkx";
+        HkxWriter w;
+        EXPECT_TRUE(w.Write(out, std::vector<RigidBodyInfo>{rb})) << w.GetError();
+        HkxFile hkx;
+        auto r = hkx.Parse(out);
+        std::filesystem::remove(out);
+        EXPECT_TRUE(r.success) << r.error;
+        return r;
+    };
+
+    auto bare = write(mopp);
+    ASSERT_EQ(bare.rigidBodies.size(), 1u);
+    EXPECT_EQ(bare.rigidBodies[0].shape.className, "hkpStorageExtendedMeshShape");
+    EXPECT_EQ(bare.objectsByClass.count("hkpMoppBvTreeShape"), 0u);
+
+    mopp.moppCode = std::make_shared<ShapeInfo::MoppCode>();
+    mopp.moppCode->offset = {-1, -2, -3, 4096};
+    mopp.moppCode->data = {0x26, 0x00, 0x10, 0x20, 0x30};
+    mopp.moppCode->buildType = 1;
+    auto full = write(mopp);
+    ASSERT_EQ(full.rigidBodies.size(), 1u);
+    const auto& t = full.rigidBodies[0].shape;
+    EXPECT_EQ(t.className, "hkpMoppBvTreeShape");
+    ASSERT_TRUE(t.moppCode);
+    EXPECT_EQ(t.moppCode->data, mopp.moppCode->data);
+    EXPECT_FLOAT_EQ(t.moppCode->offset.w, 4096.0f);
+    EXPECT_EQ(t.moppCode->buildType, 1);
+    ASSERT_EQ(t.children.size(), 1u);
+    EXPECT_EQ(t.children[0].className, "hkpStorageExtendedMeshShape");
 }

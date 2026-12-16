@@ -45,7 +45,7 @@ Offset  Size  Type      Field
 - ConvexVertices (hkpConvexVerticesShape): AABB, rotated FourTransposedPoints, plane equations
 - CompressedMesh (hkpCompressedMeshShape): quantized chunks, big triangles, convex pieces
 - List (hkpListShape): child shapes with per-child collision filter info
-- Mopp (hkpMoppBvTreeShape): MOPP code for BVH acceleration
+- Mopp (hkpMoppBvTreeShape): child shape and its hkpMoppCode (byte code, info.offset, buildType)
 - ConvexTransform/ConvexTranslate: shape with additional transform
 
 **hkpCompressedMeshShape** (Havok 7.0 / 7.1 only; no LU file uses it):
@@ -88,6 +88,31 @@ The **tagged binary format** (magic 0xCAB00D1E) encodes type metadata inline —
 The **XML format** (`<hkpackfile>`) is human-readable and version-independent.
 
 The HKX writer outputs **Havok 7.1.0** packfiles only (packfile version 7) and refuses any other version.
+It writes what the client's `hkBinaryPackfileReader` expects:
+- the `hkRootLevelContainer` first, named in the header as the contents
+  object. The reader takes the object from section `[0x18]` at `[0x1C]`
+  (`0x00abe390`) and its class name from section `[0x20]` at `[0x24]`
+  (`0x00abe370`). Earlier versions left the class-name offset at 0, which
+  points at a signature rather than a name. They also put the container
+  last, so offset 0 named the hkpPhysicsData.
+- 12-byte `{name, className, variant*}` root variants (they were 16).
+- `gravityFactor` as an hkHalf (the top 16 bits of the float). It used to be
+  written as int16 x 16384.
+- `maxLinearVelocity`/`maxAngularVelocity` as hkUFloat8 codes from the
+  client's table (`classes/hk_ufloat8.h`). They used to be written as the
+  float truncated to a byte. The model's defaults are 200, which encodes to
+  code 127 like every LU body.
+- MOPP trees with their `hkpMoppCode`. The writer cannot build MOPP code, so
+  a Mopp without code is written as its child alone: the collision is the
+  same, only slower.
+- Storage extended meshes with their triangle subpart and their convex
+  children (one shapes subpart).
+
+`tests/havok/hkx_corpus_check <tsv> --write` reads the physics of every LU
+packfile, writes it back as 7.1, checks the written file's signatures, object
+sizes, pointer slots and header, and compares the rigid bodies and shapes
+read back. Result: 0 failures over 6,306 files with physics in all five
+versions.
 
 ## Key Details
 

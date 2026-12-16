@@ -40,6 +40,16 @@ reader over all 6,343 LU packfiles:
     scanning fixups, which counted the same storage several times. They now
     come from `meshstorage[i]` with the striding of `trianglesSubparts[i]`.
   - One scene mesh above the old 100,000-vertex cap is now read.
+  - Convex children of storage extended meshes come from
+    `shapesSubparts[i].childShapes`. The reader used to look only in
+    `shapestorage[i].shapes`, a member that 7.0 removed, so it missed them in
+    138 7.0/7.1 files.
+- In every version, `maxLinearVelocity`/`maxAngularVelocity` are in m/s and
+  rad/s. From 5.1 the file holds an hkUFloat8 code, which is decoded with the
+  client's table (`../classes/hk_ufloat8.h`). The reader used to return the
+  raw code (127).
+- `hkpMoppBvTreeShape` gives its `hkpMoppCode` (`ShapeInfo::moppCode`).
+- `hkpStorageExtendedMeshShape::triangleRadius` is read into `meshRadius`.
 
 The semantic model is still lossy by design. Constraints and phantoms are
 listed by offset only. The byte-exact model is in `../packfile/`.

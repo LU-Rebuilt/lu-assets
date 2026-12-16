@@ -68,10 +68,12 @@ private:
 
     // Object serializers - return the data offset where the object was written
     uint32_t WriteShape(const ShapeInfo& shape);
+    uint32_t WriteExtendedMesh(const ShapeInfo& shape);
     uint32_t WriteRigidBody(const RigidBodyInfo& rb);
     uint32_t WritePhysicsSystem(const PhysicsSystemInfo& sys);
     uint32_t WritePhysicsData(const PhysicsDataInfo& data);
-    uint32_t WriteRootLevelContainer(const std::vector<NamedVariant>& variants);
+    uint32_t WriteRootLevelContainer(const std::vector<NamedVariant>& variants,
+                                     std::vector<uint32_t>& objectSlots);
 
     // Write an hkArray: pointer + size + capacityAndFlags
     // Returns the offset of the pointer field (for fixup registration)
@@ -104,6 +106,7 @@ private:
 
     // File version (5 = Havok 5.x, 7 = Havok 7.x) — affects field offsets
     uint32_t m_FileVersion = 7;
+    uint32_t m_ContentsOffset = 0; // data-section offset of the hkRootLevelContainer
 
     std::string m_Error;
 

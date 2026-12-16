@@ -6,6 +6,7 @@
 // Pointers are resolved through the data section's local and global fixups.
 
 #include "havok/reader/hkx_reader.h"
+#include "havok/classes/hk_ufloat8.h"
 
 #include <algorithm>
 #include <cmath>
@@ -261,6 +262,13 @@ ShapeInfo HkxFile::ReadShape(uint32_t offset, int depth) {
 	case ShapeType::Mopp: {
 		uint32_t code = ReadPtr(Field(offset, "code"));
 		info.moppCodeOffset = code == kNull ? 0 : code;
+		if (code != kNull && ClassAt(code)) {
+			auto mc = std::make_shared<ShapeInfo::MoppCode>();
+			mc->offset = ReadVec(Field(code, "info.offset"));
+			mc->data = ReadU8Array(Field(code, "data"));
+			mc->buildType = static_cast<int8_t>(ReadInt(Field(code, "buildType"), 2));
+			info.moppCode = std::move(mc);
+		}
 		readChild("child.childShape");
 		break;
 	}
@@ -383,15 +391,28 @@ void HkxFile::ReadExtendedMeshShape(ShapeInfo& info, uint32_t offset) {
 
 	info.numVertices = static_cast<int32_t>(info.planeEquations.size());
 	info.numTriangles = static_cast<int32_t>(info.triangles.size());
-	// Shape subparts (child convex shapes)
-	ArrayRef shapes = ReadArray(Field(offset, "shapestorage"));
-	for (uint32_t s = 0; s < shapes.count; s++) {
-		uint32_t st = ResolvePointer(shapes.data + s * 4);
-		if (st == kNull) continue;
-		ArrayRef children = ReadArray(Field(st, "shapes"));
-		for (uint32_t c = 0; c < children.count; c++) {
-			uint32_t child = ResolvePointer(children.data + c * 4);
+	info.meshRadius = ReadReal(Field(offset, "triangleRadius"));
+	// Shape subparts: convex child shapes. Every version lists them in
+	// shapesSubparts[i].childShapes; 6.5 also keeps them in
+	// shapestorage[i].shapes (the member is gone from 7.0), so that is only
+	// read when there are no shape subparts. LU's subparts all carry the
+	// identity rotation and a zero translation, so the children are used as is.
+	auto readChildren = [&](const ArrayRef& a) {
+		for (uint32_t c = 0; c < a.count && a.stride == 4; c++) {
+			uint32_t child = ResolvePointer(a.data + c * 4);
 			if (child != kNull) info.children.push_back(ReadShape(child, 1));
+		}
+	};
+	ArrayRef shapeSubparts = ReadArray(Field(offset, "shapesSubparts"));
+	for (uint32_t s = 0; s < shapeSubparts.count && shapeSubparts.elementClass; s++) {
+		uint32_t e = shapeSubparts.data + s * shapeSubparts.stride;
+		readChildren(ReadArray(FieldOf(shapeSubparts.elementClass, e, "childShapes")));
+	}
+	if (!shapeSubparts.count) {
+		ArrayRef shapes = ReadArray(Field(offset, "shapestorage"));
+		for (uint32_t s = 0; s < shapes.count; s++) {
+			uint32_t st = ResolvePointer(shapes.data + s * 4);
+			if (st != kNull) readChildren(ReadArray(Field(st, "shapes")));
 		}
 	}
 	// Downstream renderers treat a filled vertex/triangle list as a mesh.
@@ -561,9 +582,17 @@ RigidBodyInfo HkxFile::ReadRigidBody(uint32_t offset) {
 	ms.objectRadius = ReadReal(F("motion.motionState.objectRadius"));
 	ms.linearDamping = ReadReal(F("motion.motionState.linearDamping"));
 	ms.angularDamping = ReadReal(F("motion.motionState.angularDamping"));
-	// A float in 4.5; from 5.1 an hkUFloat8 code (stored here as the raw code).
-	ms.maxLinearVelocity = ReadReal(F("motion.motionState.maxLinearVelocity"));
-	ms.maxAngularVelocity = ReadReal(F("motion.motionState.maxAngularVelocity"));
+	// A float in 4.5; from 5.1 an hkUFloat8 (a uint8 index into the client's
+	// table), decoded here to the same units.
+	auto velocity = [&](std::string_view path) {
+		auto f = F(path);
+		if (f && f.member->type == HkType::UInt8) {
+			return lu::assets::havok::HkUFloat8ToReal(static_cast<uint8_t>(ReadInt(f)));
+		}
+		return ReadReal(f);
+	};
+	ms.maxLinearVelocity = velocity("motion.motionState.maxLinearVelocity");
+	ms.maxAngularVelocity = velocity("motion.motionState.maxAngularVelocity");
 	ms.deactivationClass = static_cast<uint8_t>(ReadInt(F("motion.motionState.deactivationClass")));
 	rb.position = ms.transform.translation;
 	rb.rotation = ms.rotation1;

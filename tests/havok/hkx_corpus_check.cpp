@@ -1,6 +1,6 @@
 // HKX packfile corpus check against the client's class layouts.
 //
-// Usage: hkx_corpus_check <hkx-corpus.tsv>
+// Usage: hkx_corpus_check <hkx-corpus.tsv> [--write]
 //
 // The TSV has a header row and the columns md5, container, havok_version,
 // file_version, size, sd0, example_client_path, abs_path (one row per distinct
@@ -12,14 +12,21 @@
 //      object, and every local/global fixup inside it lands on a pointer
 //      member of the class layout;
 //   4. Hkx::HkxFile parses the file, and every triangle index it extracts
-//      points at an extracted vertex.
+//      points at an extracted vertex;
+//   5. the header's contents object is an object of the class it names;
+//   6. with --write: the physics read from the file, written by HkxWriter as
+//      a 7.1 packfile, passes checks 1, 2, 3 and 5 and reads back as the same
+//      rigid bodies and shapes.
 // Prints per-version counts and the first failures; exits 1 if any check fails.
 #include "havok/classes/hk_classes.h"
+#include "havok/classes/hk_ufloat8.h"
 #include "havok/reader/hkx_reader.h"
+#include "havok/writer/hkx_writer.h"
 #include "netdevil/archive/sd0/sd0_reader.h"
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -40,16 +47,46 @@ uint32_t U32(const std::vector<uint8_t>& d, size_t at) {
 }
 
 struct Stats {
-    size_t files = 0, objects = 0, classes = 0, failures = 0;
+    size_t files = 0, objects = 0, classes = 0, failures = 0, written = 0;
 };
+
+// What a rigid body and its shape tree read back as: enough to show the
+// writer kept every member it writes.
+void Fingerprint(const Hkx::ShapeInfo& s, std::ostringstream& o) {
+    o << "[" << static_cast<int>(s.type) << " r" << s.radius << " h" << s.halfExtents.x << "," << s.halfExtents.y
+      << "," << s.halfExtents.z << " a" << s.vertexA.x << " b" << s.vertexB.z << " v" << s.planeEquations.size()
+      << " t" << s.triangles.size() << " rv" << s.rotatedVertices.size() << " cf" << s.childCollisionFilterInfos.size()
+      << " tf" << s.childTransform.translation.x << " tr" << s.translation.y << " mr" << s.meshRadius;
+    for (size_t i = 0; i < s.planeEquations.size(); i += 97) o << " p" << s.planeEquations[i].x << "," << s.planeEquations[i].z;
+    for (size_t i = 0; i < s.triangles.size(); i += 89) o << " i" << s.triangles[i].a << "," << s.triangles[i].c;
+    if (s.moppCode) o << " mopp" << s.moppCode->data.size() << "," << s.moppCode->offset.w << "," << int(s.moppCode->buildType);
+    for (const auto& c : s.children) Fingerprint(c, o);
+    o << "]";
+}
+
+std::string Fingerprint(const Hkx::RigidBodyInfo& rb) {
+    std::ostringstream o;
+    const auto& m = rb.motion;
+    o << rb.name << " f" << rb.material.friction << " e" << rb.material.restitution << " c" << rb.collisionFilterInfo
+      << " q" << int(rb.qualityType) << " m" << int(m.type) << " p" << rb.position.x << "," << rb.position.y << ","
+      << rb.position.z << " r" << rb.rotation.w << " g" << m.gravityFactor
+      // 7.1 keeps velocities as hkUFloat8, so compare them as 7.1 would hold them (4.5 has floats)
+      << " lv" << HkUFloat8ToReal(HkUFloat8FromReal(m.motionState.maxLinearVelocity))
+      << " av" << HkUFloat8ToReal(HkUFloat8FromReal(m.motionState.maxAngularVelocity)) << " ld" << m.motionState.linearDamping << " im"
+      << m.inertiaAndMassInv.w << " dc" << int(m.motionState.deactivationClass) << " ";
+    Fingerprint(rb.shape, o);
+    return o.str();
+}
 
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: hkx_corpus_check <hkx-corpus.tsv>\n";
+        std::cerr << "usage: hkx_corpus_check <hkx-corpus.tsv> [--write]\n";
         return 2;
     }
+    bool checkWriter = argc > 2 && std::string(argv[2]) == "--write";
+    auto writeTmp = std::filesystem::temp_directory_path() / "hkx_corpus_check_write.hkx";
     std::ifstream tsv(argv[1]);
     if (!tsv) {
         std::cerr << "cannot open " << argv[1] << "\n";
@@ -63,26 +100,11 @@ int main(int argc, char** argv) {
     };
     std::unordered_map<const HkClass*, std::vector<uint32_t>> slotCache;
 
-    std::string line;
-    std::getline(tsv, line); // header
-    while (std::getline(tsv, line)) {
-        std::vector<std::string> f;
-        std::stringstream ss(line);
-        for (std::string x; std::getline(ss, x, '\t');) f.push_back(x);
-        if (f.size() < 8 || f[1] != "packfile") continue;
-        const std::string& md5 = f[0];
-        Stats& st = stats[f[2]];
-        st.files++;
-
-        std::ifstream in(f[7], std::ios::binary);
-        std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
-        if (lu::assets::sd0_is_compressed(d)) d = lu::assets::sd0_decompress(d);
-        if (d.size() < 64) { fail(st, md5, "short file"); continue; }
-
+    // Checks 1, 2, 3 and 5 on one packfile's bytes.
+    auto checkStructure = [&](const std::vector<uint8_t>& d, Stats& st, const std::string& md5) -> bool {
         std::string version(reinterpret_cast<const char*>(d.data() + 40), strnlen(reinterpret_cast<const char*>(d.data() + 40), 16));
         const HkClassRegistry* reg = FindHkClassRegistry(version);
-        if (!reg) { fail(st, md5, "no registry for " + version); continue; }
-
+        if (!reg) { fail(st, md5, "no registry for " + version); return false; }
         uint32_t numSections = U32(d, 20);
         struct Sec { std::string tag; uint32_t start, lf, gf, vf, ex; };
         std::vector<Sec> secs;
@@ -148,6 +170,45 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        // 5. the header's contents object: hkBinaryPackfileReader takes it
+        // from section [0x18] at [0x1C] (0x00abe390) and its class name from
+        // section [0x20] at [0x24] (0x00abe370); it must be an object of
+        // that class.
+        {
+            uint32_t cs = U32(d, 0x18), co = U32(d, 0x1C), ns = U32(d, 0x20), no = U32(d, 0x24);
+            std::string want;
+            if (ns < secs.size() && secs[ns].start + no < d.size())
+                want = std::string(reinterpret_cast<const char*>(d.data() + secs[ns].start + no));
+            std::string have;
+            if (cs < secs.size()) {
+                const auto& s = secs[cs];
+                for (size_t p = s.start + s.vf; p + 12 <= s.start + s.ex; p += 12)
+                    if (U32(d, p) == co) have = names[U32(d, p + 8)];
+            }
+            if (want.empty() || have != want)
+                fail(st, md5, "header contents: class name '" + want + "', object there is '" + have + "'");
+        }
+        return true;
+    };
+
+    std::string line;
+    std::getline(tsv, line); // header
+    while (std::getline(tsv, line)) {
+        std::vector<std::string> f;
+        std::stringstream ss(line);
+        for (std::string x; std::getline(ss, x, '\t');) f.push_back(x);
+        if (f.size() < 8 || f[1] != "packfile") continue;
+        const std::string& md5 = f[0];
+        Stats& st = stats[f[2]];
+        st.files++;
+
+        std::ifstream in(f[7], std::ios::binary);
+        std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
+        if (lu::assets::sd0_is_compressed(d)) d = lu::assets::sd0_decompress(d);
+        if (d.size() < 64) { fail(st, md5, "short file"); continue; }
+
+        if (!checkStructure(d, st, md5)) continue;
+
         // 4. semantic reader
         Hkx::HkxFile hkx;
         auto r = hkx.Parse(d.data(), d.size());
@@ -156,6 +217,39 @@ int main(int argc, char** argv) {
             for (const auto& t : sh.triangles) {
                 size_t n = sh.planeEquations.size();
                 if (t.a >= n || t.b >= n || t.c >= n) { fail(st, md5, "triangle index out of range in " + sh.className); break; }
+            }
+        }
+        // 6. read -> HkxWriter -> read
+        if (checkWriter && (!r.physicsData.empty() || !r.rigidBodies.empty())) {
+            Hkx::HkxWriter w;
+            if (!w.Write(writeTmp, r)) { fail(st, md5, "writer: " + w.GetError()); continue; }
+            std::ifstream win(writeTmp, std::ios::binary);
+            std::vector<uint8_t> wd((std::istreambuf_iterator<char>(win)), {});
+            Stats ws; // the written file's counts are not the corpus's
+            bool ok = checkStructure(wd, ws, md5 + " (written)");
+            st.failures += ws.failures;
+            if (!ok || ws.failures) continue;
+            Hkx::HkxFile back;
+            auto r2 = back.Parse(wd.data(), wd.size());
+            st.written++;
+            if (!r2.success) { fail(st, md5, "re-read: " + r2.error); continue; }
+            // The writer writes physicsData[0], or loose rigid bodies, only.
+            std::vector<const Hkx::RigidBodyInfo*> want, got;
+            if (!r.physicsData.empty()) {
+                for (const auto& sys : r.physicsData[0].systems)
+                    for (const auto& b : sys.rigidBodies) want.push_back(&b);
+            } else {
+                for (const auto& b : r.rigidBodies) want.push_back(&b);
+            }
+            for (const auto& sys : r2.physicsData[0].systems)
+                for (const auto& b : sys.rigidBodies) got.push_back(&b);
+            if (want.size() != got.size()) {
+                fail(st, md5, "write: " + std::to_string(want.size()) + " rigid bodies became " + std::to_string(got.size()));
+            } else {
+                for (size_t i = 0; i < want.size(); i++) {
+                    std::string a = Fingerprint(*want[i]), b = Fingerprint(*got[i]);
+                    if (a != b) { fail(st, md5, "write changed a rigid body:\n  " + a + "\n  " + b); break; }
+                }
             }
         }
         for (const auto& sc : r.scenes) {
@@ -171,7 +265,7 @@ int main(int argc, char** argv) {
     size_t failures = 0;
     for (const auto& [v, s] : stats) {
         std::cout << v << ": " << s.files << " files, " << s.classes << " class entries, " << s.objects
-                  << " objects, " << s.failures << " failures\n";
+                  << " objects, " << s.written << " written back, " << s.failures << " failures\n";
         failures += s.failures;
     }
     return failures ? 1 : 0;

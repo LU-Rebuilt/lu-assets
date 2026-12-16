@@ -15,7 +15,9 @@ namespace Hkx {
 struct NifToHkxOptions {
     float friction = 0.5f;
     float restitution = 0.4f;
-    bool wrapInMopp = true;        // Wrap mesh in hkpMoppBvTreeShape (standard for LU)
+    // LU wraps its meshes in an hkpMoppBvTreeShape, but this converter cannot
+    // build MOPP code, so HkxWriter writes the bare mesh in the tree's place.
+    bool wrapInMopp = true;
     std::string havokVersion = "Havok-7.1.0-r1";
 };
 

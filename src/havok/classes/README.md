@@ -106,6 +106,18 @@ HkMemberRef f = reg->FindMember(*rb, "motion.motionState.transform");
 - `PointerSlots` lists every fixup-able pointer in an object.
 - `ComputeSignature` recomputes a class signature from the table.
 
+## hkUFloat8
+
+`hk_ufloat8.h` packs and unpacks the one-byte hkUFloat8. From Havok 5.1,
+`hkMotionState::maxLinearVelocity` and `maxAngularVelocity` are saved this way.
+The byte is an index into the client's 256-entry table `hkUFloat8_intToReal`
+(`0x014ecba0`), which runs from 0 through 0.01 up to 1e6. Packing follows
+`hkUFloat8::operator=` (`0x00ad3670`):
+- values below 0.01 give 0;
+- any other value gives the first entry that is not smaller than it.
+
+LU's 5.1 to 7.1 bodies all hold 127, which is 202.8.
+
 ## Regenerating
 
 `python3 gen_hk_classes.py` rewrites `hk_class_table.cpp` from

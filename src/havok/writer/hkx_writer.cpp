@@ -1,5 +1,6 @@
 #include "havok/writer/hkx_writer.h"
 #include "havok/classes/hk_classes.h"
+#include "havok/classes/hk_ufloat8.h"
 
 #include <fstream>
 #include <cstring>
@@ -20,6 +21,7 @@ void HkxWriter::Reset() {
     m_GlobalFixups.clear();
     m_VirtualFixups.clear();
     m_WrittenShapes.clear();
+    m_ContentsOffset = 0;
     m_Error.clear();
 }
 
@@ -386,6 +388,12 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
     }
 
     case ShapeType::SimpleContainer: {
+        // The reader hands storage extended meshes back as SimpleContainer
+        // (vertices + triangles); write them as what they were.
+        if (shape.className == "hkpStorageExtendedMeshShape") {
+            offset = WriteExtendedMesh(shape);
+            break;
+        }
         // hkpSimpleMeshShape (7.1, 68 bytes): container vtable at +0x10,
         // disableWelding +0x14, collectionType +0x15 (COLLECTION_SIMPLE_MESH = 4).
         AddVirtualFixup(offset, "hkpSimpleMeshShape");
@@ -431,21 +439,53 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
     }
 
     case ShapeType::Mopp: {
+        // A MOPP tree is only usable with its byte code, which this writer
+        // cannot build. Without code, write the child in the tree's place:
+        // Havok collides against the bare shape collection, only slower.
+        if (!shape.moppCode || shape.moppCode->data.empty()) {
+            m_DataSection.resize(offset);
+            if (shape.dataOffset != 0) m_WrittenShapes.erase(shape.dataOffset);
+            if (shape.children.empty()) {
+                m_Error = "hkpMoppBvTreeShape without MOPP code or child";
+                return offset;
+            }
+            uint32_t childOff = WriteShape(shape.children[0]);
+            if (shape.dataOffset != 0) m_WrittenShapes[shape.dataOffset] = childOff;
+            return childOff;
+        }
+        // hkpMoppBvTreeShape (7.1, 64 bytes) and its hkpMoppCode (48 bytes),
+        // laid out from the client's 7.1 class table. LU's files leave the
+        // runtime copies (moppData, moppDataSize, codeInfoCopy) zero.
+        const auto* reg = lu::assets::havok::FindHkClassRegistry("Havok-7.1.0-r1");
+        const auto* treeClass = reg->Find("hkpMoppBvTreeShape");
+        const auto* codeClass = reg->Find("hkpMoppCode");
+        auto at = [&](const lu::assets::havok::HkClass* c, uint32_t base, const char* path) {
+            return base + reg->FindMember(*c, path).offset;
+        };
         AddVirtualFixup(offset, "hkpMoppBvTreeShape");
-        WriteU32(0);
-        WriteU16(0); WriteU16(0);
-        WriteU32(shape.userData);
-        WriteU32(shape.shapeTypeEnum);
-        WriteU32(0); // bvTreeType + padding
-        WriteU32(0); // m_code ptr (would need MOPP code data)
+        PadTo(offset + treeClass->size);
+        WriteU32At(offset + 0x08, shape.userData);
+        WriteU32At(offset + 0x0C, shape.shapeTypeEnum);
+        WriteU8At(at(treeClass, offset, "bvTreeType"), 0); // BVTREE_MOPP
+        uint32_t codePtrOff = at(treeClass, offset, "code");
+        uint32_t childPtrOff = at(treeClass, offset, "child.childShape");
+
         Pad(16);
-        // m_codeInfoCopy (hkVector4)
-        WriteVector4({});
-        // hkpSingleShapeContainer
-        WriteU32(0); // vtable
-        uint32_t childPtrOff = Pos();
-        WriteU32(0); // child ptr
+        uint32_t codeOff = Pos();
+        AddVirtualFixup(codeOff, "hkpMoppCode");
+        PadTo(codeOff + codeClass->size);
+        const auto& mc = *shape.moppCode;
+        WriteVector4At(at(codeClass, codeOff, "info.offset"), mc.offset);
+        uint32_t dataArr = at(codeClass, codeOff, "data");
+        auto n = static_cast<uint32_t>(mc.data.size());
+        WriteU32At(dataArr + 4, n);
+        WriteU32At(dataArr + 8, n | 0x80000000u);
+        WriteU8At(at(codeClass, codeOff, "buildType"), static_cast<uint8_t>(mc.buildType));
         Pad(16);
+        AddLocalFixup(dataArr, Pos());
+        WriteBytes(mc.data.data(), mc.data.size());
+        Pad(16);
+        AddGlobalFixup(codePtrOff, 2, codeOff);
 
         if (!shape.children.empty()) {
             uint32_t childOff = WriteShape(shape.children[0]);
@@ -454,130 +494,9 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
         break;
     }
 
-    case ShapeType::ExtendedMesh: {
-        // First write the mesh subpart storage (vertices + indices)
-        Pad(16);
-        uint32_t storageOff = Pos();
-        AddVirtualFixup(storageOff, "hkpStorageExtendedMeshShapeMeshSubpartStorage");
-        WriteU32(0); WriteU16(0); WriteU16(0); // hkReferencedObject base
-
-        // vertices hkArray<hkVector4> at +0x08
-        uint32_t vertArrayPtrOff = Pos();
-        WriteU32(0); // ptr (local fixup)
-        WriteU32(static_cast<uint32_t>(shape.planeEquations.size())); // size
-        WriteU32(static_cast<uint32_t>(shape.planeEquations.size()) | 0x80000000u); // capacity|flag
-
-        // indices8 hkArray (empty)
-        WriteU32(0); WriteU32(0); WriteU32(0x80000000u);
-        // indices16 hkArray (empty)
-        WriteU32(0); WriteU32(0); WriteU32(0x80000000u);
-        // indices32 hkArray at +0x2C
-        uint32_t idxArrayPtrOff = Pos();
-        uint32_t numIdx = static_cast<uint32_t>(shape.triangles.size()) * 4; // 4 ints per tri (3 verts + material)
-        WriteU32(0); // ptr
-        WriteU32(numIdx); // size
-        WriteU32(numIdx | 0x80000000u); // capacity|flag
-        // materialIndices, materials, namedMaterials, materialIndices16 (all empty)
-        for (int i = 0; i < 4; i++) { WriteU32(0); WriteU32(0); WriteU32(0x80000000u); }
-
-        // Write vertex data
-        Pad(16);
-        uint32_t vertDataOff = Pos();
-        AddLocalFixup(vertArrayPtrOff, vertDataOff);
-        for (const auto& v : shape.planeEquations) {
-            WriteFloat(v.x); WriteFloat(v.y); WriteFloat(v.z); WriteFloat(v.w);
-        }
-
-        // Write index data (groups of 4: v0, v1, v2, materialIndex=0)
-        Pad(4);
-        uint32_t idxDataOff = Pos();
-        AddLocalFixup(idxArrayPtrOff, idxDataOff);
-        for (const auto& tri : shape.triangles) {
-            WriteU32(tri.a); WriteU32(tri.b); WriteU32(tri.c); WriteU32(0); // material=0
-        }
-
-        // Now the hkpStorageExtendedMeshShape itself, laid out from the
-        // client's 7.1 class table and filled the way LU's own files are: one
-        // triangles subpart (also copied into embeddedTrianglesSubpart), 32-bit
-        // indices 16 bytes apart, per-triangle weldingInfo.
-        const auto* reg = lu::assets::havok::FindHkClassRegistry("Havok-7.1.0-r1");
-        const auto* emsClass = reg->Find("hkpStorageExtendedMeshShape");
-        const auto* subClass = reg->Find("hkpExtendedMeshShapeTrianglesSubpart");
-        auto at = [&](const lu::assets::havok::HkClass* c, uint32_t base, const char* path) {
-            return base + reg->FindMember(*c, path).offset;
-        };
-        uint32_t numTris = static_cast<uint32_t>(shape.triangles.size());
-        uint32_t numVerts = static_cast<uint32_t>(shape.planeEquations.size());
-        auto writeSubpart = [&](uint32_t base) {
-            WriteU8At(at(subClass, base, "type"), 0);                      // SUBPART_TRIANGLES
-            WriteU8At(at(subClass, base, "materialIndexStridingType"), 1); // MATERIAL_INDICES_INT8
-            WriteU16At(at(subClass, base, "numMaterials"), 1);
-            WriteU32At(at(subClass, base, "numTriangleShapes"), numTris);
-            WriteU32At(at(subClass, base, "vertexStriding"), 16);
-            WriteU32At(at(subClass, base, "numVertices"), numVerts);
-            WriteU32At(at(subClass, base, "indexStriding"), 16);
-            WriteU8At(at(subClass, base, "stridingType"), 3);              // INDICES_INT32 (7.1 values)
-        };
-
-        Pad(16);
-        offset = Pos(); // the shape, not the storage, is what callers point at
-        AddVirtualFixup(offset, "hkpStorageExtendedMeshShape");
-        PadTo(offset + emsClass->size);
-        WriteU32At(offset + 0x08, shape.userData);
-        WriteU32At(offset + 0x0C, shape.shapeTypeEnum);
-        WriteU8At(at(emsClass, offset, "disableWelding"), shape.disableWelding ? 1 : 0);
-        WriteU8At(at(emsClass, offset, "collectionType"), 1); // COLLECTION_EXTENDED_MESH
-        writeSubpart(at(emsClass, offset, "embeddedTrianglesSubpart"));
-        WriteVector4At(at(emsClass, offset, "scaling"), {1, 1, 1, 1});
-
-        float bmin[3] = {1e30f,1e30f,1e30f}, bmax[3] = {-1e30f,-1e30f,-1e30f};
-        for (const auto& v : shape.planeEquations) {
-            bmin[0]=std::min(bmin[0],v.x); bmin[1]=std::min(bmin[1],v.y); bmin[2]=std::min(bmin[2],v.z);
-            bmax[0]=std::max(bmax[0],v.x); bmax[1]=std::max(bmax[1],v.y); bmax[2]=std::max(bmax[2],v.z);
-        }
-        if (shape.planeEquations.empty()) { for (int i = 0; i < 3; i++) bmin[i] = bmax[i] = 0; }
-        WriteVector4At(at(emsClass, offset, "aabbHalfExtents"),
-            {(bmax[0]-bmin[0])*0.5f, (bmax[1]-bmin[1])*0.5f, (bmax[2]-bmin[2])*0.5f, 0});
-        WriteVector4At(at(emsClass, offset, "aabbCenter"),
-            {(bmin[0]+bmax[0])*0.5f, (bmin[1]+bmax[1])*0.5f, (bmin[2]+bmax[2])*0.5f, 1});
-        WriteU32At(at(emsClass, offset, "numBitsForSubpartIndex"), 12);
-        WriteU8At(at(emsClass, offset, "weldingType"), shape.weldingType);
-        WriteU32At(at(emsClass, offset, "cachedNumChildShapes"), numTris);
-
-        auto writeArrayAt = [&](uint32_t field, uint32_t count) {
-            WriteU32At(field, 0);
-            WriteU32At(field + 4, count);
-            WriteU32At(field + 8, count | 0x80000000u);
-        };
-        uint32_t subArr = at(emsClass, offset, "trianglesSubparts");
-        uint32_t weldArr = at(emsClass, offset, "weldingInfo");
-        uint32_t msArr = at(emsClass, offset, "meshstorage");
-        writeArrayAt(subArr, 1);
-        writeArrayAt(at(emsClass, offset, "shapesSubparts"), 0);
-        writeArrayAt(weldArr, numTris);
-        writeArrayAt(msArr, 1);
-        writeArrayAt(at(emsClass, offset, "shapestorage"), 0);
-
-        // trianglesSubparts[0]
-        Pad(16);
-        uint32_t subData = Pos();
-        PadTo(subData + subClass->size);
-        writeSubpart(subData);
-        AddLocalFixup(subArr, subData);
-        // weldingInfo: one uint16 per triangle
-        if (numTris) {
-            Pad(16);
-            AddLocalFixup(weldArr, Pos());
-            for (uint32_t i = 0; i < numTris; i++) WriteU16(0);
-        }
-        // meshstorage: pointer to the storage object
-        Pad(16);
-        uint32_t msData = Pos();
-        AddLocalFixup(msArr, msData);
-        WriteU32(0);
-        AddGlobalFixup(msData, 2, storageOff);
+    case ShapeType::ExtendedMesh:
+        offset = WriteExtendedMesh(shape);
         break;
-    }
 
     default:
         // Unknown shape type - write minimal stub
@@ -590,6 +509,172 @@ uint32_t HkxWriter::WriteShape(const ShapeInfo& shape) {
         break;
     }
 
+    // ExtendedMesh moves `offset` past its storage object to the shape itself
+    if (shape.dataOffset != 0) m_WrittenShapes[shape.dataOffset] = offset;
+    return offset;
+}
+
+// hkpStorageExtendedMeshShape (7.1, 272 bytes), laid out from the client's 7.1
+// class table and filled the way LU's own files are:
+// - triangles: one hkpStorageExtendedMeshShapeMeshSubpartStorage with the
+//   vertices and 32-bit indices 16 bytes apart (a, b, c, 0), one triangles
+//   subpart (also copied into embeddedTrianglesSubpart), per-triangle
+//   weldingInfo;
+// - convex children: one shapes subpart listing them, identity rotation and
+//   zero translation, and an empty hkpStorageExtendedMeshShapeShapeSubpartStorage.
+// The children are written first, then the storage objects, then the shape.
+uint32_t HkxWriter::WriteExtendedMesh(const ShapeInfo& shape) {
+    using lu::assets::havok::HkClass;
+    const auto* reg = lu::assets::havok::FindHkClassRegistry("Havok-7.1.0-r1");
+    const HkClass* emsClass = reg->Find("hkpStorageExtendedMeshShape");
+    const HkClass* triClass = reg->Find("hkpExtendedMeshShapeTrianglesSubpart");
+    const HkClass* shpClass = reg->Find("hkpExtendedMeshShapeShapesSubpart");
+    const HkClass* meshStore = reg->Find("hkpStorageExtendedMeshShapeMeshSubpartStorage");
+    const HkClass* shapeStore = reg->Find("hkpStorageExtendedMeshShapeShapeSubpartStorage");
+    auto at = [&](const HkClass* c, uint32_t base, const char* path) {
+        return base + reg->FindMember(*c, path).offset;
+    };
+    auto writeArrayAt = [&](uint32_t field, uint32_t count) {
+        WriteU32At(field, 0);
+        WriteU32At(field + 4, count);
+        WriteU32At(field + 8, count | 0x80000000u);
+    };
+    auto emptyArrays = [&](const HkClass* c, uint32_t base) {
+        for (const HkClass* k = c; k; k = reg->Parent(*k)) {
+            for (const auto& m : k->DeclaredMembers()) {
+                if (m.type == lu::assets::havok::HkType::Array) writeArrayAt(base + m.offset, 0);
+            }
+        }
+    };
+
+    const auto numTris = static_cast<uint32_t>(shape.triangles.size());
+    const auto numVerts = static_cast<uint32_t>(shape.planeEquations.size());
+    const auto numChildren = static_cast<uint32_t>(shape.children.size());
+
+    std::vector<uint32_t> childOffsets;
+    for (const auto& c : shape.children) childOffsets.push_back(WriteShape(c));
+
+    uint32_t meshStoreOff = 0;
+    if (numTris) {
+        Pad(16);
+        meshStoreOff = Pos();
+        AddVirtualFixup(meshStoreOff, "hkpStorageExtendedMeshShapeMeshSubpartStorage");
+        PadTo(meshStoreOff + meshStore->size);
+        emptyArrays(meshStore, meshStoreOff);
+        uint32_t vArr = at(meshStore, meshStoreOff, "vertices");
+        uint32_t iArr = at(meshStore, meshStoreOff, "indices32");
+        writeArrayAt(vArr, numVerts);
+        writeArrayAt(iArr, numTris * 4);
+        Pad(16);
+        AddLocalFixup(vArr, Pos());
+        for (const auto& v : shape.planeEquations) WriteVector4(v);
+        Pad(16);
+        AddLocalFixup(iArr, Pos());
+        for (const auto& t : shape.triangles) { WriteU32(t.a); WriteU32(t.b); WriteU32(t.c); WriteU32(0); }
+    }
+    uint32_t shapeStoreOff = 0;
+    if (numChildren) {
+        Pad(16);
+        shapeStoreOff = Pos();
+        AddVirtualFixup(shapeStoreOff, "hkpStorageExtendedMeshShapeShapeSubpartStorage");
+        PadTo(shapeStoreOff + shapeStore->size);
+        emptyArrays(shapeStore, shapeStoreOff);
+    }
+
+    Pad(16);
+    uint32_t offset = Pos();
+    AddVirtualFixup(offset, "hkpStorageExtendedMeshShape");
+    PadTo(offset + emsClass->size);
+    emptyArrays(emsClass, offset);
+    WriteU32At(at(emsClass, offset, "userData"), shape.userData);
+    WriteU32At(offset + 0x0C, shape.shapeTypeEnum); // hkpShape::type (runtime)
+    WriteU8At(at(emsClass, offset, "disableWelding"), shape.disableWelding ? 1 : 0);
+    WriteU8At(at(emsClass, offset, "collectionType"), 1); // COLLECTION_EXTENDED_MESH
+    auto writeTriSubpart = [&](uint32_t base) {
+        WriteU8At(at(triClass, base, "type"), 0);                      // SUBPART_TRIANGLES
+        WriteU8At(at(triClass, base, "materialIndexStridingType"), 1); // MATERIAL_INDICES_INT8
+        WriteU16At(at(triClass, base, "numMaterials"), 1);
+        WriteU32At(at(triClass, base, "numTriangleShapes"), numTris);
+        WriteU32At(at(triClass, base, "vertexStriding"), 16);
+        WriteU32At(at(triClass, base, "numVertices"), numVerts);
+        WriteU32At(at(triClass, base, "indexStriding"), 16);
+        WriteU8At(at(triClass, base, "stridingType"), 3);              // INDICES_INT32 (7.1 values)
+    };
+    if (numTris) writeTriSubpart(at(emsClass, offset, "embeddedTrianglesSubpart"));
+    WriteVector4At(at(emsClass, offset, "scaling"), {1, 1, 1, 1});
+
+    // AABB of the vertices and of the children's own extents.
+    float bmin[3] = {1e30f, 1e30f, 1e30f}, bmax[3] = {-1e30f, -1e30f, -1e30f};
+    auto grow = [&](float x, float y, float z, float hx, float hy, float hz) {
+        bmin[0] = std::min(bmin[0], x - hx); bmin[1] = std::min(bmin[1], y - hy); bmin[2] = std::min(bmin[2], z - hz);
+        bmax[0] = std::max(bmax[0], x + hx); bmax[1] = std::max(bmax[1], y + hy); bmax[2] = std::max(bmax[2], z + hz);
+    };
+    for (const auto& v : shape.planeEquations) grow(v.x, v.y, v.z, 0, 0, 0);
+    for (const auto& c : shape.children) {
+        const auto& h = c.type == ShapeType::ConvexVertices ? c.aabbHalfExtents : c.halfExtents;
+        const auto& m = c.type == ShapeType::ConvexVertices ? c.aabbCenter : Vector4{};
+        grow(m.x, m.y, m.z, h.x + c.radius, h.y + c.radius, h.z + c.radius);
+    }
+    if (bmin[0] > bmax[0]) { for (int i = 0; i < 3; i++) bmin[i] = bmax[i] = 0; }
+    WriteVector4At(at(emsClass, offset, "aabbHalfExtents"),
+        {(bmax[0]-bmin[0])*0.5f, (bmax[1]-bmin[1])*0.5f, (bmax[2]-bmin[2])*0.5f, 0});
+    WriteVector4At(at(emsClass, offset, "aabbCenter"),
+        {(bmin[0]+bmax[0])*0.5f, (bmin[1]+bmax[1])*0.5f, (bmin[2]+bmax[2])*0.5f, 1});
+    WriteU32At(at(emsClass, offset, "numBitsForSubpartIndex"), 12);
+    WriteU8At(at(emsClass, offset, "weldingType"), shape.weldingType);
+    WriteU32At(at(emsClass, offset, "cachedNumChildShapes"), numTris + numChildren);
+    WriteFloatAt(at(emsClass, offset, "triangleRadius"), shape.meshRadius);
+
+    uint32_t triArr = at(emsClass, offset, "trianglesSubparts");
+    uint32_t shpArr = at(emsClass, offset, "shapesSubparts");
+    uint32_t weldArr = at(emsClass, offset, "weldingInfo");
+    uint32_t msArr = at(emsClass, offset, "meshstorage");
+    uint32_t ssArr = at(emsClass, offset, "shapestorage");
+    writeArrayAt(triArr, numTris ? 1 : 0);
+    writeArrayAt(shpArr, numChildren ? 1 : 0);
+    writeArrayAt(weldArr, numTris);
+    writeArrayAt(msArr, numTris ? 1 : 0);
+    writeArrayAt(ssArr, numChildren ? 1 : 0);
+
+    if (numTris) {
+        Pad(16);
+        uint32_t sub = Pos();
+        PadTo(sub + triClass->size);
+        writeTriSubpart(sub);
+        AddLocalFixup(triArr, sub);
+        Pad(16);
+        AddLocalFixup(weldArr, Pos());
+        for (uint32_t i = 0; i < numTris; i++) WriteU16(0);
+    }
+    if (numChildren) {
+        Pad(16);
+        uint32_t sub = Pos();
+        PadTo(sub + shpClass->size);
+        AddLocalFixup(shpArr, sub);
+        WriteU8At(at(shpClass, sub, "type"), 1);                      // SUBPART_SHAPE
+        WriteU8At(at(shpClass, sub, "materialIndexStridingType"), 1); // MATERIAL_INDICES_INT8
+        WriteU16At(at(shpClass, sub, "numMaterials"), 1);
+        WriteVector4At(at(shpClass, sub, "rotation"), {0, 0, 0, 1});
+        uint32_t cArr = at(shpClass, sub, "childShapes");
+        writeArrayAt(cArr, numChildren);
+        Pad(16);
+        AddLocalFixup(cArr, Pos());
+        for (uint32_t c : childOffsets) {
+            AddGlobalFixup(Pos(), 2, c);
+            WriteU32(0);
+        }
+    }
+    Pad(16);
+    if (numTris) {
+        AddLocalFixup(msArr, Pos());
+        AddGlobalFixup(Pos(), 2, meshStoreOff);
+        WriteU32(0);
+    }
+    if (numChildren) {
+        AddLocalFixup(ssArr, Pos());
+        AddGlobalFixup(Pos(), 2, shapeStoreOff);
+        WriteU32(0);
+    }
     return offset;
 }
 
@@ -659,11 +744,11 @@ uint32_t HkxWriter::WriteRigidBody(const RigidBodyInfo& rb) {
     WriteFloatAt(base + Off::RB_LinearDamping, rb.motion.motionState.linearDamping);
     WriteFloatAt(base + Off::RB_AngularDamping, rb.motion.motionState.angularDamping);
 
-    // maxLinearVelocity and maxAngularVelocity are stored as u8 (hkUFloat8 quantized)
+    // maxLinearVelocity and maxAngularVelocity are hkUFloat8 codes
     WriteU8At(base + Off::RB_MaxLinVel,
-              static_cast<uint8_t>(rb.motion.motionState.maxLinearVelocity));
+              lu::assets::havok::HkUFloat8FromReal(rb.motion.motionState.maxLinearVelocity));
     WriteU8At(base + Off::RB_MaxAngVel,
-              static_cast<uint8_t>(rb.motion.motionState.maxAngularVelocity));
+              lu::assets::havok::HkUFloat8FromReal(rb.motion.motionState.maxAngularVelocity));
     WriteU8At(base + Off::RB_DeactClass, rb.motion.motionState.deactivationClass);
 
     // hkpMotion physics fields
@@ -673,9 +758,10 @@ uint32_t HkxWriter::WriteRigidBody(const RigidBodyInfo& rb) {
     WriteVector4At(base + Off::RB_DeactRefPos, rb.motion.deactivationRefPosition[0]);
     WriteVector4At(base + Off::RB_DeactRefPos + 16, rb.motion.deactivationRefPosition[1]);
 
-    // gravityFactor stored as hkHalf (int16, value = raw / 16384.0)
-    int16_t gravHalf = static_cast<int16_t>(rb.motion.gravityFactor * 16384.0f);
-    WriteU16At(base + Off::RB_GravityFactor, static_cast<uint16_t>(gravHalf));
+    // gravityFactor is an hkHalf: the top 16 bits of the float (1.0 = 0x3F80)
+    uint32_t gravBits;
+    std::memcpy(&gravBits, &rb.motion.gravityFactor, 4);
+    WriteU16At(base + Off::RB_GravityFactor, static_cast<uint16_t>(gravBits >> 16));
 
     // Write shape and set up global fixup
     if (rb.shape.type != ShapeType::Unknown) {
@@ -785,54 +871,49 @@ uint32_t HkxWriter::WritePhysicsData(const PhysicsDataInfo& data) {
     return offset;
 }
 
-uint32_t HkxWriter::WriteRootLevelContainer(const std::vector<NamedVariant>& variants) {
+// hkRootLevelContainer (7.1): namedVariants is an hkArray of
+// {name, className, variant*} (12 bytes); LU's files put the container first
+// in the data section and name it in the header as the contents object.
+// The variants' object pointers are left for the caller to fix up; their
+// slots are returned in objectSlots.
+uint32_t HkxWriter::WriteRootLevelContainer(const std::vector<NamedVariant>& variants,
+                                           std::vector<uint32_t>& objectSlots) {
+    const auto* reg = lu::assets::havok::FindHkClassRegistry("Havok-7.1.0-r1");
+    const auto* rlc = reg->Find("hkRootLevelContainer");
+    const auto* nvc = reg->Find("hkRootLevelContainerNamedVariant");
+    auto at = [&](const lu::assets::havok::HkClass* c, uint32_t base, const char* path) {
+        return base + reg->FindMember(*c, path).offset;
+    };
+
     Pad(16);
     uint32_t offset = Pos();
     AddVirtualFixup(offset, "hkRootLevelContainer");
-
-    // hkRootLevelContainer has only m_namedVariants hkArray
-    // No hkReferencedObject base - it's directly the array
-    uint32_t variantArrayPtrOff = Pos();
-    WriteU32(0);     // ptr
-    WriteU32(static_cast<uint32_t>(variants.size()));
-    WriteU32(static_cast<uint32_t>(variants.size()) | 0x80000000);
+    PadTo(offset + rlc->size);
+    uint32_t arr = at(rlc, offset, "namedVariants");
+    auto n = static_cast<uint32_t>(variants.size());
+    WriteU32At(arr + 4, n);
+    WriteU32At(arr + 8, n | 0x80000000u);
     Pad(16);
+    if (variants.empty()) return offset;
 
-    // Write variant entries (each 16 bytes: name ptr, className ptr, object ptr, class ptr)
-    if (!variants.empty()) {
-        Pad(4);
-        uint32_t variantDataOff = Pos();
-        AddLocalFixup(variantArrayPtrOff, variantDataOff);
-
-        struct PendingStr { uint32_t ptrOff; std::string str; };
-        std::vector<PendingStr> pendingStrings;
-
-        for (const auto& nv : variants) {
-            uint32_t namePtrOff = Pos();
-            WriteU32(0); // name ptr
-            uint32_t classPtrOff = Pos();
-            WriteU32(0); // className ptr
-            uint32_t objPtrOff = Pos();
-            WriteU32(0); // object ptr
-            WriteU32(0); // variant class ptr
-
-            if (!nv.name.empty()) pendingStrings.push_back({namePtrOff, nv.name});
-            if (!nv.className.empty()) pendingStrings.push_back({classPtrOff, nv.className});
-            if (nv.objectOffset != 0 && nv.objectOffset != 0xFFFFFFFF) {
-                AddGlobalFixup(objPtrOff, 2, nv.objectOffset);
-            }
-        }
-
-        // Write strings
-        for (auto& ps : pendingStrings) {
-            uint32_t strOff = Pos();
-            for (char c : ps.str) WriteU8(static_cast<uint8_t>(c));
-            WriteU8(0);
-            AddLocalFixup(ps.ptrOff, strOff);
-        }
-        Pad(4);
+    uint32_t entries = Pos();
+    AddLocalFixup(arr, entries);
+    PadTo(entries + n * nvc->size);
+    struct PendingStr { uint32_t ptrOff; std::string str; };
+    std::vector<PendingStr> strings;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t e = entries + i * nvc->size;
+        strings.push_back({at(nvc, e, "name"), variants[i].name});
+        strings.push_back({at(nvc, e, "className"), variants[i].className});
+        objectSlots.push_back(at(nvc, e, "variant"));
     }
-
+    for (const auto& ps : strings) {
+        if (ps.str.empty()) continue;
+        AddLocalFixup(ps.ptrOff, Pos());
+        for (char c : ps.str) WriteU8(static_cast<uint8_t>(c));
+        WriteU8(0);
+    }
+    Pad(16);
     return offset;
 }
 
@@ -854,40 +935,32 @@ bool HkxWriter::Write(const std::filesystem::path& outputPath,
     }
     m_FileVersion = options.fileVersion;
 
-    // Write physics data hierarchy
-    if (!result.physicsData.empty()) {
-        // Write root level container pointing to physics data
-        uint32_t physDataOff = WritePhysicsData(result.physicsData[0]);
-
-        // Build named variants for RLC
-        std::vector<NamedVariant> variants;
-        NamedVariant nv;
-        nv.name = "hkpPhysicsData";
-        nv.className = "hkpPhysicsData";
-        nv.objectOffset = physDataOff;
-        variants.push_back(nv);
-        WriteRootLevelContainer(variants);
-    } else if (!result.rigidBodies.empty()) {
-        // No physics data container - write rigid bodies in a system
-        PhysicsSystemInfo sys;
-        sys.active = true;
-        sys.rigidBodies = result.rigidBodies;
-
-        PhysicsDataInfo data;
-        data.systems.push_back(sys);
-        uint32_t physDataOff = WritePhysicsData(data);
-
-        std::vector<NamedVariant> variants;
-        NamedVariant nv;
-        nv.name = "hkpPhysicsData";
-        nv.className = "hkpPhysicsData";
-        nv.objectOffset = physDataOff;
-        variants.push_back(nv);
-        WriteRootLevelContainer(variants);
-    } else {
+    if (result.physicsData.empty() && result.rigidBodies.empty()) {
         m_Error = "No physics objects to write";
         return false;
     }
+    // hkRootLevelContainer first (the header's contents object), naming one
+    // hkpPhysicsData "hkpPhysicsData", as LU's physics-only files do.
+    NamedVariant nv;
+    nv.name = "hkpPhysicsData";
+    nv.className = "hkpPhysicsData";
+    std::vector<uint32_t> slots;
+    m_ContentsOffset = WriteRootLevelContainer({nv}, slots);
+
+    uint32_t physDataOff;
+    if (!result.physicsData.empty()) {
+        physDataOff = WritePhysicsData(result.physicsData[0]);
+    } else {
+        // Loose rigid bodies: put them in one active system
+        PhysicsSystemInfo sys;
+        sys.active = true;
+        sys.rigidBodies = result.rigidBodies;
+        PhysicsDataInfo data;
+        data.systems.push_back(sys);
+        physDataOff = WritePhysicsData(data);
+    }
+    AddGlobalFixup(slots[0], 2, physDataOff);
+    if (!m_Error.empty()) return false;
 
     auto fileData = BuildFile(options);
     if (fileData.empty()) return false;
@@ -999,25 +1072,32 @@ std::vector<uint8_t> HkxWriter::BuildFile(const WriteOptions& options) {
     wU8(0);                     // reusePaddingOptimization
     wU8(1);                     // emptyBaseClassOptimization
     wU32(numSections);
+    // The contents object and its class name. hkBinaryPackfileReader reads
+    // the object from section [0x18] at [0x1C] (0x00abe390) and its class
+    // name from section [0x20] at [0x24] (0x00abe370).
+    auto rlcName = m_RegisteredClasses.find("hkRootLevelContainer");
     wU32(2);                    // contentsSectionIndex (data)
-    wU32(0);                    // contentsSectionOffset
-    wU32(0);                    // contentsClassNameSectionIndex
-    wU32(0);                    // contentsClassNameSectionOffset
+    wU32(m_ContentsOffset);     // contentsSectionOffset
+    wU32(0);                    // contentsClassNameSectionIndex (classnames)
+    wU32(rlcName != m_RegisteredClasses.end() ? rlcName->second.nameOffset : 0);
     {
         char ver[16] = {};
         strncpy(ver, options.havokVersion.c_str(), 15);
         wBytes(ver, 16);
     }
-    wU32(0);                    // flags
-    writeU16(0);                // maxPredicate
-    writeU16(0);                // predicateArraySizePlusPadding
+    // flags, maxPredicate, predicateArraySizePlusPadding: all-ones in LU's files
+    wU32(0xFFFFFFFF);
+    writeU16(0xFFFF);
+    writeU16(0xFFFF);
 
     // Section headers
     auto writeSecHeader = [&](const char* tag, uint32_t absStart,
         uint32_t localFix, uint32_t globalFix, uint32_t virtualFix,
         uint32_t exports, uint32_t imports, uint32_t end) {
+        // 19 name bytes and a 0xFF terminator byte, as in LU's files
         char tagBuf[20] = {};
         strncpy(tagBuf, tag, 19);
+        tagBuf[19] = static_cast<char>(0xFF);
         wBytes(tagBuf, 20);
         wU32(absStart);
         wU32(localFix);

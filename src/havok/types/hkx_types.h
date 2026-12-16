@@ -124,6 +124,16 @@ struct ShapeInfo {
 
 	// hkpMoppBvTreeShape
 	uint32_t moppCodeOffset = 0;
+	// The hkpMoppCode the tree points at (hkMoppCode in 4.5). Every LU version
+	// lays it out the same way: info.offset (hkVector4) at +16, data
+	// (hkArray<hkUint8>) at +32; buildType (+44) exists from 6.5. The writer
+	// writes it back unchanged; a Mopp without code cannot be written.
+	struct MoppCode {
+		Vector4 offset{};              // hkpMoppCodeCodeInfo::offset (w = 1/scale)
+		std::vector<uint8_t> data;     // the MOPP byte code
+		int8_t buildType = 2;          // BUILT_WITH_CHUNK_SUBDIVISION 0, WITHOUT 1, BUILD_NOT_SET 2
+	};
+	std::shared_ptr<MoppCode> moppCode;
 
 	// hkpListShape
 	bool disableWelding = false;
@@ -270,8 +280,10 @@ struct MotionState {
 	float objectRadius = 0.0f;
 	float linearDamping = 0.0f;
 	float angularDamping = 0.0f;
-	float maxLinearVelocity = 0.0f;
-	float maxAngularVelocity = 0.0f;
+	// In m/s and rad/s. Saved as hkUFloat8 from Havok 5.1; 200 encodes to
+	// code 127 (202.8), which every LU 5.1-7.1 rigid body holds.
+	float maxLinearVelocity = 200.0f;
+	float maxAngularVelocity = 200.0f;
 	uint8_t deactivationClass = 0;
 };
 
