@@ -609,6 +609,15 @@ TEST(FSB, HeaderMd5CoversSampleHeadersThenHeader) {
     EXPECT_EQ(fsb_header_md5(fsb), Md5::of(input));
 }
 
+TEST(FSB, SampleBuiltFromFile) {
+    FsbSampleHeader h;
+    h.name = "GF_Ninja_Detector_Motor_Hack_";   // 29 characters
+    EXPECT_TRUE(fsb_sample_built_from(h, "ambience/gnarled forest/GF_Ninja_Detector_Motor_Hack_1.wav"));
+    EXPECT_FALSE(fsb_sample_built_from(h, "ambience/gnarled forest/crow_1.wav"));
+    h.name = "AG - Wisp Interact 1.wav";        // older Designer: extension kept
+    EXPECT_TRUE(fsb_sample_built_from(h, "ambience\\avant gardens\\ag - wisp interact 1.wav"));
+}
+
 TEST(FSB, SourceFromLoopPointsAndLength) {
     // Values from fmod_designercl.exe 4.32.09 builds of a 141,700-frame 48 kHz WAV.
     FsbSampleHeader s;

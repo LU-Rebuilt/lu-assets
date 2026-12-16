@@ -7,11 +7,12 @@
 Results:
 
 - All 42 FEVs of the 1.10.64 client, including `music_global.fev` with its interactive music, and Designer's own `examples.fev` (music, reverbs, Channel Mix envelopes) build back byte-identical.
+- With the audio decoded from the banks (audio-tools `fdp_export`), a full build of all 42 also writes every one of the 96 banks they use with sample headers identical to the originals: source lengths and loop regions are reconstructed by `fsb_source`, and waveforms of unused sound definitions (stale bank index, see `fsb_sample_built_from`) get placeholders. Only the re-encoded MPEG audio differs; the original banks are rebuilt byte-identically from their own samples instead (`fsb_write_samples`).
+- The 1.11 pre-release RIFF FEVs (version `0x00450000`) are what Designer 4.44.64 writes. Projects from this writer, built with 4.44.64's `fmod_designercl.exe`, give back 21 of its 31 RIFF FEVs byte-identical. Still open: empty banks (the originals store the MD5 of no names, 4.44.64 writes 0), layer flag 0x2 on layers that have neither sounds nor envelopes, and envelope-point and string pool sharing in three files.
 - FEVs from older clients (versions `0x3a0000`–`0x3f0000`) and the pre-release RIFF files (via `fev_downgrade_to_v40`) build into `0x400000` FEVs with the same content. The exceptions are what Designer 4.32 cannot express; those are listed in the `FdpWriteReport`:
   - a 3D event's max distance below its min distance, which 4.32 refuses to build;
   - 3D flags without a relative or rolloff bit;
   - a sound-definition order that is not folder order;
-  - two sound definitions with the same path (the later one gets " (2)");
   - bank sample indices, wherever the older Designer built a different set of samples or ordered them differently (see below).
 - Across the 0.179.12 client, a pre-release client and the 1.11 pre-release RIFF files, 178 FEVs: every one builds, and every remaining difference is one of the reported cases above.
 - Bank checksums are the MD5 of the bank's sample names, so they match whenever the bank's samples and their order do; they differ from an old FEV's only where that Designer computed them differently.

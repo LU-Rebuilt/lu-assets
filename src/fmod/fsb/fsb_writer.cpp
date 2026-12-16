@@ -1,4 +1,6 @@
 #include "fmod/fsb/fsb_writer.h"
+
+#include <cctype>
 #include "common/binary_writer/binary_writer.h"
 #include "common/md5/md5.h"
 
@@ -139,6 +141,19 @@ std::string fsb_sample_name(std::string_view source_file) {
     size_t dot = base.find_last_of('.');
     if (dot != std::string_view::npos && dot > 0) base = base.substr(0, dot);
     return std::string(base);
+}
+
+bool fsb_sample_built_from(const FsbSampleHeader& sample, std::string_view source_file) {
+    auto lower = [](std::string_view v) {
+        std::string o(v);
+        for (char& c : o) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return o;
+    };
+    const std::string name = lower(sample.name);
+    if (lower(fsb_sample_name(source_file).substr(0, 29)) == name) return true;
+    size_t start = source_file.find_last_of("/\\");
+    std::string base = lower(source_file.substr(start == std::string_view::npos ? 0 : start + 1));
+    return base.substr(0, 30) == name || base.substr(0, 29) == name;
 }
 
 std::array<uint32_t, 2> fsb_bank_checksum(std::span<const std::string> source_files) {

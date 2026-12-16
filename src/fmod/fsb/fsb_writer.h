@@ -47,6 +47,13 @@ std::vector<uint8_t> fsb_write_samples(const FsbFile& fsb, const std::vector<std
 // sample header keeps its first 29 characters; the bank checksum all of it.
 std::string fsb_sample_name(std::string_view source_file);
 
+// Whether a bank sample was built from `source_file`: its header name is the file's
+// fsb_sample_name cut to 29 characters (Designer 4.32), or the file name with its
+// extension cut to the 30-byte field (older Designer builds); case is ignored. A FEV
+// waveform whose sound definition no event plays keeps a stale sample index, whose
+// sample was built from another file (see fdp/README.md).
+bool fsb_sample_built_from(const FsbSampleHeader& sample, std::string_view source_file);
+
 // Header offset 24 (FsbFile::bank_checksums, also the FEV bank's fsb_checksum):
 // the first 8 bytes of the MD5 of every sample's name (fsb_sample_name of its
 // source file, in bank order) run together. (A subsound built from several files

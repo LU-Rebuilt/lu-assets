@@ -223,7 +223,7 @@ struct Writer {
         const auto& cfg = fev.sound_definition_configs.at(sd.config_index);
         x.open("sounddef");
         x.tag("name", sd_names[index]);
-        x.tag("guid", guid_for("sounddef", sd_names[index]));
+        x.tag("guid", guid_for("sounddef", sd_keys[index]));
         x.tag("type", play_mode_name(cfg.play_mode));
         x.tag("spawntime_min", static_cast<int>(cfg.spawn_time_min));
         x.tag("spawntime_max", static_cast<int>(cfg.spawn_time_max));
@@ -285,10 +285,13 @@ struct Writer {
         x.close("sounddeffolder");
     }
 
-    // Sound definition names as written: events refer to sound definitions by name in
-    // a project, so names must be unique. Older Designers built FEVs with two
-    // definitions of one name; the later ones get a " (2)", " (3)" ... suffix.
+    // Sound definition names as written. Older Designers built FEVs with two
+    // definitions of one name; Designer 4.32 keeps such names as they are and still
+    // ties each event sound to its own definition (live emotes.fev and
+    // creatures_organic.fev, whose events play both namesakes, build back
+    // byte-identical). Only the GUIDs must differ.
     std::vector<std::string> sd_names;
+    std::vector<std::string> sd_keys;   // unique per definition, for its GUID
 
     void name_sounddefs() {
         std::map<std::string, int> seen;
@@ -296,19 +299,8 @@ struct Writer {
             std::string key = sd.name;
             for (char& c : key) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
             int n = ++seen[key];
-            if (n == 1) {
-                sd_names.push_back(sd.name);
-                continue;
-            }
-            std::string unique;
-            for (;; ++n) {
-                unique = sd.name + " (" + std::to_string(n) + ")";
-                std::string k2 = unique;
-                for (char& c : k2) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-                if (!seen.count(k2)) { seen[k2] = 1; break; }
-            }
-            note("sound definition " + sd.name + " is named twice; the later one is renamed " + unique);
-            sd_names.push_back(unique);
+            sd_names.push_back(sd.name);
+            sd_keys.push_back(n == 1 ? sd.name : sd.name + "#" + std::to_string(n));
         }
     }
 
