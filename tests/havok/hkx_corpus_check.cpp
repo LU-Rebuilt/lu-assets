@@ -1,4 +1,4 @@
-// HKX packfile corpus check against the client's class layouts.
+// HKX corpus check against the client's class layouts and stream reader.
 //
 // Usage: hkx_corpus_check <hkx-corpus.tsv> [--write]
 //
@@ -17,11 +17,23 @@
 //   6. with --write: the physics read from the file, written by HkxWriter as
 //      a 7.1 packfile, passes checks 1, 2, 3 and 5 and reads back as the same
 //      rigid bodies and shapes.
+// For every "tagged" row (counted under "tagged <version>"):
+//   T1. Hkx::HkxTaggedReader reads the root object and it ends exactly at
+//       the end of the file;
+//   T2. the file's type table equals one client class table (member names
+//       and parents), which gives the Havok version;
+//   T3. every member's tagged type is the one that class table's member
+//       type is saved as (e.g. hkUFloat8 -> byte, hkHalf -> real, a +nosave
+//       member -> void, a C array -> tuple of its size);
+//   and checks 4 and 6 as for packfiles.
 // Prints per-version counts and the first failures; exits 1 if any check fails.
 #include "havok/classes/hk_classes.h"
 #include "havok/classes/hk_ufloat8.h"
 #include "havok/reader/hkx_reader.h"
+#include "havok/reader/hkx_tagged_reader.h"
 #include "havok/writer/hkx_writer.h"
+#include "havok/unified/hkx_reader.h"
+#include "havok/unified/hkx_writer.h"
 #include "netdevil/archive/sd0/sd0_reader.h"
 
 #include <algorithm>
@@ -76,6 +88,41 @@ std::string Fingerprint(const Hkx::RigidBodyInfo& rb) {
       << m.inertiaAndMassInv.w << " dc" << int(m.motionState.deactivationClass) << " ";
     Fingerprint(rb.shape, o);
     return o.str();
+}
+
+
+// The tagged member type (hkDataObject::Type) a class-table member is saved
+// as; 0xFF when the member type has no tagged form seen in LU's files.
+// Arrays of structs may be saved as arrays of objects (0x18) or of structs
+// (0x19), so both are accepted.
+uint8_t TaggedBase(HkType t, const HkMember& m) {
+    switch (t) {
+    case HkType::Bool: case HkType::Char: case HkType::UInt8: return 1;
+    case HkType::Enum: case HkType::Flags: return m.subtype == HkType::UInt8 ? 1 : 2;
+    case HkType::Int8: case HkType::Int16: case HkType::UInt16: case HkType::Int32: case HkType::UInt32:
+    case HkType::Int64: case HkType::UInt64: case HkType::ULong: return 2;
+    case HkType::Real: case HkType::Half: return 3;
+    case HkType::Vector4: case HkType::Quaternion: return 4;
+    case HkType::Matrix3: case HkType::Rotation: case HkType::QsTransform: return 6;
+    case HkType::Matrix4: case HkType::Transform: return 7;
+    case HkType::Pointer: case HkType::Variant: return 8;
+    case HkType::Struct: return 9;
+    case HkType::CString: case HkType::StringPtr: return 10;
+    default: return 0xFF;
+    }
+}
+
+bool TaggedTypeMatches(const HkMember& m, const Hkx::TaggedMember& t) {
+    if (m.IsSerializeIgnored()) return t.type == 0;
+    if (m.type == HkType::Array || m.type == HkType::SimpleArray || m.type == HkType::InplaceArray) {
+        if (m.subtype == HkType::Struct) return t.type == 0x18 || t.type == 0x19;
+        return t.type == (0x10 | TaggedBase(m.subtype, m));
+    }
+    if (m.type == HkType::HomogeneousArray) return t.type == 0x19;
+    if (m.c_array_size) return t.type == (0x20 | TaggedBase(m.type, m)) && t.tupleSize == m.c_array_size;
+    // hkHalf: a real from 7.0, an hkHalf struct in older type tables
+    if (m.type == HkType::Half && t.type == 9) return true;
+    return t.type == TaggedBase(m.type, m);
 }
 
 } // namespace
@@ -197,22 +244,61 @@ int main(int argc, char** argv) {
         std::vector<std::string> f;
         std::stringstream ss(line);
         for (std::string x; std::getline(ss, x, '\t');) f.push_back(x);
-        if (f.size() < 8 || f[1] != "packfile") continue;
+        if (f.size() < 8 || (f[1] != "packfile" && f[1] != "tagged")) continue;
         const std::string& md5 = f[0];
-        Stats& st = stats[f[2]];
-        st.files++;
+        const bool tagged = f[1] == "tagged";
 
         std::ifstream in(f[7], std::ios::binary);
         std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), {});
         if (lu::assets::sd0_is_compressed(d)) d = lu::assets::sd0_decompress(d);
-        if (d.size() < 64) { fail(st, md5, "short file"); continue; }
 
-        if (!checkStructure(d, st, md5)) continue;
+        // 0. container round trip
+        bool roundTrips = false;
+        try {
+            roundTrips = lu::assets::hkx_write(lu::assets::hkx_parse(d)) == d;
+        } catch (const std::exception&) {
+        }
 
-        // 4. semantic reader
-        Hkx::HkxFile hkx;
-        auto r = hkx.Parse(d.data(), d.size());
-        if (!r.success) { fail(st, md5, "reader: " + r.error); continue; }
+        Hkx::ParseResult r;
+        if (tagged) {
+            // T1: the client's stream rules use up the file exactly
+            Hkx::HkxTaggedReader tr;
+            bool ok = tr.Parse(d.data(), d.size(), r);
+            Stats& st = stats["tagged " + (ok ? r.havokVersion : std::string("?"))];
+            st.files++;
+            if (!ok) { fail(st, md5, "tagged reader: " + r.error); continue; }
+            r.success = true;
+            st.objects += tr.Objects().size();
+            st.classes += tr.Types().size();
+            if (tr.ConsumedBytes() != d.size())
+                fail(st, md5, std::to_string(d.size() - tr.ConsumedBytes()) + " bytes after the root object");
+            // T2: a client class table matches the type table
+            const HkClassRegistry* reg = FindHkClassRegistry(r.havokVersion);
+            if (!reg) { fail(st, md5, "no client class table matches the type table"); continue; }
+            // T3: member types
+            for (const auto& t : tr.Types()) {
+                const HkClass* c = reg->Find(t.name);
+                if (!c || t.name != c->name) continue;
+                for (size_t i = 0; i < t.members.size() && i < c->num_members; i++) {
+                    if (!TaggedTypeMatches(c->members[i], t.members[i])) {
+                        fail(st, md5, t.name + "." + t.members[i].name + " saved as type " +
+                             std::to_string(t.members[i].type) + ", class table has " + HkTypeName(c->members[i].type));
+                        break;
+                    }
+                }
+            }
+        } else {
+            Stats& st0 = stats[f[2]];
+            st0.files++;
+            if (d.size() < 64) { fail(st0, md5, "short file"); continue; }
+            if (!checkStructure(d, st0, md5)) continue;
+            // 4. semantic reader
+            Hkx::HkxFile hkx;
+            r = hkx.Parse(d.data(), d.size());
+            if (!r.success) { fail(st0, md5, "reader: " + r.error); continue; }
+        }
+        Stats& st = stats[tagged ? "tagged " + r.havokVersion : f[2]];
+        if (!roundTrips) fail(st, md5, "container does not round-trip byte for byte");
         for (const auto& sh : r.shapes) {
             for (const auto& t : sh.triangles) {
                 size_t n = sh.planeEquations.size();

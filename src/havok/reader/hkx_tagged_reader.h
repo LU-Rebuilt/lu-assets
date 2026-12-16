@@ -6,12 +6,16 @@
 #include "havok/types/hkx_types.h"
 #include <vector>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <variant>
 
+namespace lu::assets::havok { struct HkClassRegistry; }
+
 namespace Hkx {
 
-// Havok tagged binary format type codes
+// Member types of the tagged binary format (hkDataObject::Type): a base type
+// in the low four bits, plus the array and tuple flags.
 enum TaggedBaseType : uint8_t {
     TB_Void = 0,
     TB_Byte = 1,
@@ -33,17 +37,18 @@ struct TaggedMember {
     std::string name;
     uint8_t type = 0;        // base type | flags
     int tupleSize = 0;       // for TupleFlag
-    std::string className;   // for Object/Struct types
+    std::string className;   // for Object/Struct types; empty when the file gives none
 };
 
 struct TaggedType {
     std::string name;
-    int parentIndex = 0;     // 0 = no parent
+    int version = 0;         // the class's own version number
+    int parentIndex = 0;     // 0 = no parent, else 1-based index in the type table
     std::vector<TaggedMember> members;
 
-    // Flattened members including inherited (computed after all types loaded)
+    // Members including inherited ones, parents' first: the order of the
+    // member bitfield in every object of this type.
     std::vector<const TaggedMember*> allMembers;
-    int totalMemberCount = 0;
 };
 
 // Generic value container for tagged object fields
@@ -51,117 +56,121 @@ struct TaggedValue;
 using TaggedArray = std::vector<TaggedValue>;
 struct TaggedObject;
 
+// A member's value. Bytes and ints are int64_t, reals double, vectors a
+// float list (an hkVector4 always has 4 floats: components the file leaves
+// out are 0), objects and structs the id of a TaggedObject (0 = null).
+// Arrays and tuples are a TaggedArray, except byte arrays and tuples, which
+// are kept as raw bytes.
 struct TaggedValue {
     std::variant<
-        std::monostate,           // void/null
-        int64_t,                  // int
-        double,                   // real (stored as double for precision)
+        std::monostate,           // member not in the object
+        int64_t,                  // byte / int
+        double,                   // real
         std::string,              // cstring
         std::vector<float>,       // vec4/vec8/vec12/vec16
-        std::vector<uint8_t>,     // raw bytes
-        TaggedArray,              // array
-        int                       // object reference (index into object table)
+        std::vector<uint8_t>,     // byte array / byte tuple
+        TaggedArray,              // array / tuple
+        int                       // object reference (TaggedObject id, 0 = null)
     > data;
 };
 
+// An object of the stream, or one element of a struct array (which the
+// format stores member by member, so its elements have no tag of their own).
+// Members whose bit is clear in the stream are absent from `fields`; Havok
+// leaves out exactly the members that are zero (no LU file has a present
+// member whose value is 0), so an absent member reads as zero.
 struct TaggedObject {
     int typeIndex = 0;
     std::string typeName;
     std::unordered_map<std::string, TaggedValue> fields;
-    int id = 0; // sequential ID for references
+    int id = 0; // 1-based index in Objects()
 };
 
 class HkxTaggedReader {
 public:
-    // Parse a tagged binary format HKX file and populate a ParseResult
+    // Parse a tagged binary format HKX file and populate a ParseResult.
+    // Returns false (with result.error set) if the stream is malformed or
+    // uses an encoding the client cannot read.
     bool Parse(const uint8_t* data, size_t size, ParseResult& result);
 
+    const std::vector<TaggedObject>& Objects() const { return m_Objects; }
+    const std::vector<TaggedType>& Types() const { return m_Types; }
+    const TaggedObject* ResolveObjectPublic(int refId) const { return ResolveObject(refId); }
+    // Bytes of the file the object stream used (the root object ends there).
+    size_t ConsumedBytes() const { return m_Pos; }
+
 private:
-    // Stream reading
+    // Stream reading. Each sets m_Error and returns a zero value on failure.
+    bool Fail(std::string message);
     int32_t ReadVarInt();
     std::string ReadString();
     float ReadFloat();
     uint8_t ReadByte();
+    bool Need(size_t bytes);
 
-    // Tag handlers
-    void ReadFileInfo();
-    void ReadMetadata();
-    TaggedObject ReadObjectBody(int tag);
-    TaggedValue ReadField(const TaggedMember& member);
-    TaggedValue ReadFieldValue(uint8_t baseType, const std::string& className);
-    TaggedValue ReadArrayField(uint8_t baseType, const std::string& className);
-    void SkipField(const TaggedMember& member);
-    void ScanAndParsePhysicsObjects(size_t startAfter);
-    void SkipFieldValue(uint8_t baseType);
+    bool ReadClass();
+    void FlattenType(int index, std::vector<const TaggedMember*>& out, int depth);
 
-    // Flatten type hierarchies (compute allMembers)
-    void FlattenTypes();
-    void FlattenType(int index, std::vector<const TaggedMember*>& out);
+    // The client's Reader::readObject (0x006200b2 region, 0x0061fdb0 and
+    // 0x0061f6b0 for values and array items).
+    int ReadObject(int tag);
+    TaggedValue ReadValue(const TaggedMember& member);
+    TaggedValue ReadItems(uint8_t baseType, const std::string& className, int count);
+    TaggedValue ReadStructItems(int typeIndex, int count);
+    int TypeIndexOf(const std::string& className) const;
 
     // Convert parsed tagged objects into ParseResult
     void ConvertToParseResult(ParseResult& result);
-
-    // Object conversion helpers
-    ShapeInfo ConvertShape(const TaggedObject& obj);
+    ShapeInfo ConvertShape(const TaggedObject& obj, int depth = 0);
+    void ConvertExtendedMesh(ShapeInfo& shape, const TaggedObject& obj);
     RigidBodyInfo ConvertRigidBody(const TaggedObject& obj);
     PhysicsSystemInfo ConvertPhysicsSystem(const TaggedObject& obj);
     PhysicsDataInfo ConvertPhysicsData(const TaggedObject& obj);
-
-    // Scene conversion
-    void ConvertScenes(ParseResult& result);
+    RootLevelContainerInfo ConvertRootLevelContainer(const TaggedObject& obj);
+    SceneInfo ConvertScene(const TaggedObject& obj);
     SceneMesh ConvertMeshSection(const TaggedObject& meshSectionObj);
-    SceneNode ConvertNode(const TaggedObject& nodeObj, SceneInfo& scene);
+    SceneNode ConvertNode(const TaggedObject& nodeObj, SceneInfo& scene, int depth);
 
-    // Resolve an object reference
     const TaggedObject* ResolveObject(int refId) const;
 
-    // Get a field value with type checking
-    template<typename T>
-    const T* GetField(const TaggedObject& obj, const std::string& name) const {
-        auto it = obj.fields.find(name);
-        if (it == obj.fields.end()) return nullptr;
-        return std::get_if<T>(&it->second.data);
-    }
-
-    float GetFloatField(const TaggedObject& obj, const std::string& name, float def = 0) const;
-    int64_t GetIntField(const TaggedObject& obj, const std::string& name, int64_t def = 0) const;
-    std::string GetStringField(const TaggedObject& obj, const std::string& name) const;
-    std::vector<float> GetVecField(const TaggedObject& obj, const std::string& name) const;
-    int GetObjectRef(const TaggedObject& obj, const std::string& name) const;
-    const TaggedArray* GetArrayField(const TaggedObject& obj, const std::string& name) const;
-
-    // Check if a type is physics-relevant (worth storing fields for)
-    bool IsPhysicsType(const std::string& name) const;
+    // Member access. `path` may walk into struct and object members with
+    // dots ("motion.motionState.transform"). Absent members read as zero.
+    const TaggedValue* Find(const TaggedObject& obj, std::string_view path) const;
+    float GetReal(const TaggedObject& obj, std::string_view path) const;
+    int64_t GetInt(const TaggedObject& obj, std::string_view path) const;
+    std::string GetString(const TaggedObject& obj, std::string_view path) const;
+    Vector4 GetVec4(const TaggedObject& obj, std::string_view path) const;
+    std::vector<float> GetFloats(const TaggedObject& obj, std::string_view path) const;
+    Transform GetTransform(const TaggedObject& obj, std::string_view path) const;
+    const TaggedObject* GetObject(const TaggedObject& obj, std::string_view path) const;
+    const TaggedArray* GetArray(const TaggedObject& obj, std::string_view path) const;
+    std::vector<const TaggedObject*> GetObjects(const TaggedObject& obj, std::string_view path) const;
+    std::vector<int64_t> GetInts(const TaggedObject& obj, std::string_view path) const;
+    std::vector<uint8_t> GetBytes(const TaggedObject& obj, std::string_view path) const;
+    // Name of an enum member's value, from the client's class table.
+    std::string_view EnumName(const TaggedObject& obj, std::string_view member, int64_t value) const;
 
     // Reader state
     const uint8_t* m_Data = nullptr;
     size_t m_Size = 0;
     size_t m_Pos = 0;
-    bool m_LittleEndian = true;
+    std::string m_Error;
+    int m_Depth = 0;
 
-    // String pool
     std::vector<std::string> m_StringPool;
-
-    // Type table
     std::vector<TaggedType> m_Types;
+    std::unordered_map<std::string, int> m_TypeByName; // name -> 1-based index
 
-    // Object table (1-indexed: object with id=N is at m_Objects[N-1])
+    // Object table (object with id=N is at m_Objects[N-1])
     std::vector<TaggedObject> m_Objects;
-public:
-    const std::vector<TaggedObject>& Objects() const { return m_Objects; }
-    const TaggedObject* ResolveObjectPublic(int refId) const { return ResolveObject(refId); }
-private:
-    int m_NextObjectId = 1;
-
-    // Remembered object IDs (tag 4 objects only).
-    // Havok tagged format backreferences (tag 5) index into this list,
-    // NOT into the full object table. Tag 3 objects are not remembered
-    // and cannot be referenced later in the stream.
-    // (Confirmed via Ghidra RE of hkBinaryTagfileReader::readObject)
+    // Objects saved with tag 4, in order: tag 5 back-references index this
+    // list (0-based), not the object table. An object is added before its
+    // members are read, so it comes before the objects nested in it.
     std::vector<int> m_RememberedObjects;
 
-    // Map type name -> type index for quick lookup
-    std::unordered_map<std::string, int> m_TypeByName;
+    // The client class table whose member lists match this file's types
+    // exactly (Havok 7.1 for almost every LU file), or nullptr.
+    const lu::assets::havok::HkClassRegistry* m_Registry = nullptr;
 };
 
 } // namespace Hkx

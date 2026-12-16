@@ -83,7 +83,7 @@ layouts move between versions:
 - Havok 4.5 physics classes have no `hkp` prefix (`hkRigidBody`, `hkBoxShape`,
   ...). The reader reports them under their `hkp` names.
 
-The **tagged binary format** (magic 0xCAB00D1E) encodes type metadata inline — used by Havok 2010+.
+The **tagged binary format** (magic 0xCAB00D1E) carries its own type table, then one object tree. LU's 1,112 tagged files were saved by Havok 7.1 (1,103), 7.0 (8) and 6.5 (1): each file's type table equals that version's class table. `reader/README.md` describes how they are read.
 
 The **XML format** (`<hkpackfile>`) is human-readable and version-independent.
 
@@ -124,6 +124,14 @@ packfile, writes it back as 7.1, checks the written file's signatures, object
 sizes, pointer slots and header, and compares the rigid bodies and shapes
 read back. Result: 0 failures over 6,306 files with physics in all five
 versions.
+
+The same tool also checks the following, with 0 failures:
+- Every one of the 7,455 `.hkx` blobs (6,343 packfiles and 1,112 tagged
+  files) round-trips byte for byte through `unified/`.
+- Every tagged file is read exactly to its end, against its version's class
+  table.
+- The physics of the 1,101 tagged files that have any, written as 7.1, reads
+  back the same.
 
 ## Key Details
 

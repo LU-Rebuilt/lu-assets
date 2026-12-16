@@ -75,6 +75,16 @@ ParseResult HkxFile::Parse(const uint8_t* data, size_t size) {
 		return m_Result;
 	}
 
+	// Tagged binary files have no fixed header and may be shorter than one.
+	if (size >= 8) {
+		uint32_t magic0 = 0;
+		std::memcpy(&magic0, data, 4);
+		if (magic0 == TAGGED_MAGIC_0) {
+			ParseTaggedFormat();
+			return m_Result;
+		}
+	}
+
 	if (size < sizeof(PackfileHeader)) {
 		m_Result.error = "File too small for packfile header";
 		return m_Result;
@@ -134,24 +144,14 @@ bool HkxFile::ParseHeader() {
 }
 
 bool HkxFile::ParseTaggedFormat() {
-	// Use the proper tagged binary format parser
 	HkxTaggedReader tagReader;
-	try {
-		if (tagReader.Parse(m_Data, m_Size, m_Result)) {
-			m_Result.success = true;
-			m_Result.fileVersion = 0;
-			m_Result.pointerSize = 0;
-			return true;
-		}
-	} catch (const std::exception& e) {
-		std::cerr << "Tagged format parse exception: " << e.what() << "\n";
-	} catch (...) {
-		std::cerr << "Tagged format parse exception (unknown)\n";
+	if (!tagReader.Parse(m_Data, m_Size, m_Result)) {
+		if (m_Result.error.empty()) m_Result.error = "Tagged HKX: parse failed";
+		return false;
 	}
-
-	// Fallback: at least report it's a tagged format
-	m_Result.havokVersion = "(tagged binary format - parse failed)";
 	m_Result.success = true;
+	m_Result.fileVersion = 0;
+	m_Result.pointerSize = 0;
 	return true;
 }
 

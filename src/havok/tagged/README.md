@@ -124,28 +124,17 @@ never used at the top level), which recursively contains the rest of the object 
 (nested objects, arrays, structs) via the same tag/type/bitmap dispatch the lossy reader
 implements.
 
-**This module does not walk that graph.** The reason is a genuine, confirmed format quirk
-that surfaced during the corpus survey, not a shortcut: walking the object stream with the
-exact same semantics as the pre-existing, Ghidra-RE-confirmed `Hkx::HkxTaggedReader`
-leaves **nonzero trailing, unconsumed bytes in 716 of 823 files (87%)** — not a rare edge
-case, the majority case. Deep-diving one example
-(`res/BrickModels/ndmade/00000000000000010426.hkx`) traced the discrepancy to a concrete,
-reproducible cause: `hkMemoryResourceContainer::resourceHandles` (a `TB_Object` array of
-`hkMemoryResourceHandle`) is declared with array length **2** in every sampled file that
-has this field, but only ONE tag-prefixed object body is ever actually present at that
-position in the stream — the byte where a second element's tag should be instead holds a
-value that isn't one of the reader's known dispatch tags (0/3/4/5/6), immediately followed
-by more struct-shaped float/int data that the object-graph walk never accounts for. This
-looks like a genuine, second Havok-internal encoding convention for resource-handle arrays
-that the existing semantic reader doesn't model (`hkMemoryResourceContainer` is Havok
-bookkeeping infrastructure, not gameplay-relevant physics data, so the lossy reader was
-never extended to cover it fully). Resolving that convention is out of scope for this
-module and not needed for it: since this module's job is container-level byte fidelity,
-not object semantics, **the entire object stream — from the root object's tag byte through
-end of file — is preserved as one opaque raw byte blob**, exactly like a packfile
-section's sub-regions. This sidesteps the `resourceHandles` quirk (and any other
-undiscovered ones shaped like it) entirely: the bytes are captured and replayed verbatim,
-whatever they encode, with zero risk of a subtly-wrong re-derivation.
+**This module does not walk that graph.** It keeps the object stream, from the root
+object's tag byte to the end of the file, as one raw byte blob, much as
+`havok/packfile/` keeps a section's contents. That is all byte-exact round trip
+needs. The objects themselves are decoded by `havok/reader/hkx_tagged_reader.cpp`.
+
+An earlier version of this README blamed a "resourceHandles quirk" for the
+reader leaving bytes over in 87% of the files. That was wrong. The reader
+misread `hkVector4` tuples: the client's `_readArrayItems` (0x0061f6b0) reads a
+component count before their floats. Read with the client's rules, every one of
+the 1,112 tagged `.hkx` blobs in the client-history corpus ends exactly where its
+root object does (`tests/havok/hkx_corpus_check`).
 
 ## Round-Trip Coverage
 
@@ -153,6 +142,9 @@ whatever they encode, with zero risk of a subtly-wrong re-derivation.
 (0 parse failures, 0 mismatches). Also verified clean (0 failures) against **1704**
 additional tagged-binary files sampled from five other client version dumps (0.179.12,
 0.185.20, 0.190.28, 1.0.8, 1.7.45, 1.9.76) — **2527/2527 total, no known exceptions**.
+The client-history corpus (every distinct tagged `.hkx` blob of every client
+version, 1,112 files) also round-trips byte for byte through `unified/`
+(`tests/havok/hkx_corpus_check`).
 
 (One mismatch surfaced during that wider sampling before a fix: a file in the 1.9.76 dump
 used the empty-string pool backreference convention described above, index 1 rather than

@@ -53,3 +53,58 @@ reader over all 6,343 LU packfiles:
 
 The semantic model is still lossy by design. Constraints and phantoms are
 listed by offset only. The byte-exact model is in `../packfile/`.
+
+## Tagged binary files
+
+`hkx_tagged_reader.cpp` reads the object stream with the rules of the
+client's own tagfile reader (an anonymous-namespace `Reader` in
+legouniverse.exe: `readObjectTree`, `readClass` 0x00620370, `readObject`,
+`readBinaryValue` 0x0061fdb0, `_readArrayItems` 0x0061f6b0; the comment at
+the top of the file lists each rule). The file is one object tree: the
+client stops after the root object, and so does the reader.
+
+Every one of LU's 1,112 tagged files is read to its last byte, and no
+further:
+- The type table of each file equals one client class table, member names
+  and parents included: 7.1 for 1,103 files, 7.0 for 8, 6.5 for one. That
+  version is `ParseResult::havokVersion`, and the class table supplies enum
+  names (index striding types) and `ClassEntry::signature`.
+- Each member is saved as the tagged type its class-table type maps to
+  (checked for every member of every file).
+
+The old reader stopped short in 87% of the files. It read `hkVector4` tuples
+(such as `hkpMotion::deactivationRefPosition`) as 4 floats each, but the
+client reads a component count first, then that many floats per item (3 when
+every w is 0). After that slip the rest of the stream was misread. Its
+converter then rebuilt rigid bodies from whichever objects looked right. It
+also treated tag 0 as null and skipped unknown tags. The client treats both as
+a corrupt file.
+
+The converter (`hkx_tagged_convert.cpp`) now follows the object tree. It
+reads each class the way `hkx_binary_reader.cpp` reads the packfile version:
+- root container, physics data, systems, rigid bodies;
+- every shape type, including MOPP code, list children with their filter
+  infos, and extended-mesh subparts and convex children;
+- scenes with vertex declarations and index types.
+
+Tagged files differ from packfiles in a few ways:
+- Absent members are zero. Havok writes only nonzero members, and no LU file
+  has a present member equal to 0.
+- `maxLinear/AngularVelocity` are hkUFloat8 bytes.
+- In the 6.5 file, `gravityFactor` is an `hkHalf` struct.
+- An object's "offset" fields hold its tagged object id.
+
+Streams the client cannot read are errors, not guesses:
+- a truncated file;
+- an unknown tag;
+- a back-reference to an object not yet read;
+- a vec8 member;
+- an array member inside a struct array.
+
+`tests/havok/hkx_corpus_check <tsv> --write` checks every tagged file:
+- the stream is used up exactly;
+- the class table matches;
+- the member types match;
+- the physics written as a 7.1 packfile reads back the same.
+
+All 1,112 files pass.

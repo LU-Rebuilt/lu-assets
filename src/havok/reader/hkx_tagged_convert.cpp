@@ -1,870 +1,708 @@
 // Tagged format object conversion.
 //
-// Converts tagged binary format objects (parsed by HkxTaggedReader) into the
-// shared ParseResult domain types. Handles physics shapes, rigid bodies,
-// physics systems, physics data, and scene data (meshes, nodes, scenes).
+// Turns the objects HkxTaggedReader read into the same ParseResult a binary
+// packfile gives: every shape, rigid body, physics system, physics data,
+// root container and scene, each read the way hkx_binary_reader.cpp reads
+// the packfile version of that class. The member names are Havok's own (an
+// LU tagged file's type table equals one client class table, almost always
+// 7.1's), so the same paths apply.
+//
+// Things that differ from a packfile:
+// - An object's "offset" fields (ShapeInfo::dataOffset, rigidBodyOffsets,
+//   NamedVariant::objectOffset, ...) hold its tagged object id instead.
+// - Members left out of the stream are zero: Havok writes only nonzero
+//   members.
+// - hkVector4 arrays may store 3 components (when every w is 0); the reader
+//   fills w with 0.
 
 #include "havok/reader/hkx_tagged_reader.h"
+#include "havok/classes/hk_classes.h"
+#include "havok/classes/hk_ufloat8.h"
 
 #include <cstring>
-#include <iostream>
+#include <algorithm>
 
 namespace Hkx {
 
-// --- Object resolution ---
+namespace {
+constexpr int kMaxShapeDepth = 64;
+
+Vector4 ToVec4(const std::vector<float>& f) {
+    Vector4 v;
+    if (f.size() > 0) v.x = f[0];
+    if (f.size() > 1) v.y = f[1];
+    if (f.size() > 2) v.z = f[2];
+    if (f.size() > 3) v.w = f[3];
+    return v;
+}
+
+ShapeType ClassifyTaggedShape(const std::string& className) {
+    if (className == "hkpBoxShape") return ShapeType::Box;
+    if (className == "hkpSphereShape") return ShapeType::Sphere;
+    if (className == "hkpCapsuleShape") return ShapeType::Capsule;
+    if (className == "hkpCylinderShape") return ShapeType::Cylinder;
+    if (className == "hkpConvexVerticesShape") return ShapeType::ConvexVertices;
+    if (className == "hkpConvexTransformShape") return ShapeType::ConvexTransform;
+    if (className == "hkpConvexTranslateShape") return ShapeType::ConvexTranslate;
+    if (className == "hkpMoppBvTreeShape") return ShapeType::Mopp;
+    if (className == "hkpListShape") return ShapeType::List;
+    if (className == "hkpTransformShape") return ShapeType::Transform;
+    if (className == "hkpTriangleShape") return ShapeType::Triangle;
+    if (className == "hkpBvTreeShape") return ShapeType::BvTree;
+    if (className == "hkpCompressedMeshShape") return ShapeType::CompressedMesh;
+    if (className == "hkpExtendedMeshShape") return ShapeType::ExtendedMesh;
+    if (className == "hkpStorageExtendedMeshShape") return ShapeType::ExtendedMesh;
+    if (className == "hkpSimpleMeshShape") return ShapeType::SimpleContainer;
+    return ShapeType::Unknown;
+}
+} // namespace
+
+// --- Member access ---
 
 const TaggedObject* HkxTaggedReader::ResolveObject(int refId) const {
     if (refId <= 0 || refId > static_cast<int>(m_Objects.size())) return nullptr;
     return &m_Objects[refId - 1];
 }
 
-// --- Field access helpers ---
-
-float HkxTaggedReader::GetFloatField(const TaggedObject& obj, const std::string& name, float def) const {
-    auto it = obj.fields.find(name);
-    if (it == obj.fields.end()) return def;
-    if (auto* d = std::get_if<double>(&it->second.data)) return static_cast<float>(*d);
-    if (auto* i = std::get_if<int64_t>(&it->second.data)) return static_cast<float>(*i);
-    return def;
+const TaggedValue* HkxTaggedReader::Find(const TaggedObject& obj, std::string_view path) const {
+    const TaggedObject* cur = &obj;
+    while (true) {
+        size_t dot = path.find('.');
+        std::string name(path.substr(0, dot));
+        auto it = cur->fields.find(name);
+        if (it == cur->fields.end()) return nullptr;
+        if (dot == std::string_view::npos) return &it->second;
+        auto* ref = std::get_if<int>(&it->second.data);
+        cur = ref ? ResolveObject(*ref) : nullptr;
+        if (!cur) return nullptr;
+        path.remove_prefix(dot + 1);
+    }
 }
 
-int64_t HkxTaggedReader::GetIntField(const TaggedObject& obj, const std::string& name, int64_t def) const {
-    auto it = obj.fields.find(name);
-    if (it == obj.fields.end()) return def;
-    if (auto* i = std::get_if<int64_t>(&it->second.data)) return *i;
-    return def;
+float HkxTaggedReader::GetReal(const TaggedObject& obj, std::string_view path) const {
+    const TaggedValue* v = Find(obj, path);
+    if (!v) return 0.0f;
+    if (auto* d = std::get_if<double>(&v->data)) return static_cast<float>(*d);
+    if (auto* i = std::get_if<int64_t>(&v->data)) return static_cast<float>(*i);
+    return 0.0f;
 }
 
-std::string HkxTaggedReader::GetStringField(const TaggedObject& obj, const std::string& name) const {
-    auto it = obj.fields.find(name);
-    if (it == obj.fields.end()) return "";
-    if (auto* s = std::get_if<std::string>(&it->second.data)) return *s;
-    return "";
-}
-
-std::vector<float> HkxTaggedReader::GetVecField(const TaggedObject& obj, const std::string& name) const {
-    auto it = obj.fields.find(name);
-    if (it == obj.fields.end()) return {};
-    if (auto* v = std::get_if<std::vector<float>>(&it->second.data)) return *v;
-    return {};
-}
-
-int HkxTaggedReader::GetObjectRef(const TaggedObject& obj, const std::string& name) const {
-    auto it = obj.fields.find(name);
-    if (it == obj.fields.end()) return 0;
-    if (auto* i = std::get_if<int>(&it->second.data)) return *i;
+int64_t HkxTaggedReader::GetInt(const TaggedObject& obj, std::string_view path) const {
+    const TaggedValue* v = Find(obj, path);
+    if (!v) return 0;
+    if (auto* i = std::get_if<int64_t>(&v->data)) return *i;
     return 0;
 }
 
-const TaggedArray* HkxTaggedReader::GetArrayField(const TaggedObject& obj, const std::string& name) const {
-    auto it = obj.fields.find(name);
-    if (it == obj.fields.end()) return nullptr;
-    return std::get_if<TaggedArray>(&it->second.data);
+std::string HkxTaggedReader::GetString(const TaggedObject& obj, std::string_view path) const {
+    const TaggedValue* v = Find(obj, path);
+    if (!v) return "";
+    if (auto* s = std::get_if<std::string>(&v->data)) return *s;
+    return "";
 }
 
-// --- Shape conversion ---
+std::vector<float> HkxTaggedReader::GetFloats(const TaggedObject& obj, std::string_view path) const {
+    const TaggedValue* v = Find(obj, path);
+    if (!v) return {};
+    if (auto* f = std::get_if<std::vector<float>>(&v->data)) return *f;
+    return {};
+}
 
-ShapeInfo HkxTaggedReader::ConvertShape(const TaggedObject& obj) {
-    ShapeInfo shape;
-    shape.className = obj.typeName;
-    shape.type = ShapeType::Unknown;
+Vector4 HkxTaggedReader::GetVec4(const TaggedObject& obj, std::string_view path) const {
+    return ToVec4(GetFloats(obj, path));
+}
 
-    if (obj.typeName == "hkpBoxShape") shape.type = ShapeType::Box;
-    else if (obj.typeName == "hkpSphereShape") shape.type = ShapeType::Sphere;
-    else if (obj.typeName == "hkpCapsuleShape") shape.type = ShapeType::Capsule;
-    else if (obj.typeName == "hkpCylinderShape") shape.type = ShapeType::Cylinder;
-    else if (obj.typeName == "hkpConvexVerticesShape") shape.type = ShapeType::ConvexVertices;
-    else if (obj.typeName == "hkpConvexTransformShape") shape.type = ShapeType::ConvexTransform;
-    else if (obj.typeName == "hkpConvexTranslateShape") shape.type = ShapeType::ConvexTranslate;
-    else if (obj.typeName == "hkpListShape") shape.type = ShapeType::List;
-    else if (obj.typeName == "hkpTransformShape") shape.type = ShapeType::Transform;
-    else if (obj.typeName == "hkpMoppBvTreeShape") shape.type = ShapeType::Mopp;
-    else if (obj.typeName == "hkpSimpleMeshShape") shape.type = ShapeType::SimpleContainer;
-    else if (obj.typeName == "hkpStorageExtendedMeshShape") shape.type = ShapeType::ExtendedMesh;
-    else if (obj.typeName == "hkpSingleShapeContainer") {
-        // Wrapper - follow childShape to the actual shape
-        int cr = GetObjectRef(obj, "childShape");
-        if (cr > 0) {
-            const auto* c = ResolveObject(cr);
-            if (c) return ConvertShape(*c);
-        }
-        return shape;
+Transform HkxTaggedReader::GetTransform(const TaggedObject& obj, std::string_view path) const {
+    Transform t;
+    std::vector<float> f = GetFloats(obj, path);
+    if (f.size() >= 16) {
+        t.col0 = {f[0], f[1], f[2], f[3]};
+        t.col1 = {f[4], f[5], f[6], f[7]};
+        t.col2 = {f[8], f[9], f[10], f[11]};
+        t.translation = {f[12], f[13], f[14], f[15]};
+    } else {
+        t.col0 = {0, 0, 0, 0};
+        t.col1 = {0, 0, 0, 0};
+        t.col2 = {0, 0, 0, 0};
+        t.translation = {0, 0, 0, 0};
     }
-    else return shape;
+    return t;
+}
 
-    shape.radius = GetFloatField(obj, "radius", 0);
+const TaggedObject* HkxTaggedReader::GetObject(const TaggedObject& obj, std::string_view path) const {
+    const TaggedValue* v = Find(obj, path);
+    if (!v) return nullptr;
+    auto* ref = std::get_if<int>(&v->data);
+    return ref ? ResolveObject(*ref) : nullptr;
+}
+
+const TaggedArray* HkxTaggedReader::GetArray(const TaggedObject& obj, std::string_view path) const {
+    const TaggedValue* v = Find(obj, path);
+    return v ? std::get_if<TaggedArray>(&v->data) : nullptr;
+}
+
+std::vector<const TaggedObject*> HkxTaggedReader::GetObjects(const TaggedObject& obj, std::string_view path) const {
+    std::vector<const TaggedObject*> out;
+    if (const auto* arr = GetArray(obj, path)) {
+        for (const auto& v : *arr) {
+            auto* ref = std::get_if<int>(&v.data);
+            out.push_back(ref ? ResolveObject(*ref) : nullptr);
+        }
+    }
+    return out;
+}
+
+std::vector<int64_t> HkxTaggedReader::GetInts(const TaggedObject& obj, std::string_view path) const {
+    std::vector<int64_t> out;
+    if (const auto* arr = GetArray(obj, path)) {
+        for (const auto& v : *arr) {
+            auto* i = std::get_if<int64_t>(&v.data);
+            out.push_back(i ? *i : 0);
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> HkxTaggedReader::GetBytes(const TaggedObject& obj, std::string_view path) const {
+    const TaggedValue* v = Find(obj, path);
+    if (!v) return {};
+    if (auto* b = std::get_if<std::vector<uint8_t>>(&v->data)) return *b;
+    return {};
+}
+
+std::string_view HkxTaggedReader::EnumName(const TaggedObject& obj, std::string_view member, int64_t value) const {
+    if (!m_Registry) return {};
+    auto ref = m_Registry->FindMember(obj.typeName, member);
+    if (!ref || !ref.member->enum_def) return {};
+    const char* n = ref.member->enum_def->NameOf(static_cast<int32_t>(value));
+    return n ? std::string_view(n) : std::string_view();
+}
+
+// --- Shapes ---
+
+ShapeInfo HkxTaggedReader::ConvertShape(const TaggedObject& obj, int depth) {
+    ShapeInfo shape;
+    shape.dataOffset = static_cast<uint32_t>(obj.id);
+    shape.className = obj.typeName;
+    shape.type = ClassifyTaggedShape(obj.typeName);
+    if (shape.type == ShapeType::Unknown || depth > kMaxShapeDepth) return shape;
+
+    shape.userData = static_cast<uint32_t>(GetInt(obj, "userData"));
+    shape.radius = GetReal(obj, "radius");
+    shape.disableWelding = GetInt(obj, "disableWelding") != 0;
+    shape.collectionType = static_cast<uint8_t>(GetInt(obj, "collectionType"));
+
+    auto addChild = [&](const TaggedObject* child) {
+        if (child) shape.children.push_back(ConvertShape(*child, depth + 1));
+    };
 
     switch (shape.type) {
-    case ShapeType::Box: {
-        auto he = GetVecField(obj, "halfExtents");
-        if (he.size() >= 3) shape.halfExtents = {he[0], he[1], he[2], he.size()>3?he[3]:0};
+    case ShapeType::Box:
+        shape.halfExtents = GetVec4(obj, "halfExtents");
         break;
-    }
     case ShapeType::Sphere:
-        // Radius already extracted above from hkpConvexShape base
         break;
-    case ShapeType::Capsule: {
-        auto va = GetVecField(obj, "vertexA");
-        auto vb = GetVecField(obj, "vertexB");
-        if (va.size() >= 3) shape.vertexA = {va[0], va[1], va[2], va.size()>3?va[3]:0};
-        if (vb.size() >= 3) shape.vertexB = {vb[0], vb[1], vb[2], vb.size()>3?vb[3]:0};
+    case ShapeType::Capsule:
+        shape.vertexA = GetVec4(obj, "vertexA");
+        shape.vertexB = GetVec4(obj, "vertexB");
         break;
-    }
-    case ShapeType::Cylinder: {
-        auto va = GetVecField(obj, "vertexA");
-        auto vb = GetVecField(obj, "vertexB");
-        auto p1 = GetVecField(obj, "perpendicular1");
-        auto p2 = GetVecField(obj, "perpendicular2");
-        if (va.size() >= 3) shape.vertexA = {va[0], va[1], va[2], va.size()>3?va[3]:0};
-        if (vb.size() >= 3) shape.vertexB = {vb[0], vb[1], vb[2], vb.size()>3?vb[3]:0};
-        if (p1.size() >= 3) shape.perpendicular1 = {p1[0], p1[1], p1[2], p1.size()>3?p1[3]:0};
-        if (p2.size() >= 3) shape.perpendicular2 = {p2[0], p2[1], p2[2], p2.size()>3?p2[3]:0};
-        shape.cylRadius = GetFloatField(obj, "cylRadius", 0);
-        shape.cylBaseRadiusFactor = GetFloatField(obj, "cylBaseRadiusFactor", 0);
+    case ShapeType::Cylinder:
+        shape.cylRadius = GetReal(obj, "cylRadius");
+        shape.cylBaseRadiusFactor = GetReal(obj, "cylBaseRadiusFactorForHeightFieldCollisions");
+        shape.vertexA = GetVec4(obj, "vertexA");
+        shape.vertexB = GetVec4(obj, "vertexB");
+        shape.perpendicular1 = GetVec4(obj, "perpendicular1");
+        shape.perpendicular2 = GetVec4(obj, "perpendicular2");
         break;
-    }
+    case ShapeType::Triangle:
+        shape.planeEquations = {GetVec4(obj, "vertexA"), GetVec4(obj, "vertexB"), GetVec4(obj, "vertexC")};
+        shape.triangles.push_back({0, 1, 2});
+        shape.numVertices = 3;
+        shape.numTriangles = 1;
+        break;
     case ShapeType::ConvexVertices: {
-        auto ahe = GetVecField(obj, "aabbHalfExtents");
-        auto ac = GetVecField(obj, "aabbCenter");
-        if (ahe.size() >= 3) shape.aabbHalfExtents = {ahe[0], ahe[1], ahe[2], 0};
-        if (ac.size() >= 3) shape.aabbCenter = {ac[0], ac[1], ac[2], 0};
-        int rawNumVerts = static_cast<int32_t>(GetIntField(obj, "numVertices", 0));
-
-        // rotatedVertices: array of FourVectors structs (x,y,z vec4 fields)
-        auto* rvArr = GetArrayField(obj, "rotatedVertices");
-        if (rvArr) {
-            for (const auto& rvVal : *rvArr) {
-                if (auto* ref = std::get_if<int>(&rvVal.data)) {
-                    const auto* fvObj = ResolveObject(*ref);
-                    if (fvObj) {
-                        FourTransposedPoints ftp;
-                        auto xv = GetVecField(*fvObj, "x");
-                        auto yv = GetVecField(*fvObj, "y");
-                        auto zv = GetVecField(*fvObj, "z");
-                        if (xv.size() >= 4) ftp.xs = {xv[0], xv[1], xv[2], xv[3]};
-                        if (yv.size() >= 4) ftp.ys = {yv[0], yv[1], yv[2], yv[3]};
-                        if (zv.size() >= 4) ftp.zs = {zv[0], zv[1], zv[2], zv[3]};
-                        shape.rotatedVertices.push_back(ftp);
-                    }
-                }
+        shape.aabbHalfExtents = GetVec4(obj, "aabbHalfExtents");
+        shape.aabbCenter = GetVec4(obj, "aabbCenter");
+        shape.halfExtents = shape.aabbHalfExtents;
+        shape.aabbMin = {shape.aabbCenter.x - shape.aabbHalfExtents.x, shape.aabbCenter.y - shape.aabbHalfExtents.y,
+                         shape.aabbCenter.z - shape.aabbHalfExtents.z, 0};
+        shape.aabbMax = {shape.aabbCenter.x + shape.aabbHalfExtents.x, shape.aabbCenter.y + shape.aabbHalfExtents.y,
+                         shape.aabbCenter.z + shape.aabbHalfExtents.z, 0};
+        shape.numVertices = static_cast<int32_t>(GetInt(obj, "numVertices"));
+        for (const TaggedObject* fv : GetObjects(obj, "rotatedVertices")) {
+            if (!fv) continue;
+            shape.rotatedVertices.push_back({GetVec4(*fv, "x"), GetVec4(*fv, "y"), GetVec4(*fv, "z")});
+        }
+        if (const auto* pe = GetArray(obj, "planeEquations")) {
+            for (const auto& v : *pe) {
+                if (auto* f = std::get_if<std::vector<float>>(&v.data)) shape.planeEquations.push_back(ToVec4(*f));
             }
         }
-
-        // Compute numVertices: prefer the explicit field value from the object,
-        // fall back to inferring from rotatedVertices count (each FourVectors stores 4 verts)
-        if (rawNumVerts > 0) {
-            shape.numVertices = rawNumVerts;
-        } else if (!shape.rotatedVertices.empty()) {
-            shape.numVertices = static_cast<int32_t>(shape.rotatedVertices.size()) * 4;
+        break;
+    }
+    case ShapeType::ConvexTransform:
+        addChild(GetObject(obj, "childShape.childShape"));
+        shape.childTransform = GetTransform(obj, "transform");
+        break;
+    case ShapeType::ConvexTranslate:
+        addChild(GetObject(obj, "childShape.childShape"));
+        shape.translation = GetVec4(obj, "translation");
+        break;
+    case ShapeType::Transform:
+        addChild(GetObject(obj, "childShape.childShape"));
+        shape.childTransform = GetTransform(obj, "transform");
+        break;
+    case ShapeType::Mopp: {
+        if (const TaggedObject* code = GetObject(obj, "code")) {
+            shape.moppCodeOffset = static_cast<uint32_t>(code->id);
+            auto mc = std::make_shared<ShapeInfo::MoppCode>();
+            mc->offset = GetVec4(*code, "info.offset");
+            mc->data = GetBytes(*code, "data");
+            mc->buildType = static_cast<int8_t>(GetInt(*code, "buildType"));
+            shape.moppCode = std::move(mc);
         }
-
-        // planeEquations: array of vec4
-        auto* peArr = GetArrayField(obj, "planeEquations");
-        if (peArr) {
-            for (const auto& peVal : *peArr) {
-                if (auto* v = std::get_if<std::vector<float>>(&peVal.data)) {
-                    if (v->size() >= 4)
-                        shape.planeEquations.push_back({(*v)[0], (*v)[1], (*v)[2], (*v)[3]});
-                }
-            }
-        }
+        addChild(GetObject(obj, "child.childShape"));
         break;
     }
     case ShapeType::List: {
-        auto ahe = GetVecField(obj, "aabbHalfExtents");
-        auto ac = GetVecField(obj, "aabbCenter");
-        if (ahe.size() >= 3) shape.listAabbHalfExtents = {ahe[0], ahe[1], ahe[2], 0};
-        if (ac.size() >= 3) shape.listAabbCenter = {ac[0], ac[1], ac[2], 0};
-        // Children via childInfo struct array - each childInfo has a "shape" field
-        auto* ciArr = GetArrayField(obj, "childInfo");
-        if (ciArr) {
-            for (const auto& ci : *ciArr) {
-                if (auto* ref = std::get_if<int>(&ci.data)) {
-                    const auto* ciObj = ResolveObject(*ref);
-                    if (!ciObj) continue;
-                    // childInfo struct has "shape" field pointing to actual shape
-                    int shapeRef = GetObjectRef(*ciObj, "shape");
-                    if (shapeRef > 0) {
-                        const auto* shapeObj = ResolveObject(shapeRef);
-                        if (shapeObj) {
-                            shape.children.push_back(ConvertShape(*shapeObj));
-                            continue;
-                        }
-                    }
-                    // Fallback: try converting the childInfo object itself as a shape
-                    const auto* c = ciObj;
-                    if (c) shape.children.push_back(ConvertShape(*c));
-                }
-            }
+        shape.listFlags = static_cast<uint16_t>(GetInt(obj, "flags"));
+        shape.numDisabledChildren = static_cast<uint16_t>(GetInt(obj, "numDisabledChildren"));
+        shape.listAabbHalfExtents = GetVec4(obj, "aabbHalfExtents");
+        shape.listAabbCenter = GetVec4(obj, "aabbCenter");
+        for (const TaggedObject* ci : GetObjects(obj, "childInfo")) {
+            if (!ci) continue;
+            if (const TaggedObject* child = GetObject(*ci, "shape")) shape.children.push_back(ConvertShape(*child, depth + 1));
+            shape.childCollisionFilterInfos.push_back(static_cast<uint32_t>(GetInt(*ci, "collisionFilterInfo")));
         }
         break;
     }
-    case ShapeType::Transform:
-    case ShapeType::ConvexTransform: {
-        auto t = GetVecField(obj, "transform");
-        if (t.size() >= 16) {
-            shape.childTransform.col0 = {t[0], t[1], t[2], t[3]};
-            shape.childTransform.col1 = {t[4], t[5], t[6], t[7]};
-            shape.childTransform.col2 = {t[8], t[9], t[10], t[11]};
-            shape.childTransform.translation = {t[12], t[13], t[14], t[15]};
-        }
-        int cr = GetObjectRef(obj, "childShape");
-        if (cr > 0) { const auto* c = ResolveObject(cr); if (c) shape.children.push_back(ConvertShape(*c)); }
-        break;
-    }
-    case ShapeType::ConvexTranslate: {
-        auto tr = GetVecField(obj, "translation");
-        if (tr.size() >= 3) shape.translation = {tr[0], tr[1], tr[2], 0};
-        int cr = GetObjectRef(obj, "childShape");
-        if (cr > 0) { const auto* c = ResolveObject(cr); if (c) shape.children.push_back(ConvertShape(*c)); }
-        break;
-    }
-    case ShapeType::Mopp: {
-        int cr = GetObjectRef(obj, "child");
-        if (cr <= 0) cr = GetObjectRef(obj, "childShape");
-        if (cr > 0) { const auto* c = ResolveObject(cr); if (c) shape.children.push_back(ConvertShape(*c)); }
-        break;
-    }
-    case ShapeType::ExtendedMesh: {
-        // Search for MeshSubpartStorage objects and extract vertex/index data
-        for (const auto& storObj : m_Objects) {
-            if (storObj.typeName.find("MeshSubpartStorage") == std::string::npos) continue;
-
-            // vertices: array of vec4 (hkVector4)
-            auto* vertsArr = GetArrayField(storObj, "vertices");
-            if (vertsArr && !vertsArr->empty()) {
-                for (const auto& vVal : *vertsArr) {
-                    if (auto* v = std::get_if<std::vector<float>>(&vVal.data)) {
-                        if (v->size() >= 3)
-                            shape.planeEquations.push_back({(*v)[0], (*v)[1], (*v)[2], v->size() > 3 ? (*v)[3] : 0});
-                    }
-                }
-            }
-
-            // indices32: flat uint32 array (every 4th is padding: a,b,c,0)
-            auto* idx32Arr = GetArrayField(storObj, "indices32");
-            if (idx32Arr && idx32Arr->size() >= 4) {
-                for (size_t i = 0; i + 3 < idx32Arr->size(); i += 4) {
-                    uint32_t a = 0, b = 0, c = 0;
-                    if (auto* iv = std::get_if<int64_t>(&(*idx32Arr)[i].data)) a = static_cast<uint32_t>(*iv);
-                    if (auto* iv = std::get_if<int64_t>(&(*idx32Arr)[i+1].data)) b = static_cast<uint32_t>(*iv);
-                    if (auto* iv = std::get_if<int64_t>(&(*idx32Arr)[i+2].data)) c = static_cast<uint32_t>(*iv);
-                    shape.triangles.push_back({a, b, c});
-                }
-            }
-
-            // indices16 fallback
-            if (shape.triangles.empty()) {
-                auto* idx16Arr = GetArrayField(storObj, "indices16");
-                if (idx16Arr && idx16Arr->size() >= 3) {
-                    for (size_t i = 0; i + 2 < idx16Arr->size(); i += 3) {
-                        uint32_t a = 0, b = 0, c = 0;
-                        if (auto* iv = std::get_if<int64_t>(&(*idx16Arr)[i].data)) a = static_cast<uint32_t>(*iv);
-                        if (auto* iv = std::get_if<int64_t>(&(*idx16Arr)[i+1].data)) b = static_cast<uint32_t>(*iv);
-                        if (auto* iv = std::get_if<int64_t>(&(*idx16Arr)[i+2].data)) c = static_cast<uint32_t>(*iv);
-                        shape.triangles.push_back({a, b, c});
-                    }
-                }
+    case ShapeType::SimpleContainer: { // hkpSimpleMeshShape
+        shape.meshRadius = GetReal(obj, "radius");
+        shape.weldingType = static_cast<uint8_t>(GetInt(obj, "weldingType"));
+        if (const auto* verts = GetArray(obj, "vertices")) {
+            for (const auto& v : *verts) {
+                if (auto* f = std::get_if<std::vector<float>>(&v.data)) shape.planeEquations.push_back(ToVec4(*f));
             }
         }
-
         shape.numVertices = static_cast<int32_t>(shape.planeEquations.size());
+        for (const TaggedObject* t : GetObjects(obj, "triangles")) {
+            if (!t) continue;
+            shape.triangles.push_back({static_cast<uint32_t>(GetInt(*t, "a")), static_cast<uint32_t>(GetInt(*t, "b")),
+                                       static_cast<uint32_t>(GetInt(*t, "c"))});
+        }
         shape.numTriangles = static_cast<int32_t>(shape.triangles.size());
-        if (!shape.planeEquations.empty()) shape.type = ShapeType::SimpleContainer;
         break;
     }
-    default: break;
+    case ShapeType::ExtendedMesh:
+        ConvertExtendedMesh(shape, obj);
+        break;
+    case ShapeType::CompressedMesh: // no LU tagged file has one
+    case ShapeType::BvTree:
+    default:
+        break;
     }
     return shape;
 }
 
-// --- Rigid body conversion ---
+// hkpStorageExtendedMeshShape, as HkxFile::ReadExtendedMeshShape reads it:
+// triangles subpart i takes its vertices and indices from meshstorage[i];
+// a single subpart is kept in embeddedTrianglesSubpart.
+void HkxTaggedReader::ConvertExtendedMesh(ShapeInfo& shape, const TaggedObject& obj) {
+    std::vector<const TaggedObject*> storage = GetObjects(obj, "meshstorage");
+    std::vector<const TaggedObject*> subparts = GetObjects(obj, "trianglesSubparts");
+    if (subparts.empty() && storage.size() == 1) {
+        if (const TaggedObject* emb = GetObject(obj, "embeddedTrianglesSubpart")) subparts.push_back(emb);
+    }
+
+    for (size_t s = 0; s < storage.size(); s++) {
+        const TaggedObject* st = storage[s];
+        if (!st) continue;
+        uint32_t vertexBase = static_cast<uint32_t>(shape.planeEquations.size());
+        if (const auto* verts = GetArray(*st, "vertices")) {
+            for (const auto& v : *verts) {
+                if (auto* f = std::get_if<std::vector<float>>(&v.data)) shape.planeEquations.push_back(ToVec4(*f));
+            }
+        }
+
+        int64_t numTris = -1, indexStriding = 0;
+        std::string_view stridingType;
+        if (s < subparts.size() && subparts[s]) {
+            const TaggedObject& sub = *subparts[s];
+            numTris = GetInt(sub, "numTriangleShapes");
+            indexStriding = GetInt(sub, "indexStriding");
+            stridingType = EnumName(sub, "stridingType", GetInt(sub, "stridingType"));
+        }
+
+        struct Src { const char* name; uint32_t width; std::string_view type; };
+        const Src sources[] = {{"indices16", 2, "INDICES_INT16"}, {"indices32", 4, "INDICES_INT32"},
+                               {"indices8", 1, "INDICES_INT8"}};
+        for (const auto& src : sources) {
+            if (!stridingType.empty() && stridingType != src.type) continue;
+            std::vector<int64_t> idx;
+            if (src.width == 1) {
+                for (uint8_t b : GetBytes(*st, src.name)) idx.push_back(b);
+            } else {
+                idx = GetInts(*st, src.name);
+            }
+            if (idx.empty()) continue;
+            uint32_t step = indexStriding > 0 ? static_cast<uint32_t>(indexStriding) / src.width
+                                              : (src.width == 4 ? 4u : 3u);
+            if (step < 3) step = 3;
+            uint32_t n = static_cast<uint32_t>(idx.size()) / step;
+            if (numTris >= 0) n = std::min<uint32_t>(n, static_cast<uint32_t>(numTris));
+            auto at = [&](uint32_t k) {
+                uint32_t mask = src.width == 4 ? 0xFFFFFFFFu : src.width == 2 ? 0xFFFFu : 0xFFu;
+                return static_cast<uint32_t>(idx[k]) & mask;
+            };
+            for (uint32_t t = 0; t < n; t++) {
+                shape.triangles.push_back(
+                    {at(t * step) + vertexBase, at(t * step + 1) + vertexBase, at(t * step + 2) + vertexBase});
+            }
+            break;
+        }
+    }
+
+    shape.numVertices = static_cast<int32_t>(shape.planeEquations.size());
+    shape.numTriangles = static_cast<int32_t>(shape.triangles.size());
+    shape.meshRadius = GetReal(obj, "triangleRadius");
+    // Convex children: shapesSubparts[i].childShapes (7.0+); 6.5 kept them in
+    // shapestorage[i].shapes, read only when there are no shape subparts.
+    std::vector<const TaggedObject*> shapeSubparts = GetObjects(obj, "shapesSubparts");
+    for (const TaggedObject* sp : shapeSubparts) {
+        if (!sp) continue;
+        for (const TaggedObject* c : GetObjects(*sp, "childShapes"))
+            if (c) shape.children.push_back(ConvertShape(*c, 1));
+    }
+    if (shapeSubparts.empty()) {
+        for (const TaggedObject* st : GetObjects(obj, "shapestorage")) {
+            if (!st) continue;
+            for (const TaggedObject* c : GetObjects(*st, "shapes"))
+                if (c) shape.children.push_back(ConvertShape(*c, 1));
+        }
+    }
+    if (!shape.planeEquations.empty()) shape.type = ShapeType::SimpleContainer;
+}
+
+// --- Rigid bodies and physics systems ---
 
 RigidBodyInfo HkxTaggedReader::ConvertRigidBody(const TaggedObject& obj) {
     RigidBodyInfo rb;
-    rb.name = GetStringField(obj, "name");
+    rb.dataOffset = static_cast<uint32_t>(obj.id);
 
-    // Follow the inheritance chain to find fields from parent classes.
-    // hkpRigidBody -> hkpEntity -> hkpWorldObject
-    // The tagged reader flattens all inherited fields into the object's field map
-    // via FlattenTypes(), so fields from hkpWorldObject and hkpEntity are directly
-    // accessible on the hkpRigidBody object.
-
-    // --- Scalar fields (from hkpEntity / hkpWorldObject) ---
-
-    rb.userData = static_cast<uint32_t>(GetIntField(obj, "userData", 0));
-    rb.damageMultiplier = GetFloatField(obj, "damageMultiplier", 1.0f);
-    rb.contactPointCallbackDelay = static_cast<uint16_t>(GetIntField(obj, "contactPointCallbackDelay", 0xFFFF));
-    rb.autoRemoveLevel = static_cast<int8_t>(GetIntField(obj, "autoRemoveLevel", 0));
-    rb.numShapeKeysInContactPointProperties = static_cast<uint8_t>(GetIntField(obj, "numShapeKeysInContactPointProperties", 0));
-    rb.responseModifierFlags = static_cast<uint8_t>(GetIntField(obj, "responseModifierFlags", 0));
-    rb.uid = static_cast<uint32_t>(GetIntField(obj, "uid", 0xFFFFFFFF));
-
-    // --- Material (hkpEntity.material — inline struct stored as object ref) ---
-
-    int matRef = GetObjectRef(obj, "material");
-    if (matRef > 0) {
-        const auto* matObj = ResolveObject(matRef);
-        if (matObj) {
-            rb.material.friction = GetFloatField(*matObj, "friction", 0.5f);
-            rb.material.restitution = GetFloatField(*matObj, "restitution", 0.4f);
-            rb.material.responseType = static_cast<int8_t>(GetIntField(*matObj, "responseType", 0));
-            rb.material.rollingFrictionMultiplier = GetFloatField(*matObj, "rollingFrictionMultiplier", 0.0f);
+    if (const TaggedObject* shapeObj = GetObject(obj, "collidable.shape")) {
+        if (ClassifyTaggedShape(shapeObj->typeName) != ShapeType::Unknown) {
+            rb.shapeOffset = static_cast<uint32_t>(shapeObj->id);
+            rb.shape = ConvertShape(*shapeObj);
         }
     }
+    rb.shapeKey = static_cast<uint32_t>(GetInt(obj, "collidable.shapeKey"));
+    rb.userData = static_cast<uint32_t>(GetInt(obj, "userData"));
+    rb.collisionFilterInfo = static_cast<uint32_t>(GetInt(obj, "collidable.broadPhaseHandle.collisionFilterInfo"));
+    rb.qualityType = static_cast<int8_t>(GetInt(obj, "collidable.broadPhaseHandle.objectQualityType"));
+    rb.allowedPenetrationDepth = GetReal(obj, "collidable.allowedPenetrationDepth");
+
+    rb.material.responseType = static_cast<int8_t>(GetInt(obj, "material.responseType"));
+    rb.material.friction = GetReal(obj, "material.friction");
+    rb.material.restitution = GetReal(obj, "material.restitution");
     rb.friction = rb.material.friction;
     rb.restitution = rb.material.restitution;
 
-    // --- Motion (hkpEntity.motion — inline struct, hkpMaxSizeMotion) ---
-    // The motion struct contains the full motion state including transform,
-    // swept transform, velocities, inertia, and deactivation data.
+    rb.damageMultiplier = GetReal(obj, "damageMultiplier");
+    rb.contactPointCallbackDelay = static_cast<uint16_t>(
+        Find(obj, "contactPointCallbackDelay") ? GetInt(obj, "contactPointCallbackDelay")
+                                               : GetInt(obj, "processContactCallbackDelay"));
+    rb.autoRemoveLevel = static_cast<int8_t>(GetInt(obj, "autoRemoveLevel"));
+    rb.numShapeKeysInContactPointProperties = static_cast<uint8_t>(
+        Find(obj, "numShapeKeysInContactPointProperties") ? GetInt(obj, "numShapeKeysInContactPointProperties")
+                                                          : GetInt(obj, "numUserDatasInContactPointProperties"));
+    rb.responseModifierFlags = static_cast<uint8_t>(GetInt(obj, "responseModifierFlags"));
+    rb.uid = static_cast<uint32_t>(GetInt(obj, "uid"));
 
-    int motionRef = GetObjectRef(obj, "motion");
-    if (motionRef > 0) {
-        const auto* motObj = ResolveObject(motionRef);
-        if (motObj) {
-            rb.motion.type = static_cast<MotionType>(GetIntField(*motObj, "type", 5));
-            rb.motion.deactivationIntegrateCounter = static_cast<uint8_t>(GetIntField(*motObj, "deactivationIntegrateCounter", 0));
+    auto& m = rb.motion;
+    m.type = static_cast<MotionType>(GetInt(obj, "motion.type"));
+    m.deactivationIntegrateCounter = static_cast<uint8_t>(GetInt(obj, "motion.deactivationIntegrateCounter"));
+    std::vector<int64_t> frames = GetInts(obj, "motion.deactivationNumInactiveFrames");
+    for (size_t i = 0; i < 2 && i < frames.size(); i++) m.deactivationNumInactiveFrames[i] = static_cast<uint16_t>(frames[i]);
 
-            // deactivationNumInactiveFrames (array of 2 u16)
-            auto* deactArr = GetArrayField(*motObj, "deactivationNumInactiveFrames");
-            if (deactArr && deactArr->size() >= 2) {
-                if (auto* v0 = std::get_if<int64_t>(&(*deactArr)[0].data))
-                    rb.motion.deactivationNumInactiveFrames[0] = static_cast<uint16_t>(*v0);
-                if (auto* v1 = std::get_if<int64_t>(&(*deactArr)[1].data))
-                    rb.motion.deactivationNumInactiveFrames[1] = static_cast<uint16_t>(*v1);
-            }
+    auto& ms = m.motionState;
+    ms.transform = GetTransform(obj, "motion.motionState.transform");
+    ms.centerOfMass0 = GetVec4(obj, "motion.motionState.sweptTransform.centerOfMass0");
+    ms.centerOfMass1 = GetVec4(obj, "motion.motionState.sweptTransform.centerOfMass1");
+    Vector4 r0 = GetVec4(obj, "motion.motionState.sweptTransform.rotation0");
+    Vector4 r1 = GetVec4(obj, "motion.motionState.sweptTransform.rotation1");
+    ms.rotation0 = {r0.x, r0.y, r0.z, r0.w};
+    ms.rotation1 = {r1.x, r1.y, r1.z, r1.w};
+    ms.centerOfMassLocal = GetVec4(obj, "motion.motionState.sweptTransform.centerOfMassLocal");
+    ms.deltaAngle = GetVec4(obj, "motion.motionState.deltaAngle");
+    ms.objectRadius = GetReal(obj, "motion.motionState.objectRadius");
+    ms.linearDamping = GetReal(obj, "motion.motionState.linearDamping");
+    ms.angularDamping = GetReal(obj, "motion.motionState.angularDamping");
+    // hkUFloat8 (a byte member) from 5.1; a float before.
+    auto velocity = [&](std::string_view path) {
+        const TaggedValue* v = Find(obj, path);
+        if (v && std::holds_alternative<int64_t>(v->data))
+            return lu::assets::havok::HkUFloat8ToReal(static_cast<uint8_t>(std::get<int64_t>(v->data)));
+        return GetReal(obj, path);
+    };
+    ms.maxLinearVelocity = velocity("motion.motionState.maxLinearVelocity");
+    ms.maxAngularVelocity = velocity("motion.motionState.maxAngularVelocity");
+    ms.deactivationClass = static_cast<uint8_t>(GetInt(obj, "motion.motionState.deactivationClass"));
+    rb.position = ms.transform.translation;
+    rb.rotation = ms.rotation1;
 
-            // motionState (hkMotionState — inline struct)
-            int msRef = GetObjectRef(*motObj, "motionState");
-            if (msRef > 0) {
-                const auto* msObj = ResolveObject(msRef);
-                if (msObj) {
-                    // Transform: hkTransform stored as 4 column vectors (col0, col1, col2, translation)
-                    // or as a single "transform" vec16 field
-                    auto tVec = GetVecField(*msObj, "transform");
-                    if (tVec.size() >= 16) {
-                        rb.motion.motionState.transform.col0 = {tVec[0], tVec[1], tVec[2], tVec[3]};
-                        rb.motion.motionState.transform.col1 = {tVec[4], tVec[5], tVec[6], tVec[7]};
-                        rb.motion.motionState.transform.col2 = {tVec[8], tVec[9], tVec[10], tVec[11]};
-                        rb.motion.motionState.transform.translation = {tVec[12], tVec[13], tVec[14], tVec[15]};
-                        rb.position = rb.motion.motionState.transform.translation;
-                    }
-
-                    // SweptTransform: 5 hkVector4 fields
-                    // In tagged format, sweptTransform is an inline struct
-                    int stRef = GetObjectRef(*msObj, "sweptTransform");
-                    if (stRef > 0) {
-                        const auto* stObj = ResolveObject(stRef);
-                        if (stObj) {
-                            auto com0 = GetVecField(*stObj, "centerOfMass0");
-                            auto com1 = GetVecField(*stObj, "centerOfMass1");
-                            auto rot0 = GetVecField(*stObj, "rotation0");
-                            auto rot1 = GetVecField(*stObj, "rotation1");
-                            auto comL = GetVecField(*stObj, "centerOfMassLocal");
-                            if (com0.size() >= 4) rb.motion.motionState.centerOfMass0 = {com0[0], com0[1], com0[2], com0[3]};
-                            if (com1.size() >= 4) rb.motion.motionState.centerOfMass1 = {com1[0], com1[1], com1[2], com1[3]};
-                            if (rot0.size() >= 4) rb.motion.motionState.rotation0 = {rot0[0], rot0[1], rot0[2], rot0[3]};
-                            if (rot1.size() >= 4) {
-                                rb.motion.motionState.rotation1 = {rot1[0], rot1[1], rot1[2], rot1[3]};
-                                rb.rotation = rb.motion.motionState.rotation1;
-                            }
-                            if (comL.size() >= 4) rb.motion.motionState.centerOfMassLocal = {comL[0], comL[1], comL[2], comL[3]};
-                        }
-                    }
-
-                    // MotionState scalar fields
-                    auto da = GetVecField(*msObj, "deltaAngle");
-                    if (da.size() >= 4) rb.motion.motionState.deltaAngle = {da[0], da[1], da[2], da[3]};
-                    rb.motion.motionState.objectRadius = GetFloatField(*msObj, "objectRadius", 0.0f);
-                    rb.motion.motionState.linearDamping = GetFloatField(*msObj, "linearDamping", 0.0f);
-                    rb.motion.motionState.angularDamping = GetFloatField(*msObj, "angularDamping", 0.0f);
-                    rb.motion.motionState.maxLinearVelocity = GetFloatField(*msObj, "maxLinearVelocity", 0.0f);
-                    rb.motion.motionState.maxAngularVelocity = GetFloatField(*msObj, "maxAngularVelocity", 0.0f);
-                    rb.motion.motionState.deactivationClass = static_cast<uint8_t>(GetIntField(*msObj, "deactivationClass", 0));
-                }
-            }
-
-            // Inertia and mass (vec4: .xyz = inverse inertia diagonal, .w = inverse mass)
-            auto iamInv = GetVecField(*motObj, "inertiaAndMassInv");
-            if (iamInv.size() >= 4) {
-                rb.motion.inertiaAndMassInv = {iamInv[0], iamInv[1], iamInv[2], iamInv[3]};
-                if (iamInv[3] != 0.0f) {
-                    rb.mass = 1.0f / iamInv[3];
-                }
-            }
-
-            // Velocities
-            auto lv = GetVecField(*motObj, "linearVelocity");
-            if (lv.size() >= 4) rb.motion.linearVelocity = {lv[0], lv[1], lv[2], lv[3]};
-            auto av = GetVecField(*motObj, "angularVelocity");
-            if (av.size() >= 4) rb.motion.angularVelocity = {av[0], av[1], av[2], av[3]};
-
-            // Deactivation reference positions
-            auto* drpArr = GetArrayField(*motObj, "deactivationRefPosition");
-            if (drpArr && drpArr->size() >= 2) {
-                for (int d = 0; d < 2 && d < static_cast<int>(drpArr->size()); d++) {
-                    if (auto* v = std::get_if<std::vector<float>>(&(*drpArr)[d].data)) {
-                        if (v->size() >= 4)
-                            rb.motion.deactivationRefPosition[d] = {(*v)[0], (*v)[1], (*v)[2], (*v)[3]};
-                    }
-                }
-            }
-
-            // Gravity factor
-            rb.motion.gravityFactor = GetFloatField(*motObj, "gravityFactor", 1.0f);
+    m.inertiaAndMassInv = GetVec4(obj, "motion.inertiaAndMassInv");
+    m.linearVelocity = GetVec4(obj, "motion.linearVelocity");
+    m.angularVelocity = GetVec4(obj, "motion.angularVelocity");
+    if (const auto* refPos = GetArray(obj, "motion.deactivationRefPosition")) {
+        for (size_t i = 0; i < 2 && i < refPos->size(); i++) {
+            if (auto* f = std::get_if<std::vector<float>>(&(*refPos)[i].data)) m.deactivationRefPosition[i] = ToVec4(*f);
         }
     }
-
-    // --- Collidable (hkpWorldObject.collidable — inline struct) ---
-    // Contains the shape reference and broadPhaseHandle with collision filter info.
-
-    int collidableRef = GetObjectRef(obj, "collidable");
-    if (collidableRef > 0) {
-        const auto* colObj = ResolveObject(collidableRef);
-        if (colObj) {
-            // hkpCdBody.shape is an object reference to a shape
-            int shapeRef = GetObjectRef(*colObj, "shape");
-            if (shapeRef > 0) {
-                const auto* shapeObj = ResolveObject(shapeRef);
-                if (shapeObj) {
-                    rb.shape = ConvertShape(*shapeObj);
-                }
-            }
-
-            // allowedPenetrationDepth from collidable
-            rb.allowedPenetrationDepth = GetFloatField(*colObj, "allowedPenetrationDepth", 0.0f);
-
-            // qualityType from collidable
-            rb.qualityType = static_cast<int8_t>(GetIntField(*colObj, "qualityType", 0));
-
-            // Collision filter info from broadPhaseHandle inline struct
-            int bphRef = GetObjectRef(*colObj, "broadPhaseHandle");
-            if (bphRef > 0) {
-                const auto* bphObj = ResolveObject(bphRef);
-                if (bphObj) {
-                    rb.collisionFilterInfo = static_cast<uint32_t>(GetIntField(*bphObj, "collisionFilterInfo", 0));
-                }
-            }
-
-            // Also try collisionFilterInfo directly on collidable (some tagged versions)
-            if (rb.collisionFilterInfo == 0) {
-                rb.collisionFilterInfo = static_cast<uint32_t>(GetIntField(*colObj, "collisionFilterInfo", 0));
-            }
-        }
+    if (m.inertiaAndMassInv.w != 0.0f) rb.mass = 1.0f / m.inertiaAndMassInv.w;
+    // A float, or (in one 6.5 file) an hkHalf struct: the top 16 bits of one.
+    if (const TaggedObject* half = GetObject(obj, "motion.gravityFactor")) {
+        uint32_t bits = static_cast<uint32_t>(static_cast<uint16_t>(GetInt(*half, "value"))) << 16;
+        std::memcpy(&m.gravityFactor, &bits, 4);
+    } else {
+        m.gravityFactor = GetReal(obj, "motion.gravityFactor");
     }
 
-    // Also try direct shape reference (some tagged format layouts)
-    if (rb.shape.type == ShapeType::Unknown) {
-        int directShape = GetObjectRef(obj, "shape");
-        if (directShape > 0) {
-            const auto* shapeObj = ResolveObject(directShape);
-            if (shapeObj) rb.shape = ConvertShape(*shapeObj);
-        }
-    }
-
-    // Fallback: if RB has no shape yet, search all collidable objects for shapes.
-    // This handles the case where tagged format serialization separates the
-    // collidable from the rigid body without explicit references between them.
-    if (rb.shape.type == ShapeType::Unknown) {
-        for (const auto& other : m_Objects) {
-            if (other.typeName == "hkpLinkedCollidable" || other.typeName == "hkpCollidable") {
-                int shapeRef = GetObjectRef(other, "shape");
-                if (shapeRef > 0) {
-                    const auto* shapeObj = ResolveObject(shapeRef);
-                    if (shapeObj && shapeObj->typeName.find("Shape") != std::string::npos) {
-                        rb.shape = ConvertShape(*shapeObj);
-                        if (rb.shape.type != ShapeType::Unknown) break;
-                    }
-                }
-            }
-        }
-    }
-
+    rb.name = GetString(obj, "name");
     return rb;
 }
 
-// --- Physics system / data conversion ---
-
 PhysicsSystemInfo HkxTaggedReader::ConvertPhysicsSystem(const TaggedObject& obj) {
     PhysicsSystemInfo sys;
-    sys.name = GetStringField(obj, "name");
-    sys.active = GetIntField(obj, "active", 1) != 0;
-
-    auto* rbArr = GetArrayField(obj, "rigidBodies");
-    if (rbArr) {
-        for (const auto& v : *rbArr) {
-            if (auto* ref = std::get_if<int>(&v.data)) {
-                const auto* o = ResolveObject(*ref);
-                if (o) sys.rigidBodies.push_back(ConvertRigidBody(*o));
-            }
-        }
-    }
+    auto ids = [&](std::string_view path, std::vector<uint32_t>& out) {
+        for (const TaggedObject* o : GetObjects(obj, path))
+            if (o) out.push_back(static_cast<uint32_t>(o->id));
+    };
+    ids("rigidBodies", sys.rigidBodyOffsets);
+    for (uint32_t id : sys.rigidBodyOffsets) sys.rigidBodies.push_back(ConvertRigidBody(*ResolveObject(static_cast<int>(id))));
+    ids("constraints", sys.constraintOffsets);
+    ids("actions", sys.actionOffsets);
+    ids("phantoms", sys.phantomOffsets);
+    sys.name = GetString(obj, "name");
+    sys.userData = static_cast<uint32_t>(GetInt(obj, "userData"));
+    sys.active = GetInt(obj, "active") != 0;
     return sys;
 }
 
 PhysicsDataInfo HkxTaggedReader::ConvertPhysicsData(const TaggedObject& obj) {
     PhysicsDataInfo data;
-    auto* sysArr = GetArrayField(obj, "systems");
-    if (sysArr) {
-        for (const auto& v : *sysArr) {
-            if (auto* ref = std::get_if<int>(&v.data)) {
-                const auto* o = ResolveObject(*ref);
-                if (o) data.systems.push_back(ConvertPhysicsSystem(*o));
-            }
-        }
+    if (const TaggedObject* wc = GetObject(obj, "worldCinfo")) data.worldCinfoOffset = static_cast<uint32_t>(wc->id);
+    for (const TaggedObject* s : GetObjects(obj, "systems")) {
+        if (!s) continue;
+        data.systemOffsets.push_back(static_cast<uint32_t>(s->id));
+        data.systems.push_back(ConvertPhysicsSystem(*s));
     }
     return data;
 }
 
-// --- Scene conversion ---
+RootLevelContainerInfo HkxTaggedReader::ConvertRootLevelContainer(const TaggedObject& obj) {
+    RootLevelContainerInfo rlc;
+    for (const TaggedObject* nv : GetObjects(obj, "namedVariants")) {
+        if (!nv) continue;
+        NamedVariant v;
+        v.name = GetString(*nv, "name");
+        v.className = GetString(*nv, "className");
+        if (const TaggedObject* o = GetObject(*nv, "variant")) v.objectOffset = static_cast<uint32_t>(o->id);
+        rlc.namedVariants.push_back(std::move(v));
+    }
+    return rlc;
+}
 
+// --- Scenes ---
+
+// Vertex positions and normals, as for a 7.0/7.1 packfile: `data` keeps each
+// component kind in its own array and desc.decls gives each usage's byte
+// offset and stride within it. In the tagged stream vectorData is a list of
+// hkVector4 (16 bytes each) and floatData a list of floats. The one 6.5 file
+// keeps a struct array in `vertexData` described by `vertexDesc`.
 SceneMesh HkxTaggedReader::ConvertMeshSection(const TaggedObject& meshSectionObj) {
     SceneMesh mesh;
+    const TaggedObject* vb = GetObject(meshSectionObj, "vertexBuffer");
+    if (!vb) return mesh;
 
-    // Get vertex buffer -> data struct -> vectorData / floatData
-    //
-    // hkxVertexBuffer layout (from Havok tagged binary):
-    //   data: hkxVertexBufferVertexData (inline struct)
-    //     vectorData: array of hkVector4 — positions and normals interleaved
-    //     floatData:  array of float     — UV coordinates and other per-vertex floats
-    //     numVerts:   int                — vertex count
-    //     vectorStride: int              — bytes per vertex in vectorData (e.g. 32 = 2 vec4s)
-    //     floatStride:  int              — floats per vertex in floatData (e.g. 8)
-    //
-    // vectorData stores N * (vectorStride/16) vec4 entries. With vectorStride=32
-    // that's 2 vec4s per vertex: [position, normal, position, normal, ...].
-    // Positions have w=1.0, normals have w=0.0 (but we use stride, not w, to index).
-    //
-    // floatData stores per-vertex scalar data (UVs etc), NOT positions.
-    int vbRef = GetObjectRef(meshSectionObj, "vertexBuffer");
-    if (vbRef > 0) {
-        const auto* vbObj = ResolveObject(vbRef);
-        if (vbObj) {
-            const TaggedObject* dataObj = nullptr;
+    if (const TaggedObject* data = GetObject(*vb, "data")) {
+        std::vector<Vector4> vec;
+        if (const auto* arr = GetArray(*data, "vectorData")) {
+            for (const auto& v : *arr)
+                if (auto* f = std::get_if<std::vector<float>>(&v.data)) vec.push_back(ToVec4(*f));
+        }
+        std::vector<float> flt;
+        if (const auto* arr = GetArray(*data, "floatData")) {
+            for (const auto& v : *arr)
+                if (auto* d = std::get_if<double>(&v.data)) flt.push_back(static_cast<float>(*d));
+        }
+        uint32_t numVerts = static_cast<uint32_t>(GetInt(*data, "numVerts"));
+        uint32_t vecStride = static_cast<uint32_t>(GetInt(*data, "vectorStride"));
+        int64_t posOff = -1, nrmOff = -1;
+        uint32_t posStride = 0, nrmStride = 0;
+        bool posInVec = true, nrmInVec = true;
+        for (const TaggedObject* d : GetObjects(*vb, "desc.decls")) {
+            if (!d) continue;
+            int64_t usage = GetInt(*d, "usage");
+            int64_t type = GetInt(*d, "type");
+            int64_t off = GetInt(*d, "byteOffset");
+            uint32_t stride = static_cast<uint32_t>(GetInt(*d, "byteStride"));
+            bool inVec = type == 6 || type == 7; // HKX_DT_FLOAT3 / FLOAT4 live in vectorData
+            if (usage == 1 && posOff < 0) { posOff = off; posStride = stride; posInVec = inVec; }
+            if (usage == 4 && nrmOff < 0) { nrmOff = off; nrmStride = stride; nrmInVec = inVec; }
+        }
+        if (posOff < 0) { posOff = 0; posStride = vecStride ? vecStride : 16; }
+        if (!posStride) posStride = vecStride ? vecStride : 16;
+        if (!nrmStride) nrmStride = vecStride ? vecStride : 16;
+        auto at = [&](bool inVec, uint64_t byte, Vector4& out) {
+            if (inVec) {
+                if (byte % 16 || byte / 16 >= vec.size()) return false;
+                out = vec[byte / 16];
+                return true;
+            }
+            if (byte % 4 || byte / 4 + 4 > flt.size()) return false;
+            out = {flt[byte / 4], flt[byte / 4 + 1], flt[byte / 4 + 2], flt[byte / 4 + 3]};
+            return true;
+        };
+        for (uint32_t v = 0; v < numVerts; v++) {
+            Vector4 p;
+            if (!at(posInVec, static_cast<uint64_t>(v) * posStride + posOff, p)) break;
+            mesh.vertices.push_back(p);
+        }
+        if (nrmOff >= 0) {
+            for (uint32_t v = 0; v < numVerts; v++) {
+                Vector4 n;
+                if (!at(nrmInVec, static_cast<uint64_t>(v) * nrmStride + nrmOff, n)) break;
+                mesh.normals.push_back(n);
+            }
+        }
+    } else if (const auto* vd = GetArray(*vb, "vertexData")) {
+        // Elements are structs (e.g. hkxVertexP4N4T4) with position/normal members.
+        for (const auto& e : *vd) {
+            auto* ref = std::get_if<int>(&e.data);
+            const TaggedObject* vert = ref ? ResolveObject(*ref) : nullptr;
+            if (!vert) continue;
+            mesh.vertices.push_back(GetVec4(*vert, "position"));
+            if (Find(*vert, "normal")) mesh.normals.push_back(GetVec4(*vert, "normal"));
+        }
+    }
+    if (mesh.vertices.empty()) return mesh;
 
-            // hkxVertexBuffer.data is an inline struct (stored as object ref in tagged format)
-            int dataRef = GetObjectRef(*vbObj, "data");
-            if (dataRef > 0) dataObj = ResolveObject(dataRef);
-
-            // Fallback: fields may be directly on the vertex buffer object
-            if (!dataObj) dataObj = vbObj;
-
-            auto* vecData = GetArrayField(*dataObj, "vectorData");
-            auto* vecBytes = GetField<std::vector<uint8_t>>(*dataObj, "vectorData");
-
-            int numVerts = static_cast<int>(GetIntField(*dataObj, "numVerts", 0));
-            if (numVerts == 0) numVerts = static_cast<int>(GetIntField(*dataObj, "numVertices", 0));
-            int vecStride = static_cast<int>(GetIntField(*dataObj, "vectorStride", 0));
-
-            // vectorData is the primary source for positions and normals.
-            // Each vertex occupies (vectorStride / 16) vec4 entries. The first
-            // vec4 of each vertex is the position; the second (if present) is the normal.
-            if (vecData && !vecData->empty()) {
-                // vec4s per vertex: vectorStride is in bytes, each vec4 is 16 bytes
-                int vecsPerVertex = (vecStride > 0) ? (vecStride / 16) : 1;
-                if (vecsPerVertex < 1) vecsPerVertex = 1;
-
-                if (numVerts == 0 && vecsPerVertex > 0) {
-                    numVerts = static_cast<int>(vecData->size()) / vecsPerVertex;
-                }
-
-                for (int i = 0; i < numVerts; i++) {
-                    size_t posIdx = static_cast<size_t>(i) * vecsPerVertex;
-                    if (posIdx >= vecData->size()) break;
-                    auto* posVec = std::get_if<std::vector<float>>(&(*vecData)[posIdx].data);
-                    if (posVec && posVec->size() >= 3) {
-                        mesh.vertices.push_back({(*posVec)[0], (*posVec)[1], (*posVec)[2], 0});
-                    }
-
-                    // Extract normals from the second vec4 per vertex (if stride allows)
-                    if (vecsPerVertex >= 2) {
-                        size_t nrmIdx = posIdx + 1;
-                        if (nrmIdx < vecData->size()) {
-                            auto* nrmVec = std::get_if<std::vector<float>>(&(*vecData)[nrmIdx].data);
-                            if (nrmVec && nrmVec->size() >= 3) {
-                                mesh.normals.push_back({(*nrmVec)[0], (*nrmVec)[1], (*nrmVec)[2], 0});
-                            }
-                        }
-                    }
-                }
-            } else if (vecBytes && !vecBytes->empty()) {
-                // Raw byte array of vec4 data (less common path)
-                int bytesPerVertex = (vecStride > 0) ? vecStride : 16;
-                if (numVerts == 0 && bytesPerVertex > 0)
-                    numVerts = static_cast<int>(vecBytes->size()) / bytesPerVertex;
-                for (int i = 0; i < numVerts; i++) {
-                    size_t off = static_cast<size_t>(i) * bytesPerVertex;
-                    if (off + 12 > vecBytes->size()) break;
-                    float x, y, z;
-                    std::memcpy(&x, vecBytes->data() + off, 4);
-                    std::memcpy(&y, vecBytes->data() + off + 4, 4);
-                    std::memcpy(&z, vecBytes->data() + off + 8, 4);
-                    mesh.vertices.push_back({x, y, z, 0});
-                }
+    for (const TaggedObject* ib : GetObjects(meshSectionObj, "indexBuffers")) {
+        if (!ib) continue;
+        int64_t indexType = GetInt(*ib, "indexType");
+        uint32_t vertexBase = static_cast<uint32_t>(GetInt(*ib, "vertexBaseOffset"));
+        std::vector<uint32_t> indices;
+        std::vector<int64_t> i16 = GetInts(*ib, "indices16");
+        std::vector<int64_t> i32 = GetInts(*ib, "indices32");
+        if (!i16.empty()) {
+            for (int64_t i : i16) indices.push_back(static_cast<uint32_t>(i) & 0xFFFF);
+        } else if (!i32.empty()) {
+            for (int64_t i : i32) indices.push_back(static_cast<uint32_t>(i));
+        } else {
+            uint32_t len = static_cast<uint32_t>(GetInt(*ib, "length"));
+            for (uint32_t j = 0; j < len; j++) indices.push_back(vertexBase + j);
+        }
+        // hkxIndexBuffer::IndexType: 1 = INDEX_TYPE_TRI_LIST, 2 = INDEX_TYPE_TRI_STRIP
+        if (indexType == 1) {
+            for (size_t j = 0; j + 2 < indices.size(); j += 3) mesh.triangles.push_back({indices[j], indices[j + 1], indices[j + 2]});
+        } else if (indexType == 2) {
+            for (size_t j = 0; j + 2 < indices.size(); j++) {
+                uint32_t a = indices[j], b = indices[j + 1], c = indices[j + 2];
+                if (a == b || b == c || a == c) continue;
+                if (j % 2 == 0) mesh.triangles.push_back({a, b, c}); else mesh.triangles.push_back({b, a, c});
             }
         }
     }
-
-    // Get index buffers
-    auto* ibArr = GetArrayField(meshSectionObj, "indexBuffers");
-    if (ibArr) {
-        for (const auto& ibVal : *ibArr) {
-            if (auto* ref = std::get_if<int>(&ibVal.data)) {
-                const auto* ibObj = ResolveObject(*ref);
-                if (!ibObj) continue;
-
-                // Try indices16 first, then indices32
-                auto* idx16 = GetArrayField(*ibObj, "indices16");
-                auto* idx32 = GetArrayField(*ibObj, "indices32");
-
-                if (idx16 && idx16->size() >= 3) {
-                    for (size_t i = 0; i + 2 < idx16->size(); i += 3) {
-                        uint32_t a = 0, b = 0, c = 0;
-                        if (auto* v = std::get_if<int64_t>(&(*idx16)[i].data)) a = static_cast<uint32_t>(*v);
-                        if (auto* v = std::get_if<int64_t>(&(*idx16)[i+1].data)) b = static_cast<uint32_t>(*v);
-                        if (auto* v = std::get_if<int64_t>(&(*idx16)[i+2].data)) c = static_cast<uint32_t>(*v);
-                        mesh.triangles.push_back({a, b, c});
-                    }
-                } else if (idx32 && idx32->size() >= 3) {
-                    for (size_t i = 0; i + 2 < idx32->size(); i += 3) {
-                        uint32_t a = 0, b = 0, c = 0;
-                        if (auto* v = std::get_if<int64_t>(&(*idx32)[i].data)) a = static_cast<uint32_t>(*v);
-                        if (auto* v = std::get_if<int64_t>(&(*idx32)[i+1].data)) b = static_cast<uint32_t>(*v);
-                        if (auto* v = std::get_if<int64_t>(&(*idx32)[i+2].data)) c = static_cast<uint32_t>(*v);
-                        mesh.triangles.push_back({a, b, c});
-                    }
-                }
-            }
-        }
-    }
-
     return mesh;
 }
 
-SceneNode HkxTaggedReader::ConvertNode(const TaggedObject& nodeObj, SceneInfo& scene) {
+SceneNode HkxTaggedReader::ConvertNode(const TaggedObject& nodeObj, SceneInfo& scene, int depth) {
     SceneNode node;
-    node.name = GetStringField(nodeObj, "name");
-
-    // Check if this node has a mesh (object ref)
-    int meshRef = GetObjectRef(nodeObj, "object");
-    if (meshRef > 0) {
-        const auto* meshObj = ResolveObject(meshRef);
-        if (meshObj && meshObj->typeName == "hkxMesh") {
-            // Extract mesh sections
-            auto* sections = GetArrayField(*meshObj, "sections");
-            if (sections) {
-                for (const auto& secVal : *sections) {
-                    if (auto* ref = std::get_if<int>(&secVal.data)) {
-                        const auto* secObj = ResolveObject(*ref);
-                        if (secObj) {
-                            SceneMesh m = ConvertMeshSection(*secObj);
-                            if (!m.vertices.empty()) {
-                                node.meshIndex = static_cast<int>(scene.meshes.size());
-                                scene.meshes.push_back(std::move(m));
-                            }
-                        }
-                    }
-                }
+    if (depth > 256) return node;
+    node.name = GetString(nodeObj, "name");
+    if (const auto* kf = GetArray(nodeObj, "keyFrames"); kf && !kf->empty()) {
+        if (auto* f = std::get_if<std::vector<float>>(&kf->front().data); f && f->size() >= 16) {
+            node.transform.col0 = {(*f)[0], (*f)[1], (*f)[2], (*f)[3]};
+            node.transform.col1 = {(*f)[4], (*f)[5], (*f)[6], (*f)[7]};
+            node.transform.col2 = {(*f)[8], (*f)[9], (*f)[10], (*f)[11]};
+            node.transform.translation = {(*f)[12], (*f)[13], (*f)[14], (*f)[15]};
+        }
+    }
+    if (const TaggedObject* meshObj = GetObject(nodeObj, "object"); meshObj && meshObj->typeName == "hkxMesh") {
+        for (const TaggedObject* sec : GetObjects(*meshObj, "sections")) {
+            if (!sec) continue;
+            SceneMesh m = ConvertMeshSection(*sec);
+            if (!m.vertices.empty()) {
+                node.meshIndex = static_cast<int>(scene.meshes.size());
+                scene.meshes.push_back(std::move(m));
             }
         }
     }
-
-    // Process children
-    auto* children = GetArrayField(nodeObj, "children");
-    if (children) {
-        for (const auto& childVal : *children) {
-            if (auto* ref = std::get_if<int>(&childVal.data)) {
-                const auto* childObj = ResolveObject(*ref);
-                if (childObj && childObj->typeName == "hkxNode") {
-                    int childIdx = static_cast<int>(scene.nodes.size());
-                    scene.nodes.push_back({}); // placeholder
-                    scene.nodes[childIdx] = ConvertNode(*childObj, scene);
-                    node.childIndices.push_back(childIdx);
-                }
-            }
-        }
+    for (const TaggedObject* child : GetObjects(nodeObj, "children")) {
+        if (!child) continue;
+        int idx = static_cast<int>(scene.nodes.size());
+        scene.nodes.push_back({});
+        SceneNode n = ConvertNode(*child, scene, depth + 1);
+        scene.nodes[idx] = std::move(n);
+        node.childIndices.push_back(idx);
     }
-
     return node;
 }
 
-void HkxTaggedReader::ConvertScenes(ParseResult& result) {
-    for (const auto& obj : m_Objects) {
-        if (obj.typeName != "hkxScene") continue;
-
-        SceneInfo scene;
-        scene.modeller = GetStringField(obj, "modeller");
-
-        // Get root node
-        int rootRef = GetObjectRef(obj, "rootNode");
-        if (rootRef > 0) {
-            const auto* rootObj = ResolveObject(rootRef);
-            if (rootObj && rootObj->typeName == "hkxNode") {
-                scene.rootNodeIndex = static_cast<int>(scene.nodes.size());
-                scene.nodes.push_back({});
-                scene.nodes[scene.rootNodeIndex] = ConvertNode(*rootObj, scene);
-            }
-        }
-
-        // Fallback: if the node tree did not produce any meshes (e.g. the
-        // hkxScene has no rootNode or nodes lack object references), extract
-        // meshes directly from all hkxMeshSection objects in the file.
-        if (scene.meshes.empty()) {
-            for (const auto& meshObj : m_Objects) {
-                if (meshObj.typeName != "hkxMeshSection") continue;
-                SceneMesh m = ConvertMeshSection(meshObj);
-                if (!m.vertices.empty() && !m.triangles.empty()) {
-                    scene.meshes.push_back(std::move(m));
-                }
-            }
-        }
-
-        if (!scene.meshes.empty() || !scene.nodes.empty()) {
-            result.scenes.push_back(std::move(scene));
-        }
+SceneInfo HkxTaggedReader::ConvertScene(const TaggedObject& obj) {
+    SceneInfo scene;
+    scene.modeller = GetString(obj, "modeller");
+    if (const TaggedObject* root = GetObject(obj, "rootNode")) {
+        scene.rootNodeIndex = static_cast<int>(scene.nodes.size());
+        scene.nodes.push_back({});
+        SceneNode n = ConvertNode(*root, scene, 0);
+        scene.nodes[scene.rootNodeIndex] = std::move(n);
     }
+    return scene;
 }
 
-// --- Main conversion entry point ---
+// --- Entry point ---
 
 void HkxTaggedReader::ConvertToParseResult(ParseResult& result) {
-    result.havokVersion = "(tagged binary format)";
+    result.havokVersion = m_Registry ? m_Registry->contents_version : "(tagged binary format)";
 
-    // Track which rigid body IDs came from hkpPhysicsSystem to avoid duplicates
-    std::vector<int> systemRbIds;
-
-    // Process shapes first so they're available for rigid body reconstruction
     for (const auto& obj : m_Objects) {
-        if (obj.typeName.find("Shape") != std::string::npos && obj.typeName.find("hkp") == 0) {
-            ShapeInfo s = ConvertShape(obj);
-            if (s.type != ShapeType::Unknown)
-                result.shapes.push_back(std::move(s));
-        }
         result.objectsByClass[obj.typeName].push_back(static_cast<uint32_t>(obj.id));
     }
-
     for (const auto& obj : m_Objects) {
-        if (obj.typeName == "hkpPhysicsData") {
-            result.physicsData.push_back(ConvertPhysicsData(obj));
-        } else if (obj.typeName == "hkpPhysicsSystem") {
-            auto sys = ConvertPhysicsSystem(obj);
-            auto* rbArr = GetArrayField(obj, "rigidBodies");
-            if (rbArr) {
-                for (const auto& v : *rbArr) {
-                    if (auto* ref = std::get_if<int>(&v.data))
-                        systemRbIds.push_back(*ref);
-                }
-            }
-            result.physicsSystems.push_back(std::move(sys));
-        } else if (obj.typeName == "hkpRigidBody" || obj.typeName == "hkpEntity") {
-            auto rb = ConvertRigidBody(obj);
-
-            // Validate: if the motion type is out of range (0-7), the rigid body
-            // was parsed from a desynced stream position. In this case, reconstruct
-            // the rigid body from individually-found correct physics objects.
-            // If the normal conversion failed to find a shape, use the
-            // first shape from result.shapes (already populated from the
-            // shapes pass above).
-            if (rb.shape.type == ShapeType::Unknown && !result.shapes.empty()) {
-                rb.shape = result.shapes[0];
-            }
-
-            if (static_cast<int>(rb.motion.type) > 7) {
-                RigidBodyInfo fixedRb;
-
-                // Find the best motion object: look for hkpFixedRigidMotion or
-                // any hkpMotion-derived object with a valid type field.
-                for (const auto& other : m_Objects) {
-                    if (other.typeName.find("Motion") == std::string::npos) continue;
-                    if (other.typeName.find("hkp") != 0 && other.typeName.find("hk") != 0) continue;
-                    auto typeIt = other.fields.find("type");
-                    if (typeIt == other.fields.end()) continue;
-                    auto* tv = std::get_if<int64_t>(&typeIt->second.data);
-                    if (!tv || *tv < 0 || *tv > 7) continue;
-
-                    // Valid motion found. Extract data.
-                    fixedRb.motion.type = static_cast<MotionType>(*tv);
-                    fixedRb.motion.deactivationIntegrateCounter = static_cast<uint8_t>(GetIntField(other, "deactivationIntegrateCounter", 0));
-                    fixedRb.motion.gravityFactor = GetFloatField(other, "gravityFactor", 1.0f);
-
-                    auto iamInv = GetVecField(other, "inertiaAndMassInv");
-                    if (iamInv.size() >= 4) {
-                        fixedRb.motion.inertiaAndMassInv = {iamInv[0], iamInv[1], iamInv[2], iamInv[3]};
-                        if (iamInv[3] != 0.0f) fixedRb.mass = 1.0f / iamInv[3];
-                    }
-                    auto lv = GetVecField(other, "linearVelocity");
-                    if (lv.size() >= 4) fixedRb.motion.linearVelocity = {lv[0], lv[1], lv[2], lv[3]};
-                    auto av = GetVecField(other, "angularVelocity");
-                    if (av.size() >= 4) fixedRb.motion.angularVelocity = {av[0], av[1], av[2], av[3]};
-
-                    // Motion state
-                    int msRef = GetObjectRef(other, "motionState");
-                    if (msRef > 0) {
-                        const auto* msObj = ResolveObject(msRef);
-                        if (msObj) {
-                            auto tVec = GetVecField(*msObj, "transform");
-                            if (tVec.size() >= 16) {
-                                fixedRb.motion.motionState.transform.col0 = {tVec[0], tVec[1], tVec[2], tVec[3]};
-                                fixedRb.motion.motionState.transform.col1 = {tVec[4], tVec[5], tVec[6], tVec[7]};
-                                fixedRb.motion.motionState.transform.col2 = {tVec[8], tVec[9], tVec[10], tVec[11]};
-                                fixedRb.motion.motionState.transform.translation = {tVec[12], tVec[13], tVec[14], tVec[15]};
-                                fixedRb.position = fixedRb.motion.motionState.transform.translation;
-                            }
-                        }
-                    }
-                    break;
-                }
-
-                // Find the best material: look for hkpMaterial with valid friction
-                for (const auto& other : m_Objects) {
-                    if (other.typeName != "hkpMaterial") continue;
-                    auto fricIt = other.fields.find("friction");
-                    if (fricIt == other.fields.end()) continue;
-                    fixedRb.material.friction = GetFloatField(other, "friction", 0.5f);
-                    fixedRb.material.restitution = GetFloatField(other, "restitution", 0.4f);
-                    fixedRb.material.responseType = static_cast<int8_t>(GetIntField(other, "responseType", 0));
-                    fixedRb.friction = fixedRb.material.friction;
-                    fixedRb.restitution = fixedRb.material.restitution;
-                    break;
-                }
-
-                // Find the best collision filter info from hkpTypedBroadPhaseHandle
-                for (const auto& other : m_Objects) {
-                    if (other.typeName != "hkpTypedBroadPhaseHandle") continue;
-                    fixedRb.collisionFilterInfo = static_cast<uint32_t>(GetIntField(other, "collisionFilterInfo", 0));
-                    break;
-                }
-
-                // Use shapes already extracted in the first pass.
-                // Pick the first valid shape from result.shapes.
-                if (!result.shapes.empty()) {
-                    fixedRb.shape = result.shapes[0];
-                }
-
-                result.rigidBodies.push_back(std::move(fixedRb));
-            } else {
-                result.rigidBodies.push_back(std::move(rb));
-            }
-        }
-
+        if (ClassifyTaggedShape(obj.typeName) == ShapeType::Unknown) continue;
+        ShapeInfo s = ConvertShape(obj);
+        if (s.type != ShapeType::Unknown) result.shapes.push_back(std::move(s));
     }
-
-    // Also populate rigidBodies in physicsSystems from the reconstructed data
-    for (auto& sys : result.physicsSystems) {
-        if (sys.rigidBodies.empty() && !result.rigidBodies.empty()) {
-            sys.rigidBodies = result.rigidBodies;
-        }
+    for (const auto& obj : m_Objects) {
+        if (obj.typeName == "hkpRigidBody") result.rigidBodies.push_back(ConvertRigidBody(obj));
+        else if (obj.typeName == "hkpPhysicsSystem") result.physicsSystems.push_back(ConvertPhysicsSystem(obj));
+        else if (obj.typeName == "hkpPhysicsData") result.physicsData.push_back(ConvertPhysicsData(obj));
+        else if (obj.typeName == "hkRootLevelContainer") result.rootContainers.push_back(ConvertRootLevelContainer(obj));
     }
-
-    // Extract scene data
-    ConvertScenes(result);
+    for (const auto& obj : m_Objects) {
+        if (obj.typeName != "hkxScene") continue;
+        SceneInfo scene = ConvertScene(obj);
+        if (!scene.meshes.empty() || !scene.nodes.empty()) result.scenes.push_back(std::move(scene));
+    }
+    if (result.scenes.empty()) {
+        SceneInfo scene;
+        for (const auto& obj : m_Objects) {
+            if (obj.typeName != "hkxMeshSection") continue;
+            SceneMesh mesh = ConvertMeshSection(obj);
+            if (!mesh.vertices.empty()) scene.meshes.push_back(std::move(mesh));
+        }
+        if (!scene.meshes.empty()) result.scenes.push_back(std::move(scene));
+    }
 
     for (const auto& type : m_Types) {
-        if (!type.name.empty()) {
-            ClassEntry e; e.name = type.name; e.signature = 0;
-            result.classEntries.push_back(e);
+        ClassEntry e;
+        e.name = type.name;
+        e.signature = 0;
+        if (m_Registry) {
+            if (const auto* cls = m_Registry->Find(type.name)) e.signature = cls->signature;
         }
+        result.classEntries.push_back(e);
     }
 }
 

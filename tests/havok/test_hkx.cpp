@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "havok/reader/hkx_reader.h"
+#include "havok/reader/hkx_tagged_reader.h"
 #include "havok/types/hkx_types.h"
 
 #include <cstring>
@@ -902,15 +903,7 @@ TEST(HKX, TaggedRigidBodyExtracted) {
 
     // --- Now create objects ---
 
-    // First, create the hkpBoxShape (remembered index 0)
-    // Type 3: flattened members: [0]userData, [1]type, [2]radius, [3]halfExtents
-    // Use tag 4 (remembered) so it can be referenced later by the collidable.
-    tb.beginRememberedObject(3);
-    tb.writeBitmap(4, {2, 3}); // radius + halfExtents
-    tb.writeFloat(0.05f);
-    tb.writeVec4(1.0f, 2.0f, 3.0f, 0.0f);
-
-    // Now create the hkpRigidBody (type 13)
+    // The hkpRigidBody (type 13) is the file's root object.
     // Flattened members from parent chain:
     //   From hkpWorldObject (type 11): [0]name, [1]collidable, [2]userData
     //   From hkpEntity (type 12): [3]material, [4]damageMultiplier, [5]motion
@@ -928,8 +921,12 @@ TEST(HKX, TaggedRigidBodyExtracted) {
     // hkpLinkedCollidable flattened: [0]shape, [1]broadPhaseHandle — 2 members
     tb.writeBitmap(2, {0, 1}); // both shape and broadPhaseHandle present
 
-    // shape field (TB_Object): backref to remembered index 0 (hkpBoxShape)
-    tb.writeObjectRef(0);
+    // shape field (TB_Object): the hkpBoxShape, inline (type 3:
+    // [0]userData, [1]type, [2]radius, [3]halfExtents)
+    tb.beginObject(3);
+    tb.writeBitmap(4, {2, 3}); // radius + halfExtents
+    tb.writeFloat(0.05f);
+    tb.writeVec4(1.0f, 2.0f, 3.0f, 0.0f);
 
     // broadPhaseHandle field (TB_Struct = hkpBroadPhaseHandle, type 9)
     tb.beginInlineStruct(9);
@@ -1052,34 +1049,22 @@ TEST(HKX, TaggedPhysicsDataChain) {
         {"systems", 8 | 16, 0, "hkpPhysicsSystem"}, // TB_Object|TB_ArrayFlag
     });
 
-    // Create a sphere shape (not referenced, tag 3 is fine)
-    // Type 3 (hkpSphereShape): flattened [0]userData, [1]type, [2]radius
-    tb.beginObject(3);
-    tb.writeBitmap(3, {2});
-    tb.writeFloat(0.5f);
-
-    // Create a rigid body (remembered index 0 — referenced by physics system)
-    // Type 6 (hkpRigidBody): flattened [0]name from hkpWorldObject
-    tb.beginRememberedObject(6);
-    tb.writeBitmap(1, {0});
-    tb.writeString("RB1");
-
-    // Create a physics system (remembered index 1 — referenced by physics data)
-    // Type 7: [0]name, [1]rigidBodies, [2]active — 3 members
-    tb.beginRememberedObject(7);
-    tb.writeBitmap(3, {0, 1, 2});
-    tb.writeString("PhysSys1");      // name
-    // rigidBodies array: length=1, then 1 object ref
-    tb.writeVarInt(1);               // array length
-    tb.writeObjectRef(0);            // backref to remembered index 0 (RB)
-    tb.writeVarInt(1);               // active = 1
-
-    // Create physics data
+    // The root object is the physics data; the system and the rigid body
+    // are inline objects in it (a tagged file is one object tree).
     // Type 8: [0]systems — 1 member
     tb.beginObject(8);
     tb.writeBitmap(1, {0});
-    tb.writeVarInt(1);               // array length
-    tb.writeObjectRef(1);            // backref to remembered index 1 (physics system)
+    tb.writeVarInt(1);               // systems: 1 item
+    // Physics system, remembered (index 0). Type 7: [0]name, [1]rigidBodies, [2]active
+    tb.beginRememberedObject(7);
+    tb.writeBitmap(3, {0, 1, 2});
+    tb.writeString("PhysSys1");      // name
+    tb.writeVarInt(1);               // rigidBodies: 1 item
+    // Rigid body (type 6): [0]name from hkpWorldObject
+    tb.beginObject(6);
+    tb.writeBitmap(1, {0});
+    tb.writeString("RB1");
+    tb.writeVarInt(1);               // active = 1
 
     auto data = tb.finish();
     HkxFile hkx;
@@ -1098,16 +1083,10 @@ TEST(HKX, TaggedPhysicsDataChain) {
     ASSERT_GE(r.physicsSystems.size(), 1u);
     EXPECT_EQ(r.physicsSystems[0].name, "PhysSys1");
 
-    // Shapes
-    ASSERT_GE(r.shapes.size(), 1u);
-    EXPECT_EQ(r.shapes[0].type, ShapeType::Sphere);
-    EXPECT_NEAR(r.shapes[0].radius, 0.5f, 1e-5f);
-
     // objectsByClass should have all types
     EXPECT_GE(r.objectsByClass.count("hkpPhysicsData"), 1u);
     EXPECT_GE(r.objectsByClass.count("hkpPhysicsSystem"), 1u);
     EXPECT_GE(r.objectsByClass.count("hkpRigidBody"), 1u);
-    EXPECT_GE(r.objectsByClass.count("hkpSphereShape"), 1u);
 }
 
 // Verify capsule shape extraction from tagged format
@@ -1140,6 +1119,152 @@ TEST(HKX, TaggedCapsuleShapeExtracted) {
     EXPECT_NEAR(s.radius, 0.25f, 1e-5f);
     EXPECT_NEAR(s.vertexA.y, -1.0f, 1e-5f);
     EXPECT_NEAR(s.vertexB.y,  1.0f, 1e-5f);
+}
+
+// The encodings the client's reader uses (hkBinaryTagfileReader): vec4
+// tuples and arrays start with a component count, struct arrays are stored
+// member by member, an untyped struct array names its class, tag 5 points
+// back at tag-4 objects. Everything below must land in the right fields and
+// the stream must be used up exactly.
+TEST(HKX, TaggedClientEncodings) {
+    TaggedBuilder tb;
+    tb.fileInfo(0);
+    // 1: hkpShape, 2: hkpConvexShape, 3: hkpBoxShape
+    tb.typeDef("hkpShape", 0, {{"userData", 2}, {"type", 0}});
+    tb.typeDef("hkpConvexShape", 1, {{"radius", 3}});
+    tb.typeDef("hkpBoxShape", 2, {{"halfExtents", 4}});
+    // 4: hkpListShapeChildInfo {shape object, collisionFilterInfo int}
+    tb.typeDef("hkpListShapeChildInfo", 0, {{"shape", 8, 0, "hkpShape"}, {"collisionFilterInfo", 2}});
+    // 5: hkpListShape: childInfo struct array, aabbCenter vec4,
+    //    enabledChildren int tuple, refs vec4 tuple (stands in for any vec4 tuple)
+    tb.typeDef("hkpListShape", 1, {
+        {"childInfo", 9 | 16, 0, "hkpListShapeChildInfo"},
+        {"aabbCenter", 4},
+        {"enabledChildren", 2 | 32, 2},
+        {"refs", 4 | 32, 2},
+        {"untyped", 9 | 16, 0, ""},
+    });
+
+    // Root: the list shape. Members: [0]userData [1]type [2]childInfo
+    // [3]aabbCenter [4]enabledChildren [5]refs [6]untyped
+    tb.beginObject(5);
+    tb.writeBitmap(7, {2, 3, 4, 5, 6});
+    // childInfo: 2 elements, bitfield for {shape, collisionFilterInfo}, then
+    // both shapes, then both filter infos.
+    tb.writeVarInt(2);
+    tb.writeBitmap(2, {0, 1});
+    tb.beginRememberedObject(3);            // remembered index 0
+    tb.writeBitmap(4, {2, 3});
+    tb.writeFloat(0.05f);
+    tb.writeVec4(1, 2, 3, 0);
+    tb.writeObjectRef(0);                   // the same box again
+    tb.writeVarInt(7);
+    tb.writeVarInt(-8);
+    // aabbCenter: a single vec4 is 4 floats
+    tb.writeVec4(9, 10, 11, 12);
+    // enabledChildren: 2 ints, no count
+    tb.writeVarInt(3); tb.writeVarInt(0);
+    // refs: component count 3, then 2 x 3 floats
+    tb.writeVarInt(3);
+    tb.writeFloat(1); tb.writeFloat(2); tb.writeFloat(3);
+    tb.writeFloat(4); tb.writeFloat(5); tb.writeFloat(6);
+    // untyped: count, class index (4), then a struct array of it
+    tb.writeVarInt(1);
+    tb.writeVarInt(4);
+    tb.writeBitmap(2, {1});
+    tb.writeVarInt(99);
+    const size_t rootEnd = tb.buf.size();
+
+    auto data = tb.finish();
+    Hkx::HkxTaggedReader reader;
+    Hkx::ParseResult r;
+    ASSERT_TRUE(reader.Parse(data.data(), data.size(), r)) << r.error;
+    EXPECT_EQ(reader.ConsumedBytes(), rootEnd);
+
+    ASSERT_EQ(r.objectsByClass["hkpListShape"].size(), 1u);
+    const Hkx::ShapeInfo* list = nullptr;
+    for (const auto& s : r.shapes) if (s.type == ShapeType::List) list = &s;
+    ASSERT_NE(list, nullptr);
+    ASSERT_EQ(list->children.size(), 2u);
+    EXPECT_EQ(list->children[0].type, ShapeType::Box);
+    EXPECT_EQ(list->children[1].dataOffset, list->children[0].dataOffset); // same object
+    EXPECT_FLOAT_EQ(list->children[1].halfExtents.z, 3.0f);
+    ASSERT_EQ(list->childCollisionFilterInfos.size(), 2u);
+    EXPECT_EQ(list->childCollisionFilterInfos[0], 7u);
+    EXPECT_EQ(list->childCollisionFilterInfos[1], static_cast<uint32_t>(-8));
+    EXPECT_FLOAT_EQ(list->listAabbCenter.w, 12.0f);
+
+    const auto& objs = reader.Objects();
+    const Hkx::TaggedObject* root = nullptr;
+    for (const auto& o : objs) if (o.typeName == "hkpListShape") root = &o;
+    ASSERT_NE(root, nullptr);
+    auto* refs = std::get_if<Hkx::TaggedArray>(&root->fields.at("refs").data);
+    ASSERT_NE(refs, nullptr);
+    ASSERT_EQ(refs->size(), 2u);
+    auto* second = std::get_if<std::vector<float>>(&(*refs)[1].data);
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(*second, (std::vector<float>{4, 5, 6, 0})); // w filled with 0
+    auto* untyped = std::get_if<Hkx::TaggedArray>(&root->fields.at("untyped").data);
+    ASSERT_NE(untyped, nullptr);
+    ASSERT_EQ(untyped->size(), 1u);
+    const auto* elem = reader.ResolveObjectPublic(std::get<int>((*untyped)[0].data));
+    ASSERT_NE(elem, nullptr);
+    EXPECT_EQ(elem->typeName, "hkpListShapeChildInfo");
+    EXPECT_EQ(std::get<int64_t>(elem->fields.at("collisionFilterInfo").data), 99);
+}
+
+// Streams the client cannot read are rejected with an error, not misread.
+TEST(HKX, TaggedRejectsMalformedStreams) {
+    auto parse = [](const std::vector<uint8_t>& d) {
+        HkxFile hkx;
+        return hkx.Parse(d.data(), d.size());
+    };
+    {
+        TaggedBuilder tb;
+        tb.fileInfo(0);
+        tb.typeDef("hkpBoxShape", 0, {{"halfExtents", 4}});
+        tb.beginObject(1);
+        tb.writeBitmap(1, {0});
+        tb.writeFloat(1); // halfExtents cut short
+        auto r = parse(tb.buf);
+        EXPECT_FALSE(r.success);
+        EXPECT_NE(r.error.find("unexpected end of file"), std::string::npos) << r.error;
+    }
+    {
+        TaggedBuilder tb;
+        tb.fileInfo(1);
+        auto r = parse(tb.finish());
+        EXPECT_FALSE(r.success);
+        EXPECT_NE(r.error.find("tagfile version"), std::string::npos) << r.error;
+    }
+    {
+        TaggedBuilder tb;
+        tb.fileInfo(0);
+        tb.typeDef("hkThing", 0, {{"v", 5}}); // vec8: the client has no case for it
+        tb.beginObject(1);
+        tb.writeBitmap(1, {0});
+        for (int i = 0; i < 8; i++) tb.writeFloat(0);
+        auto r = parse(tb.finish());
+        EXPECT_FALSE(r.success);
+        EXPECT_NE(r.error.find("cannot read"), std::string::npos) << r.error;
+    }
+    {
+        TaggedBuilder tb;
+        tb.fileInfo(0);
+        tb.typeDef("hkThing", 0, {{"o", 8, 0, "hkThing"}});
+        tb.beginObject(1);
+        tb.writeBitmap(1, {0});
+        tb.writeObjectRef(0); // nothing was remembered
+        auto r = parse(tb.finish());
+        EXPECT_FALSE(r.success);
+        EXPECT_NE(r.error.find("back-reference"), std::string::npos) << r.error;
+    }
+    {
+        TaggedBuilder tb;
+        tb.fileInfo(0);
+        auto r = parse(tb.finish()); // no root object
+        EXPECT_FALSE(r.success);
+    }
 }
 
 // A packfile with unsupported version (e.g. version 2) must fail gracefully.

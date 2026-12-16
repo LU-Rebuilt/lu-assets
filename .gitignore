@@ -49,3 +49,5 @@ PLAN.md
 docker/win64-build/
 
 .mcp.json
+__pycache__/
+*.pyc
