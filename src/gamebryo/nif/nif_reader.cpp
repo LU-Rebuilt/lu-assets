@@ -1144,6 +1144,12 @@ NifTransformInterpolator parse_transform_interpolator(BinaryReader& r) {
 // Key types: 1=LINEAR, 2=QUADRATIC, 3=TBC, 4=EULER (rotation only)
 // ============================================================================
 
+void read_tbc(BinaryReader& r, NifKeyTBC& tbc) {
+    tbc.tension = r.read_f32();
+    tbc.bias = r.read_f32();
+    tbc.continuity = r.read_f32();
+}
+
 // Read float keys (LINEAR: time + value, QUADRATIC: time + value + fwd + bwd,
 // TBC: time + value + tension + bias + continuity)
 void read_float_keys(BinaryReader& r, uint32_t num_keys, uint32_t key_type,
@@ -1153,14 +1159,10 @@ void read_float_keys(BinaryReader& r, uint32_t num_keys, uint32_t key_type,
         keys[i].time = r.read_f32();
         keys[i].value = r.read_f32();
         if (key_type == 2) {
-            // QUADRATIC: forward + backward tangents
-            r.read_f32(); // forward
-            r.read_f32(); // backward
+            keys[i].in_tangent = r.read_f32();
+            keys[i].out_tangent = r.read_f32();
         } else if (key_type == 3) {
-            // TBC: tension, bias, continuity
-            r.read_f32();
-            r.read_f32();
-            r.read_f32();
+            read_tbc(r, keys[i].tbc);
         }
     }
 }
@@ -1175,19 +1177,15 @@ void read_vec3_keys(BinaryReader& r, uint32_t num_keys, uint32_t key_type,
         keys[i].value.y = r.read_f32();
         keys[i].value.z = r.read_f32();
         if (key_type == 2) {
-            // QUADRATIC: forward + backward tangent Vec3s (3 floats each).
-            // Stored in NifKeyVec3.forward_tangent / backward_tangent.
-            keys[i].forward_tangent.x  = r.read_f32();
-            keys[i].forward_tangent.y  = r.read_f32();
-            keys[i].forward_tangent.z  = r.read_f32();
-            keys[i].backward_tangent.x = r.read_f32();
-            keys[i].backward_tangent.y = r.read_f32();
-            keys[i].backward_tangent.z = r.read_f32();
+            // QUADRATIC: incoming, then outgoing tangent (NiBezPosKey::LoadBinary).
+            keys[i].in_tangent.x  = r.read_f32();
+            keys[i].in_tangent.y  = r.read_f32();
+            keys[i].in_tangent.z  = r.read_f32();
+            keys[i].out_tangent.x = r.read_f32();
+            keys[i].out_tangent.y = r.read_f32();
+            keys[i].out_tangent.z = r.read_f32();
         } else if (key_type == 3) {
-            // TBC: tension, bias, continuity
-            r.read_f32();
-            r.read_f32();
-            r.read_f32();
+            read_tbc(r, keys[i].tbc);
         }
     }
 }
@@ -1204,12 +1202,7 @@ void read_quat_keys(BinaryReader& r, uint32_t num_keys, uint32_t key_type,
             keys[i].value.x = r.read_f32();
             keys[i].value.y = r.read_f32();
             keys[i].value.z = r.read_f32();
-            if (key_type == 3) {
-                // TBC: tension, bias, continuity
-                r.read_f32();
-                r.read_f32();
-                r.read_f32();
-            }
+            if (key_type == 3) read_tbc(r, keys[i].tbc);
         }
     }
 }
@@ -1236,6 +1229,7 @@ NifTransformData parse_transform_data(BinaryReader& r) {
                 uint32_t sub_count = r.read_u32();
                 if (sub_count > 0) {
                     uint32_t sub_type = r.read_u32();
+                    td.euler_key_types[axis] = sub_type;
                     read_float_keys(r, sub_count, sub_type, *euler_axes[axis]);
                 }
             }

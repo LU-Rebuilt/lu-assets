@@ -162,6 +162,45 @@ LU's client history, 15,352 files. For every file except the eight below:
   - One copy of env_nim_ns_nimbus-plaza-battle-glom.nif is 92 bytes shorter than its block table says. An intact copy of the same file exists.
   - test_castle_exterior_07.nif from a test build has one NiTriShapeData that turns to garbage partway through, and 24 stray bytes at the end.
 
+## Animation keys (`nif_anim.h`)
+
+The typed key views (`NifKeyFloat`, `NifKeyVec3`, `NifKeyQuat`, `NifTransformData`) keep
+everything the files store:
+
+- quadratic tangents, as in-tangent then out-tangent, in file order;
+- TBC parameters;
+- the key type of each XYZ rotation axis.
+
+`nif_anim.h` evaluates them the way Gamebryo's key classes do:
+
+| Key type | Evaluation |
+|---|---|
+| LINEAR (1) | lerp; quaternions use slerp along the shorter arc |
+| QUADRATIC (2) | cubic curve using key0's out-tangent and key1's in-tangent over the normalized interval |
+| CONST (5) | step |
+| XYZ rotation (4) | composed as Rz·Ry·Rx |
+
+Key types used in LU's .nif and .kf files:
+
+| Channel | Key groups |
+|---|---|
+| Rotations | 76,543 linear, 3,282 XYZ (each axis quadratic) |
+| Translations | 6,785 linear, 111,071 quadratic |
+| Scales | 78 linear, 91,633 quadratic |
+| NiFloatData | 120 linear, 1,783 quadratic, 116 constant |
+
+No file uses TBC keys or quadratic quaternions. Evaluating those throws.
+
+The corpus check verifies two things on every file:
+
+- each typed view matches its decoded block bit for bit;
+- evaluating a channel at each key's time gives back that key's value.
+
+Two files from the unreleased 1.11 build have broken rotation keys: times out of
+order, and values of ±1e38, inf and NaN. Both are GarmadonBattleIntro (.nif and .kf)
+in the firetemple cinematics, version 20.3.0.9. They decode byte-exact, so the
+problem is in the file's data, not in how it is read.
+
 ## Key Details
 
 - Little-endian byte order (endian_flag = 1)

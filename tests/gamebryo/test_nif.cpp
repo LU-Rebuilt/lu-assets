@@ -1027,11 +1027,11 @@ TEST(NIF, QuadraticTranslationTangentsStored) {
     ASSERT_EQ(td.translation_keys.size(), 2u);
 
     EXPECT_NEAR(td.translation_keys[0].value.x, 1.0f, 1e-5f);
-    EXPECT_NEAR(td.translation_keys[0].forward_tangent.x, 0.1f, 1e-5f);
-    EXPECT_NEAR(td.translation_keys[0].backward_tangent.x, -0.1f, 1e-5f);
+    EXPECT_NEAR(td.translation_keys[0].in_tangent.x, 0.1f, 1e-5f);
+    EXPECT_NEAR(td.translation_keys[0].out_tangent.x, -0.1f, 1e-5f);
     EXPECT_NEAR(td.translation_keys[1].value.z, 6.0f, 1e-5f);
-    EXPECT_NEAR(td.translation_keys[1].forward_tangent.z, 1.0f, 1e-5f);
-    EXPECT_NEAR(td.translation_keys[1].backward_tangent.z, -1.0f, 1e-5f);
+    EXPECT_NEAR(td.translation_keys[1].in_tangent.z, 1.0f, 1e-5f);
+    EXPECT_NEAR(td.translation_keys[1].out_tangent.z, -1.0f, 1e-5f);
 }
 
 // NifNode default values: new fields must be empty/default.

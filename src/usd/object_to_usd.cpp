@@ -1,4 +1,5 @@
 #include "usd/object_to_usd.h"
+#include "gamebryo/nif/nif_anim.h"
 #include "usd/usd_compose_internal.h"
 
 #include "gamebryo/nif/nif_reader.h"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <functional>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -481,9 +483,12 @@ void compose(const std::string& out_path,
                 auto dit = data_by_block.find(static_cast<uint32_t>(ip->data_ref));
                 if (dit != data_by_block.end()) {
                     const NifTransformData* td = dit->second;
-                    if (!td->translation_keys.empty()) t = td->translation_keys.front().value;
-                    if (!td->rotation_keys.empty()) rot = td->rotation_keys.front().value;
-                    if (!td->scale_keys.empty()) sc = td->scale_keys.front().value;
+                    // Evaluate before the first key: each channel's first value,
+                    // including XYZ (euler) rotations.
+                    const float first = -std::numeric_limits<float>::infinity();
+                    t = nif_sample_translation(*td, first, t);
+                    rot = nif_sample_rotation(*td, first, rot);
+                    sc = nif_sample_scale(*td, first, sc);
                 }
                 bind_override[cb.node_name] =
                     node_local_matrix({t.x, t.y, t.z}, rot, sc);

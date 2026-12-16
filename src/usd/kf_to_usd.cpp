@@ -1,4 +1,5 @@
 #include "usd/kf_to_usd.h"
+#include "gamebryo/nif/nif_anim.h"
 
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/prim.h>
@@ -54,67 +55,31 @@ std::string sanitize(const std::string& raw) {
     return out;
 }
 
-// Linear interpolation of a Vec3 translation channel at time t.
+// Channel evaluation follows Gamebryo's key semantics (nif_anim.h): quadratic
+// keys are cubic curves, XYZ rotations are composed per axis, and so on.
 GfVec3f sample_translation(const NifTransformData& td, float t, const GfVec3f& fallback) {
-    const auto& keys = td.translation_keys;
-    if (keys.empty()) return fallback;
-    if (t <= keys.front().time) return GfVec3f(keys.front().value.x, keys.front().value.y, keys.front().value.z);
-    if (t >= keys.back().time) return GfVec3f(keys.back().value.x, keys.back().value.y, keys.back().value.z);
-    for (size_t i = 1; i < keys.size(); ++i) {
-        if (t <= keys[i].time) {
-            const auto& a = keys[i - 1];
-            const auto& b = keys[i];
-            float span = b.time - a.time;
-            float f = span > 1e-8f ? (t - a.time) / span : 0.0f;
-            return GfVec3f(a.value.x + (b.value.x - a.value.x) * f,
-                           a.value.y + (b.value.y - a.value.y) * f,
-                           a.value.z + (b.value.z - a.value.z) * f);
-        }
-    }
-    return fallback;
+    const Vec3 v = nif_sample_translation(td, t, Vec3{fallback[0], fallback[1], fallback[2]});
+    return GfVec3f(v.x, v.y, v.z);
 }
 
-// Nlerp of quaternion rotation keys at time t (USD orient is w,x,y,z order).
+// USD orient is (w, x, y, z).
 GfQuatf sample_rotation(const NifTransformData& td, float t, const GfQuatf& fallback) {
-    const auto& keys = td.rotation_keys;
-    if (keys.empty()) return fallback;
-    auto to_gf = [](const Quat& q) { return GfQuatf(q.w, q.x, q.y, q.z); };
-    if (t <= keys.front().time) return to_gf(keys.front().value);
-    if (t >= keys.back().time) return to_gf(keys.back().value);
-    for (size_t i = 1; i < keys.size(); ++i) {
-        if (t <= keys[i].time) {
-            const auto& a = keys[i - 1];
-            const auto& b = keys[i];
-            float span = b.time - a.time;
-            float f = span > 1e-8f ? (t - a.time) / span : 0.0f;
-            GfQuatf qa = to_gf(a.value), qb = to_gf(b.value);
-            // Shortest-arc nlerp.
-            if (GfDot(qa, qb) < 0.0f) qb = -qb;
-            GfQuatf r(qa.GetReal() + (qb.GetReal() - qa.GetReal()) * f,
-                      qa.GetImaginary() + (qb.GetImaginary() - qa.GetImaginary()) * f);
-            r.Normalize();
-            return r;
-        }
-    }
-    return fallback;
+    Quat fb;
+    fb.w = fallback.GetReal();
+    fb.x = fallback.GetImaginary()[0];
+    fb.y = fallback.GetImaginary()[1];
+    fb.z = fallback.GetImaginary()[2];
+    const Quat q = nif_sample_rotation(td, t, fb);
+    return GfQuatf(q.w, q.x, q.y, q.z);
 }
 
 float sample_scale(const NifTransformData& td, float t, float fallback) {
-    const auto& keys = td.scale_keys;
-    if (keys.empty()) return fallback;
-    if (t <= keys.front().time) return keys.front().value;
-    if (t >= keys.back().time) return keys.back().value;
-    for (size_t i = 1; i < keys.size(); ++i) {
-        if (t <= keys[i].time) {
-            const auto& a = keys[i - 1];
-            const auto& b = keys[i];
-            float span = b.time - a.time;
-            float f = span > 1e-8f ? (t - a.time) / span : 0.0f;
-            return a.value + (b.value - a.value) * f;
-        }
-    }
-    return fallback;
+    return nif_sample_scale(td, t, fallback);
 }
+
+// USD interpolates linearly between time samples, so curved channels are also
+// sampled at this rate between the clip's start and stop, on top of every key.
+constexpr float kCurveSampleRate = 30.0f;
 
 // Author one KF clip as a UsdSkelAnimation. Only the joints this clip actually
 // drives are listed in the animation's `joints` attr — UsdSkel keeps every other
@@ -151,13 +116,15 @@ void author_clip(const UsdStagePtr& stage, const SdfPath& skel_root_path,
         auto dit = idx.data.find(static_cast<uint32_t>(it->second->data_ref));
         if (dit != idx.data.end()) {
             ch.data = dit->second;
-            for (const auto& k : ch.data->translation_keys) times.insert(k.time);
-            for (const auto& k : ch.data->rotation_keys) times.insert(k.time);
-            for (const auto& k : ch.data->scale_keys) times.insert(k.time);
+            for (float k : nif_key_times(*ch.data)) times.insert(k);
         }
         channels.push_back(ch);
     }
     if (channels.empty()) return;
+    if (seq.stop_time > seq.start_time) {
+        const int steps = static_cast<int>(std::ceil((seq.stop_time - seq.start_time) * kCurveSampleRate));
+        for (int i = 1; i < steps; ++i) times.insert(seq.start_time + static_cast<float>(i) / kCurveSampleRate);
+    }
 
     // The animation drives exactly these joints, in this order.
     VtArray<TfToken> joint_tokens;

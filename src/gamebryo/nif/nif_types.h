@@ -445,23 +445,43 @@ struct NifTextKey {
     std::string text;
 };
 
+// Key interpolation types (KeyType): 1 = LINEAR, 2 = QUADRATIC (Hermite, with
+// in/out tangents), 3 = TBC (tension/bias/continuity), 4 = XYZ_ROTATION
+// (rotation keys only: three float key groups), 5 = CONST (step).
+// LU's files use 1, 2 and 5 for float keys, 1 and 2 for translations, 1 and 4 for
+// rotations; quadratic is the common case for scale and translation keys.
+
+// Tension, bias, continuity of a TBC key (key type 3).
+struct NifKeyTBC {
+    float tension = 0, bias = 0, continuity = 0;
+};
+
 struct NifKeyFloat {
     float time;
     float value;
+    // QUADRATIC (key type 2) tangents, in file order: incoming, then outgoing
+    // (Gamebryo NiBezFloatKey::LoadBinary reads m_fInTan, then m_fOutTan). They are
+    // slopes over the key interval normalized to [0, 1]; see nif_anim.h.
+    float in_tangent = 0;
+    float out_tangent = 0;
+    NifKeyTBC tbc; // TBC (key type 3)
 };
 
 struct NifKeyVec3 {
     float time;
     Vec3 value;
-    // QUADRATIC interpolation tangents (only present when key_type == 2).
-    // forward_tangent and backward_tangent are the derivative vectors at this keyframe.
-    Vec3 forward_tangent;
-    Vec3 backward_tangent;
+    // QUADRATIC (key type 2) tangents, in file order: incoming, then outgoing
+    // (NiBezPosKey::LoadBinary). nif.xml calls them Forward and Backward.
+    Vec3 in_tangent;
+    Vec3 out_tangent;
+    NifKeyTBC tbc; // TBC (key type 3)
 };
 
+// Quaternion keys store no tangents for QUADRATIC (Gamebryo derives them).
 struct NifKeyQuat {
     float time;
     Quat value;
+    NifKeyTBC tbc; // TBC (key type 3)
 };
 
 
@@ -530,6 +550,7 @@ struct NifTransformData {
     std::vector<NifKeyFloat> euler_x_keys;
     std::vector<NifKeyFloat> euler_y_keys;
     std::vector<NifKeyFloat> euler_z_keys;
+    uint32_t euler_key_types[3] = {0, 0, 0}; // key type of each axis (0 = no keys)
     uint32_t num_translation_keys = 0;
     uint32_t translation_key_type = 0;
     std::vector<NifKeyVec3> translation_keys;
