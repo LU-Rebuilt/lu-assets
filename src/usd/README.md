@@ -226,9 +226,17 @@ Key behaviours:
   gets its own labelled sub-scope. The `physics_asset` is read via the generic
   query interface, not `get_physics_component()`, whose typed column list isn't
   present in every CDClient schema version.
-- **Animation event keys and transitions are preserved.** A sibling `.etk`
-  (`<name>.etk`) beside each KF supplies `NiExtraTextKeyExtraData` event markers,
-  attached to the clip as `lu:textKeyTimes` / `lu:textKeyEvents`. The KFM
+- **Animation event keys and transitions are preserved.**
+  - Each clip's text keys are its own `NiTextKeyExtraData` keys merged with
+    its `.etk`, the way the client merges them.
+  - The client names the `.etk` after the *sequence*, not the KF file:
+    `<KF folder>/lowercase(<sequence name>).etk`. It loads one only for a
+    sequence that has text keys, and skips a missing file.
+  - The merged keys are in time order, with the `.etk` key first on a tie
+    (see `gamebryo/nif/nif_etk.h`).
+  - They are attached to the clip as `lu:textKeyTimes` / `lu:textKeyEvents`,
+    with `lu:textKeyExtra` marking the keys that came from the `.etk`.
+- The KFM
   transition graph (dest/type/duration per edge) is attached as
   `lu:transition*` metadata — USD has no native animation-transition schema.
 - **File resolution** goes through a `Vfs` (packed or unpacked client). Asset

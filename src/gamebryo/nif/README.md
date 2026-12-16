@@ -201,6 +201,32 @@ order, and values of ±1e38, inf and NaN. Both are GarmadonBattleIntro (.nif and
 in the firetemple cinematics, version 20.3.0.9. They decode byte-exact, so the
 problem is in the file's data, not in how it is read.
 
+## Extra text keys (.etk, `nif_etk.h`)
+
+LU patched `NiControllerSequence::LinkObject` (0x011bd180):
+- Once a sequence that has text keys is linked,
+  `NiTextKeyExtraData::LoadExtraTextKeys` (0x011aed80) loads an `.etk` for it.
+- The path comes from `GetETKFileName` (0x011ae330):
+  `sprintf("%s%s%s", <reference folder of the file being read>, <sequence name>, ".etk")`,
+  then lowercased. So the file is named after the **sequence**, not the
+  `.kf`, and a sequence embedded in a `.nif` gets one too. In the shipped
+  clients many `.etk` files have no `.kf` of the same name beside them.
+- A missing file is skipped.
+- The keys come from the `.etk`'s first top-level object.
+
+`AddExtraTextKeys` (0x011ae200) merges those keys into the sequence's own:
+- The result is one time-sorted array. Nothing is replaced.
+- On equal times the `.etk` key comes first.
+- Each key is flagged extra or own, and saving drops the extra keys again
+  (`RemoveExtraTextKeys` 0x011ae490).
+
+`ResourceCache::AttachKfmDependencies` (0x010491b0) also lists
+`<KF folder> + lowercase(<sequence name>) + ".etk"` for each KFM sequence, so
+it is downloaded with the KFM.
+
+`nif_etk_path`, `nif_sequence_text_keys`, `nif_etk_text_keys` and
+`nif_merge_text_keys` implement this.
+
 ## Key Details
 
 - Little-endian byte order (endian_flag = 1)

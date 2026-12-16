@@ -28,7 +28,8 @@
 // Preserved as lu:* custom metadata on each SkelAnimation (USD has no native
 // slot for these):
 //   - the KFM transition graph (blend/morph/chain edges between clips), and
-//   - a sibling ETK's NiExtraTextKeyExtraData event markers (time -> event).
+//   - each clip's text keys (time -> event): its own NiTextKeyExtraData merged
+//     with the .etk named after the sequence (gamebryo/nif/nif_etk.h).
 //
 // Physics: an object may carry more than one physics component (a phantom
 // trigger volume alongside a solid body); each of the physics-family component

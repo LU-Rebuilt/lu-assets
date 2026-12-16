@@ -1,4 +1,5 @@
 #include "usd/object_to_usd.h"
+#include "gamebryo/nif/nif_etk.h"
 #include "gamebryo/nif/nif_anim.h"
 #include "usd/usd_compose_internal.h"
 
@@ -142,18 +143,6 @@ std::string dir_of(const std::string& p) {
     return slash == std::string::npos ? std::string() : s.substr(0, slash);
 }
 
-// The ETK sibling of a KF path ("a/b/x.kf" -> "a/b/x.etk"). ETK holds the
-// clip's NiTextKeyExtraData event markers, stored beside the KF.
-std::string etk_sibling(const std::string& kf_path) {
-    std::string s = slashify(kf_path);
-    size_t dot = s.find_last_of('.');
-    size_t slash = s.find_last_of('/');
-    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
-        return s.substr(0, dot) + ".etk";
-    }
-    return s + ".etk";
-}
-
 // Write the KFM transition graph for a clip as lu:* metadata on its
 // SkelAnimation prim, so the animation state machine survives the round-trip.
 void author_transition_metadata(const UsdStagePtr& stage, const SdfPath& anim_path,
@@ -179,33 +168,43 @@ void author_transition_metadata(const UsdStagePtr& stage, const SdfPath& anim_pa
         SdfValueTypeNames->FloatArray, true).Set(durations);
 }
 
-// Attach an ETK's text-key event markers (time -> event name) to a clip's
-// SkelAnimation prim as parallel lu:* arrays. ETK holds NiTextKeyExtraData
-// event markers (footstep/hit-frame/…), not motion, so they annotate the clip.
+// Attach a clip's text keys (time -> event name) to its SkelAnimation prim as
+// parallel lu:* arrays: the sequence's own NiTextKeyExtraData keys merged with
+// its .etk's keys the way the client merges them (nif_etk.h), with
+// lu:textKeyExtra marking the keys that came from the .etk.
 void author_text_keys(const UsdStagePtr& stage, const SdfPath& anim_path,
-                      const NifFile& etk) {
+                      const NifFile& kf, const NifControllerSequence& seq,
+                      const NifFile* etk) {
     UsdPrim prim = stage->GetPrimAtPath(anim_path);
-    if (!prim || etk.text_key_data.empty()) return;
+    if (!prim) return;
+    const NifTextKeyExtraData* own = nif_sequence_text_keys(kf, seq);
+    const NifTextKeyExtraData* extra = etk ? nif_etk_text_keys(*etk) : nullptr;
+    auto merged = nif_merge_text_keys(own ? own->keys : std::vector<NifTextKey>{},
+                                      extra ? extra->keys : std::vector<NifTextKey>{});
+    if (merged.empty()) return;
     VtArray<float> times;
     VtArray<std::string> events;
-    for (const auto& tkd : etk.text_key_data) {
-        for (const auto& k : tkd.keys) {
-            times.push_back(k.time);
-            events.push_back(k.text);
-        }
+    VtArray<bool> from_etk;
+    for (const auto& k : merged) {
+        times.push_back(k.time);
+        events.push_back(k.text);
+        from_etk.push_back(k.extra);
     }
-    if (times.empty()) return;
     prim.CreateAttribute(TfToken("lu:textKeyTimes"),
         SdfValueTypeNames->FloatArray, true).Set(times);
     prim.CreateAttribute(TfToken("lu:textKeyEvents"),
         SdfValueTypeNames->StringArray, true).Set(events);
+    prim.CreateAttribute(TfToken("lu:textKeyExtra"),
+        SdfValueTypeNames->BoolArray, true).Set(from_etk);
 }
 
 // A KF file to author, with its optional paired ETK (event keys).
 struct AnimFile {
     std::string kf_path;
     std::vector<uint8_t> kf_bytes;
-    std::optional<std::vector<uint8_t>> etk_bytes; // sibling <name>.etk, if present
+    // The .etk of each sequence that has text keys, by sequence name:
+    // <KF folder>/lowercase(<sequence name>).etk, if present (nif_etk.h).
+    std::map<std::string, std::vector<uint8_t>> etk_by_sequence;
 };
 
 // The bone hierarchy extracted from a model NIF, in the form UsdSkel needs.
@@ -536,7 +535,7 @@ void compose(const std::string& out_path,
     }
 
     // Animation clips, all against the shared skeleton; attach KFM transition
-    // metadata and sibling-ETK event keys per clip.
+    // metadata and text keys (own + the sequence's .etk) per clip.
     double min_t = 1e30, max_t = -1e30;
     size_t seq_cursor = 0;
     UsdSkelBindingAPI skel_binding;
@@ -558,13 +557,6 @@ void compose(const std::string& out_path,
                                            options.time_codes_per_second, min_t, max_t,
                                            budget);
 
-            std::optional<NifFile> etk;
-            if (af.etk_bytes) {
-                try {
-                    etk = nif_parse(std::span<const uint8_t>(af.etk_bytes->data(),
-                                                             af.etk_bytes->size()));
-                } catch (const std::exception&) {}
-            }
             // Only the first n sequences of this file were authored.
             int emitted = 0;
             for (const auto& seq : kf.sequences) {
@@ -574,7 +566,13 @@ void compose(const std::string& out_path,
                 if (seq_cursor < kfm_seqs.size() && kfm_seqs[seq_cursor]) {
                     author_transition_metadata(stage, anim_path, *kfm_seqs[seq_cursor]);
                 }
-                if (etk) author_text_keys(stage, anim_path, *etk);
+                std::optional<NifFile> etk;
+                if (auto it = af.etk_by_sequence.find(seq.name); it != af.etk_by_sequence.end()) {
+                    try {
+                        etk = nif_parse(std::span<const uint8_t>(it->second.data(), it->second.size()));
+                    } catch (const std::exception&) {}
+                }
+                author_text_keys(stage, anim_path, kf, seq, etk ? &*etk : nullptr);
                 // Bind the first clip on the skeleton so usdview plays it by default.
                 if (!bound_default) {
                     skel_binding = UsdSkelBindingAPI::Apply(stage->GetPrimAtPath(skel_path));
@@ -628,7 +626,23 @@ std::optional<std::string> spill_temp(const std::vector<uint8_t>& bytes, const c
     return p.string();
 }
 
-// Gather a KFM's model NIF, its animation KFs (+ sibling ETKs) and per-clip KFM
+// Read the .etk of each sequence in a KF that has text keys. The client names
+// it after the sequence, in the folder of the file being read (nif_etk.h).
+void attach_etks(const Vfs& vfs, AnimFile& af) {
+    NifFile kf;
+    try {
+        kf = nif_parse(std::span<const uint8_t>(af.kf_bytes.data(), af.kf_bytes.size()));
+    } catch (const std::exception&) { return; }
+    std::string folder = dir_of(af.kf_path);
+    if (!folder.empty()) folder += "/";
+    for (const auto& seq : kf.sequences) {
+        if (!nif_sequence_text_keys(kf, seq)) continue;
+        if (auto d = vfs_read_any(vfs, nif_etk_path(folder, seq.name)))
+            af.etk_by_sequence[seq.name] = std::move(*d);
+    }
+}
+
+// Gather a KFM's model NIF, its animation KFs (+ per-sequence ETKs) and per-clip KFM
 // sequence records, resolving every reference relative to the KFM's directory.
 // Shared by object_from_kfm and object_from_lot (whose render asset is often a
 // KFM, not a NIF). `kfm` must outlive the returned seq_order pointers.
@@ -650,7 +664,7 @@ void gather_from_kfm(const KfmFile& kfm, const std::string& kfm_game_path,
                 AnimFile af;
                 af.kf_path = kfp;
                 af.kf_bytes = std::move(*d);
-                af.etk_bytes = vfs_read_any(vfs, etk_sibling(kfp));
+                attach_etks(vfs, af);
                 kf_files_out.push_back(std::move(af));
             }
         }

@@ -107,3 +107,25 @@ TEST(NifAnim, XyzRotation) {
     EXPECT_TRUE(nif_has_rotation_keys(td));
     EXPECT_EQ(nif_key_times(td).size(), 2u);
 }
+
+// --- .etk lookup and merge (nif_etk.h) ---
+#include "gamebryo/nif/nif_etk.h"
+
+TEST(NifEtk, PathFollowsSequenceName) {
+    EXPECT_EQ(lu::assets::nif_etk_path("res/Mesh/Env/", "Rocket_Freeze"), "res/mesh/env/rocket_freeze.etk");
+}
+
+TEST(NifEtk, MergeIsTimeOrderedWithEtkFirstOnTies) {
+    using lu::assets::NifTextKey;
+    std::vector<NifTextKey> own = {{0.0f, "start"}, {1.0f, "hit"}, {2.0f, "end"}};
+    std::vector<NifTextKey> extra = {{1.0f, "NDAE: {x}"}, {1.5f, "AttachNode: a"}};
+    auto m = lu::assets::nif_merge_text_keys(own, extra);
+    ASSERT_EQ(m.size(), 5u);
+    EXPECT_EQ(m[0].text, "start");
+    EXPECT_EQ(m[1].text, "NDAE: {x}");
+    EXPECT_TRUE(m[1].extra);
+    EXPECT_EQ(m[2].text, "hit");
+    EXPECT_FALSE(m[2].extra);
+    EXPECT_EQ(m[3].text, "AttachNode: a");
+    EXPECT_EQ(m[4].text, "end");
+}
