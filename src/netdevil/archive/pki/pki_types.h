@@ -13,20 +13,26 @@
 //                              u32 is_compressed (see PkiEntry)
 
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <unordered_map>
 
 namespace lu::assets {
 
+struct PkiError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 struct PkiEntry {
     uint32_t crc;          // pack key of the path (pk/pack_catalog.h)
     int32_t lower_crc;     // binary search tree: left child index, -1 none
     int32_t upper_crc;     // right child index, -1 none
     uint32_t pack_index;
-    // Whether the entry is SD0-compressed inside its pack, stored as a bool32 whose upper
-    // three bytes are uninitialized garbage from NetDevil's packer — only the low byte is
-    // meaningful (verified 0/1 across every shipped primary.pki; matches lcdr's PKI spec).
+    // Whether the file is stored SD0-compressed in its pack: the client reads the low
+    // byte as a bool (PackCatalog::AddDownloadedFile 0x0104c270 compresses or
+    // decompresses a download to match it). The upper three bytes are leftover memory,
+    // since the client writes its records whole (SavePackCatalogIndex 0x01025ef0).
     // Preserved verbatim so pki_write round-trips byte-identically; use is_compressed().
     uint32_t is_compressed_raw;
 
@@ -40,6 +46,7 @@ struct PkiFile {
     std::vector<std::string> pack_paths;
     std::vector<PkiEntry> entries;
     std::unordered_map<uint32_t, uint32_t> crc_to_pack;  // CRC → pack index
+    std::vector<uint8_t> trailing;  // bytes after the records, which the client never reads
 
     std::string pack_path_normalized(size_t index) const {
         std::string p = pack_paths.at(index);

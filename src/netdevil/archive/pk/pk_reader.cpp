@@ -8,43 +8,86 @@
 
 namespace lu::assets {
 
+namespace {
+
+uint32_t read_u32(std::span<const uint8_t> d, size_t off) {
+    uint32_t v = 0;
+    std::memcpy(&v, d.data() + off, 4);
+    return v;
+}
+
+uint32_t stored_size(const PackIndexEntry& e) {
+    return (e.is_compressed & 0xFF) ? e.compressed_size : e.uncompressed_size;
+}
+
+// OpenPack's checks, and the records. Returns the TOC offset.
+uint32_t read_records(std::span<const uint8_t> data, std::vector<PackIndexEntry>& entries, uint32_t& revision) {
+    if (data.size() < 16) throw PkError("PK: file too small (" + std::to_string(data.size()) + " bytes)");
+    if (std::memcmp(data.data(), PK_MAGIC, PK_HEADER_SIZE) != 0) throw PkError("PK: invalid magic header");
+    const uint32_t toc = read_u32(data, data.size() - 8);
+    revision = read_u32(data, data.size() - 4);
+    if (toc < PK_HEADER_SIZE || toc >= data.size())
+        throw PkError("PK: TOC offset " + std::to_string(toc) + " out of bounds");
+    const uint32_t count = read_u32(data, toc);
+    if (count < 1 || count >= data.size() || count > 49999)
+        throw PkError("PK: record count " + std::to_string(count) + " (the client takes 1 to 49,999)");
+    const size_t end = static_cast<size_t>(toc) + 4 + static_cast<size_t>(count) * PK_ENTRY_SIZE;
+    if (end > data.size() - 8)
+        throw PkError("PK: " + std::to_string(count) + " records run past the end of the file");
+    entries.resize(count);
+    std::memcpy(entries.data(), data.data() + toc + 4, static_cast<size_t>(count) * PK_ENTRY_SIZE);
+    uint64_t used = PK_HEADER_SIZE;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& e = entries[i];
+        if (static_cast<int32_t>(e.data_offset) < 0 || e.data_offset > toc)
+            throw PkError("PK: record " + std::to_string(i) + " data offset " + std::to_string(e.data_offset) +
+                          " outside the data area");
+        const uint64_t sz = stored_size(e);
+        if (e.data_offset + sz > toc)
+            throw PkError("PK: record " + std::to_string(i) + " data runs past the TOC");
+        used += sz + sizeof(PK_DATA_DIVIDER);
+    }
+    if (used > toc) throw PkError("PK: the records' data adds up to more than the space before the TOC");
+    return toc;
+}
+
+} // namespace
+
+PkFile pk_parse(std::span<const uint8_t> data) {
+    PkFile pk;
+    const uint32_t toc = read_records(data, pk.records, pk.revision);
+    const size_t records_end = static_cast<size_t>(toc) + 4 + pk.records.size() * PK_ENTRY_SIZE;
+    pk.toc_tail.assign(data.begin() + records_end, data.end() - 8);
+    // What each byte of the data area holds: a record's data or divider, or a gap.
+    std::vector<uint8_t> covered(toc, 0);
+    std::fill(covered.begin(), covered.begin() + PK_HEADER_SIZE, 1);
+    pk.stored.reserve(pk.records.size());
+    pk.divider.reserve(pk.records.size());
+    for (const auto& e : pk.records) {
+        const uint32_t off = e.data_offset, sz = stored_size(e);
+        pk.stored.emplace_back(data.begin() + off, data.begin() + off + sz);
+        std::fill(covered.begin() + off, covered.begin() + off + sz, 1);
+        const bool div = off + sz + sizeof(PK_DATA_DIVIDER) <= toc &&
+                         std::memcmp(data.data() + off + sz, PK_DATA_DIVIDER, sizeof(PK_DATA_DIVIDER)) == 0;
+        pk.divider.push_back(div ? 1 : 0);
+        if (div) std::fill(covered.begin() + off + sz, covered.begin() + off + sz + sizeof(PK_DATA_DIVIDER), 1);
+    }
+    for (uint32_t i = 0; i < toc;) {
+        if (covered[i]) { ++i; continue; }
+        uint32_t j = i;
+        while (j < toc && !covered[j]) ++j;
+        pk.gaps.emplace_back(i, std::vector<uint8_t>(data.begin() + i, data.begin() + j));
+        i = j;
+    }
+    if (std::all_of(pk.divider.begin(), pk.divider.end(), [](uint8_t d) { return d != 0; })) pk.divider.clear();
+    return pk;
+}
+
 PkArchive::PkArchive(std::span<const uint8_t> data)
     : data_(data)
 {
-    if (data_.size() < PK_HEADER_SIZE + 8) {
-        throw PkError("PK: file too small");
-    }
-
-    // Validate magic header
-    if (std::memcmp(data_.data(), PK_MAGIC, PK_HEADER_SIZE) != 0) {
-        throw PkError("PK: invalid magic header");
-    }
-
-    // Read TOC offset and file revision from end of file
-    // Layout at EOF: [u32 toc_offset] [u32 file_revision]
-    uint32_t toc_offset = 0;
-    std::memcpy(&toc_offset, data_.data() + data_.size() - 8, 4);
-
-    // Seek to TOC and read entry count
-    if (toc_offset + 4 > data_.size()) {
-        throw PkError("PK: TOC offset out of bounds");
-    }
-
-    uint32_t num_entries = 0;
-    std::memcpy(&num_entries, data_.data() + toc_offset, 4);
-
-    // Validate entry data fits
-    size_t entries_start = toc_offset + 4;
-    size_t entries_size = static_cast<size_t>(num_entries) * PK_ENTRY_SIZE;
-    if (entries_start + entries_size > data_.size()) {
-        throw PkError("PK: entry table exceeds file size");
-    }
-
-    // Read all entries
-    entries_.resize(num_entries);
-    for (uint32_t i = 0; i < num_entries; ++i) {
-        std::memcpy(&entries_[i], data_.data() + entries_start + i * PK_ENTRY_SIZE, PK_ENTRY_SIZE);
-    }
+    uint32_t revision = 0;
+    read_records(data_, entries_, revision);
 }
 
 const PackIndexEntry& PkArchive::entry(size_t index) const {

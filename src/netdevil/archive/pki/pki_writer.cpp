@@ -21,6 +21,7 @@ std::vector<uint8_t> pki_write(const PkiFile& pki) {
         w.write_u32(e.pack_index);
         w.write_u32(e.is_compressed_raw);
     }
+    for (uint8_t b : pki.trailing) w.write_u8(b);
 
     return std::move(w.data());
 }

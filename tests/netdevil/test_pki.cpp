@@ -1,5 +1,6 @@
 #include "netdevil/archive/pki/pki_reader.h"
 #include <gtest/gtest.h>
+#include "netdevil/archive/pki/pki_writer.h"
 
 using namespace lu::assets;
 
@@ -63,18 +64,26 @@ TEST(PKI, PathsPreservedVerbatimWithNormalizedAccessor) {
     EXPECT_EQ(pki.pack_path_normalized(0), "client/res/pack/primary.pk");
 }
 
-TEST(PKI, InvalidVersion) {
+// LoadPackCatalogIndex (0x0103d630) reads only version 3.
+TEST(PKI, InvalidVersionThrows) {
     auto data = make_pki(99, {}, {});
-    auto pki = pki_parse({data.data(), data.size()});
-    EXPECT_EQ(pki.version, 99u);
-    EXPECT_TRUE(pki.pack_paths.empty()); // rejected by sanity check
+    EXPECT_THROW(pki_parse({data.data(), data.size()}), PkiError);
 }
 
-TEST(PKI, TruncatedData) {
+TEST(PKI, TruncatedDataThrows) {
     uint8_t data[] = {3, 0, 0, 0}; // version only, no pack count
-    auto pki = pki_parse({data, sizeof(data)});
-    EXPECT_EQ(pki.version, 3u);
-    EXPECT_TRUE(pki.pack_paths.empty());
+    EXPECT_THROW(pki_parse({data, sizeof(data)}), PkiError);
+    auto full = make_pki(3, {"a.pk"}, {{1, 0}});
+    full.pop_back();
+    EXPECT_THROW(pki_parse({full.data(), full.size()}), PkiError);
+}
+
+TEST(PKI, TrailingBytesKept) {
+    auto data = make_pki(3, {"a.pk"}, {{1, 0}});
+    data.push_back(0x42);
+    auto pki = pki_parse({data.data(), data.size()});
+    EXPECT_EQ(pki.trailing, std::vector<uint8_t>{0x42});
+    EXPECT_EQ(pki_write(pki), data);
 }
 
 // ---- Round-trip (pki_write) ----

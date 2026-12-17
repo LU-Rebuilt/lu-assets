@@ -27,6 +27,7 @@
 #include "gamebryo/settings/settings_reader.h"
 #include "gamebryo/settings/settings_writer.h"
 #include "netdevil/archive/pk/pk_reader.h"
+#include "netdevil/archive/pk/pk_writer.h"
 #include "netdevil/archive/sd0/sd0_reader.h"
 #include "netdevil/archive/sd0/sd0_writer.h"
 #include "netdevil/zone/luz/luz_reader.h"
@@ -423,24 +424,52 @@ void check_pk(const fs::path& pk_path,
     auto file_data = read_file(pk_path);
     if (file_data.empty()) return;
 
+    // The archive itself: parse, write back, and check what the client relies
+    // on: every record's stored bytes match its MD5, and the records are
+    // sorted and linked into the client's search tree.
     std::unique_ptr<lu::assets::PkArchive> archive;
-    try {
-        archive = std::make_unique<lu::assets::PkArchive>(file_data);
-    } catch (const std::exception& ex) {
-        auto& st = stats["pk:(archive)"];
-        st.parse_fail++;
-        if (st.messages.size() < g_max_messages) {
-            st.messages.push_back("PKERR " + pk_path.string() + ": " + ex.what());
+    {
+        auto& st = stats[".pk"];
+        auto fail = [&](const char* kind, const std::string& why) {
+            (std::string(kind) == "PARSE" ? st.parse_fail : st.mismatch)++;
+            if (st.messages.size() < g_max_messages) st.messages.push_back(std::string(kind) + " " + pk_path.string() + ": " + why);
+        };
+        try {
+            archive = std::make_unique<lu::assets::PkArchive>(file_data);
+            lu::assets::PkFile pk = lu::assets::pk_parse(file_data);
+            std::string problem;
+            if (lu::assets::pk_write(pk) != file_data) problem = "write-back differs";
+            for (size_t i = 0; i < pk.records.size() && problem.empty(); ++i) {
+                const auto& r = pk.records[i];
+                char md5[32];
+                lu::assets::pk_md5_hex(pk.stored[i], md5);
+                if (std::memcmp(md5, (r.is_compressed & 0xFF) ? r.compressed_hash : r.uncompressed_hash, 32) != 0)
+                    problem = "record " + std::to_string(i) + " MD5 does not match its stored bytes";
+            }
+            lu::assets::PkFile linked = pk;
+            lu::assets::pk_link_tree(linked);
+            for (size_t i = 0; i < pk.records.size() && problem.empty(); ++i)
+                if (pk.records[i].crc != linked.records[i].crc || pk.records[i].lower_crc != linked.records[i].lower_crc ||
+                    pk.records[i].upper_crc != linked.records[i].upper_crc)
+                    problem = "record " + std::to_string(i) + " is not where the client's search tree puts it";
+            if (problem.empty()) st.ok++;
+            else fail("DIFF", problem);
+        } catch (const std::exception& ex) {
+            fail("PARSE", ex.what());
+            if (!archive) return;
         }
-        return;
     }
 
     for (size_t i = 0; i < archive->entry_count(); ++i) {
         std::vector<uint8_t> data;
         try {
             data = archive->extract(i);
-        } catch (const std::exception&) {
-            continue; // extraction failures are pk-reader territory, not round-trip
+        } catch (const std::exception& ex) {
+            auto& st = stats["pk:(entry)"];
+            st.parse_fail++;
+            if (st.messages.size() < g_max_messages)
+                st.messages.push_back("PARSE " + pk_path.string() + "[entry " + std::to_string(i) + "]: " + ex.what());
+            continue;
         }
 
         const char* fmt = nullptr;
@@ -672,17 +701,21 @@ int main(int argc, char* argv[]) {
             std::string detail;
             if (dispatch(path, ext)) {
                 status = "NONE";   // e.g. an empty file
+                // The worst result over every check the file went through (a
+                // .pk has its own check and one per entry): one failure is not
+                // hidden by another check's OK.
+                int worst = 0;  // 1 OK, 2 QUIRK, 3 SKIP, 4 DIFF, 5 PARSE
+                static const char* names[] = {"NONE", "OK", "QUIRK", "SKIP", "DIFF", "PARSE"};
                 for (const auto& [k, st] : stats) {
                     auto [ok, pf, mm, sk, kq, nm] = before.count(k) ? before[k] : std::tuple<int, int, int, int, int, size_t>{};
-                    if (st.ok > ok) status = "OK";
-                    else if (st.parse_fail > pf) status = "PARSE";
-                    else if (st.mismatch > mm) status = "DIFF";
-                    else if (st.skipped > sk) status = "SKIP";
-                    else if (st.known_quirk > kq) status = "QUIRK";
-                    else continue;
-                    if (st.messages.size() > nm) detail = st.messages.back();
-                    break;
+                    const int r = st.parse_fail > pf ? 5 : st.mismatch > mm ? 4 : st.skipped > sk ? 3
+                                : st.known_quirk > kq ? 2 : st.ok > ok ? 1 : 0;
+                    if (r > worst) {
+                        worst = r;
+                        detail = st.messages.size() > nm ? st.messages.back() : std::string();
+                    }
                 }
+                status = names[worst];
             }
             for (char& c : detail) if (c == '\t' || c == '\n') c = ' ';
             printf("%s\t%s\t%s\t%s\n", status, ext.c_str(), path.string().c_str(), detail.c_str());

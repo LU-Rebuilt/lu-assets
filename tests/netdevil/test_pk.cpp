@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "netdevil/archive/pk/pk_reader.h"
+#include "netdevil/archive/pk/pk_writer.h"
 #include "netdevil/archive/sd0/sd0_reader.h"
 
 #include <cstring>
@@ -83,10 +84,11 @@ TEST(PK, EntrySize) {
     EXPECT_EQ(sizeof(PackIndexEntry), 100u);
 }
 
-TEST(PK, OpenEmpty) {
+// PackCatalog::OpenPack (0x01037ae0) deletes a pack with no records.
+TEST(PK, EmptyPackThrows) {
     auto pk_data = build_test_pk({});
-    PkArchive pk(pk_data);
-    EXPECT_EQ(pk.entry_count(), 0u);
+    EXPECT_THROW(PkArchive{pk_data}, PkError);
+    EXPECT_THROW(pk_parse(pk_data), PkError);
 }
 
 TEST(PK, ExtractUncompressed) {
@@ -153,4 +155,62 @@ TEST(PK, InvalidMagicThrows) {
 TEST(PK, TooSmallThrows) {
     std::vector<uint8_t> tiny = {0x6E, 0x64};
     EXPECT_THROW(PkArchive{tiny}, PkError);
+}
+
+TEST(PK, WriteGivesBackTheSameBytes) {
+    std::string t = "compressed file content here";
+    auto pk_data = build_test_pk({{{1, 2, 3}, false}, {{4, 5}, false}, {std::vector<uint8_t>(t.begin(), t.end()), true}});
+    PkFile pk = pk_parse(pk_data);
+    EXPECT_TRUE(pk.gaps.empty());
+    EXPECT_EQ(pk_write(pk), pk_data);
+}
+
+// Data out of record order, a gap left by a replaced file, and padding
+// garbage all come back as they were.
+TEST(PK, WriteKeepsLayoutGapsAndPadding) {
+    auto pk_data = build_test_pk({{{1, 2, 3}, false}, {{4, 5, 6, 7}, false}});
+    PkFile pk = pk_parse(pk_data);
+    pk.records[0].padding1 = 0xdeadbeef;
+    pk.records[1].is_compressed = 0x1000d00;  // upper bytes are not the flag
+    // Move record 0's data after a 3-byte gap at the end of the data area.
+    const uint32_t end = pk.records[1].data_offset + 4 + 5;
+    pk.gaps.push_back({pk.records[0].data_offset, std::vector<uint8_t>(8, 0xAB)});
+    pk.records[0].data_offset = end + 3;
+    pk.gaps.push_back({end, {9, 9, 9}});
+    const auto bytes = pk_write(pk);
+    PkFile again = pk_parse(bytes);
+    EXPECT_EQ(pk_write(again), bytes);
+    ASSERT_EQ(again.gaps.size(), 2u);
+    EXPECT_EQ(again.records[0].padding1, 0xdeadbeefu);
+    PkArchive archive(bytes);
+    EXPECT_EQ(archive.extract(0), (std::vector<uint8_t>{1, 2, 3}));
+    EXPECT_EQ(archive.extract(1), (std::vector<uint8_t>{4, 5, 6, 7}));
+}
+
+TEST(PK, CompactLikeTheClient) {
+    auto pk_data = build_test_pk({{{1, 2, 3}, false}, {{4, 5}, false}});
+    PkFile pk = pk_parse(pk_data);
+    pk.gaps.push_back({pk.records[1].data_offset + 2 + 5, {7, 7}});
+    PkFile c = pk_compact(pk);
+    EXPECT_EQ(c.revision, pk_parse(pk_data).revision + 1);
+    EXPECT_EQ(c.records[0].data_offset, 7u);
+    EXPECT_EQ(c.records[1].data_offset, 7u + 3 + 5);
+    EXPECT_TRUE(c.gaps.empty());
+}
+
+// BuildFileSearchTreeLinks: middle of [begin, end) is the node.
+TEST(PK, LinkTreeLikeTheClient) {
+    auto pk_data = build_test_pk({{{1}, false}, {{2}, false}, {{3}, false}, {{4}, false}, {{5}, false}});
+    PkFile pk = pk_parse(pk_data);
+    for (auto& r : pk.records) r.crc = 100 - r.crc;  // reverse order
+    pk_link_tree(pk);
+    for (size_t i = 0; i + 1 < pk.records.size(); ++i) EXPECT_LT(pk.records[i].crc, pk.records[i + 1].crc);
+    // [0,5): root 2; [0,2): 1 -> lower [0,1): 0; [3,5): 4 -> lower [3,4): 3.
+    EXPECT_EQ(pk.records[2].lower_crc, 1);
+    EXPECT_EQ(pk.records[2].upper_crc, 4);
+    EXPECT_EQ(pk.records[1].lower_crc, 0);
+    EXPECT_EQ(pk.records[1].upper_crc, -1);
+    EXPECT_EQ(pk.records[4].lower_crc, 3);
+    EXPECT_EQ(pk.records[0].lower_crc, -1);
+    EXPECT_EQ(pk.stored[0], (std::vector<uint8_t>{5}));
 }

@@ -5,7 +5,8 @@
 
 namespace lu::assets {
 
-// Parse a primary.pki pack index file.
+// Parse a primary.pki pack index file. Throws PkiError for a version other
+// than 3 or a file that ends early.
 PkiFile pki_parse(std::span<const uint8_t> data);
 
 } // namespace lu::assets

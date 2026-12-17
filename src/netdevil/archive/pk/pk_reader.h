@@ -8,11 +8,22 @@
 
 namespace lu::assets {
 
+// Read a whole .pk file (see PkFile), with the checks of the client's
+// PackCatalog::OpenPack (0x01037ae0), which deletes a pack that fails them:
+// at least 16 bytes, the magic, a TOC offset of at least 7 and inside the
+// file, 1 to 49,999 records, every record's data offset between 0 and the
+// TOC offset, and the records' data plus dividers (5 bytes each) adding up to
+// no more than the space before the TOC. Also checked here, as the client's
+// later reads would fail: the records fit before the last 8 bytes and each
+// record's data fits before the TOC.
+PkFile pk_parse(std::span<const uint8_t> data);
+
 // Represents an open PK archive for random-access reading.
 class PkArchive {
 public:
-    // Open a PK archive from a memory-mapped or loaded file buffer.
-    // The span must remain valid for the lifetime of the PkArchive.
+    // Open a PK archive from a memory-mapped or loaded file buffer, with
+    // OpenPack's checks (see pk_parse). The span must remain valid for the
+    // lifetime of the PkArchive.
     explicit PkArchive(std::span<const uint8_t> data);
 
     // Number of entries in the archive.
