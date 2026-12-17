@@ -39,7 +39,9 @@ The SD0 magic bytes include a version byte (`0x01`) at offset 3, but no version-
   (`Z_BEST_COMPRESSION`), as the client's own `Sd0Compress` does (it compresses downloads to
   store them in packs; empty input gives just the header), and as the client's files use: the corpus round trip
   reproduces all 2,538 readable `.sd0` files of the client history byte for byte
-- Damaged copies: 583 archived 1.7.45 and 1.9.76 map files (`.lvl`, `.lutriggers`, `.raw`,
+- Damaged copies: 583 distinct contents (counted once even when both clients ship them;
+  the lu-client-history sweep, counting per client path, finds 615 rejects, including a
+  CDClient.fdb in each and a 1.9.76 .evc) among the archived 1.7.45 and 1.9.76 map files (`.lvl`, `.lutriggers`, `.raw`,
   `.luz`, `.ast`) are a complete SD0 stream followed by leftover bytes (often part of
   another SD0 stream); in 552 of them the file is exactly as long as the content its stream
   inflates to. The client rejects them, and so does `sd0_decompress()`. Two `.sd0`
