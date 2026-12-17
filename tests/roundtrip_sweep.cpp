@@ -145,7 +145,7 @@ void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatSta
             stats.skipped++;
             if (stats.messages.size() < g_max_messages) {
                 stats.messages.push_back("SKIP  " + path.string() +
-                                         ": sd0 decompress failed (concatenated patcher stream?): " +
+                                         ": sd0 decompress failed (damaged copy: SD0 stream plus leftover bytes?): " +
                                          ex.what());
             }
             return;

@@ -11,6 +11,12 @@ bool sd0_is_compressed(std::span<const uint8_t> data) {
     return std::memcmp(data.data(), SD0_MAGIC, SD0_HEADER_SIZE) == 0;
 }
 
+// As the client's Sd0Decompress (0x0101c750, the pack-file reader) and
+// SaveDownloadedFile (0x010424fd, downloaded files): after the header, chunks
+// of [u32 size][zlib stream] until the data ends. A chunk of size 0 is
+// skipped. Each chunk inflates into a 0x40000-byte buffer, so a chunk that
+// inflates to more fails, as a chunk that runs past the end does. Anything
+// after the last chunk is part of a chunk, so there are no trailing bytes.
 std::vector<uint8_t> sd0_decompress(std::span<const uint8_t> data) {
     if (data.size() < SD0_HEADER_SIZE) {
         throw Sd0Error("SD0: data too small for header");
@@ -20,60 +26,37 @@ std::vector<uint8_t> sd0_decompress(std::span<const uint8_t> data) {
     }
 
     std::vector<uint8_t> output;
-    // Reserve a reasonable estimate - most files decompress to a few multiples of chunk size
     output.reserve(data.size() * 2);
 
     size_t pos = SD0_HEADER_SIZE;
-
     while (pos < data.size()) {
-        // Read chunk compressed size (u32 little-endian)
-        if (pos + 4 > data.size()) {
+        if (data.size() - pos < 4) {
             throw Sd0Error("SD0: truncated chunk size at offset " + std::to_string(pos));
         }
-
         uint32_t chunk_size = 0;
         std::memcpy(&chunk_size, data.data() + pos, 4);
         pos += 4;
-
-        if (chunk_size == 0) {
-            throw Sd0Error("SD0: zero-length chunk at offset " + std::to_string(pos - 4));
-        }
-        if (pos + chunk_size > data.size()) {
+        if (chunk_size == 0) continue;  // skipped, as the client does
+        if (chunk_size > data.size() - pos) {
             throw Sd0Error("SD0: chunk size " + std::to_string(chunk_size) +
                            " exceeds remaining data at offset " + std::to_string(pos));
         }
 
-        // Decompress this chunk with zlib
-        // Start with typical chunk size, grow if needed
         uLongf dest_len = SD0_CHUNK_SIZE;
-        size_t output_offset = output.size();
+        const size_t output_offset = output.size();
         output.resize(output_offset + dest_len);
-
-        int ret = uncompress(
-            output.data() + output_offset, &dest_len,
-            data.data() + pos, chunk_size
-        );
-
+        const int ret = uncompress(output.data() + output_offset, &dest_len, data.data() + pos, chunk_size);
         if (ret == Z_BUF_ERROR) {
-            // Buffer too small - retry with larger buffer
-            dest_len = SD0_CHUNK_SIZE * 4;
-            output.resize(output_offset + dest_len);
-            ret = uncompress(
-                output.data() + output_offset, &dest_len,
-                data.data() + pos, chunk_size
-            );
+            throw Sd0Error("SD0: chunk at offset " + std::to_string(pos) + " inflates to more than " +
+                           std::to_string(SD0_CHUNK_SIZE) + " bytes (the client's chunk buffer)");
         }
-
         if (ret != Z_OK) {
             throw Sd0Error("SD0: zlib decompression failed (error " + std::to_string(ret) +
                            ") at offset " + std::to_string(pos));
         }
-
-        // Trim to actual decompressed size
         output.resize(output_offset + dest_len);
         pos += chunk_size;
     }
-
     return output;
 }
 

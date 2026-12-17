@@ -137,3 +137,27 @@ TEST(SD0, CompressChunksAtBoundary) {
     EXPECT_EQ(chunk_count, 2);
     EXPECT_EQ(sd0_decompress(compressed), data);
 }
+
+// The client skips a chunk of size 0 (Sd0Decompress 0x0101c750).
+TEST(SD0, ZeroSizeChunkIsSkipped) {
+    const std::vector<uint8_t> payload = {'a', 'b', 'c'};
+    auto sd0 = sd0_compress(payload);
+    std::vector<uint8_t> with_zero(sd0.begin(), sd0.begin() + SD0_HEADER_SIZE);
+    with_zero.insert(with_zero.end(), {0, 0, 0, 0});
+    with_zero.insert(with_zero.end(), sd0.begin() + SD0_HEADER_SIZE, sd0.end());
+    with_zero.insert(with_zero.end(), {0, 0, 0, 0});
+    EXPECT_EQ(sd0_decompress(with_zero), payload);
+}
+
+// A chunk inflates into the client's 0x40000-byte buffer; more is an error.
+TEST(SD0, ChunkLargerThanClientBufferThrows) {
+    std::vector<uint8_t> big(SD0_CHUNK_SIZE + 1, 'x');
+    uLongf bound = compressBound(static_cast<uLong>(big.size()));
+    std::vector<uint8_t> z(bound);
+    ASSERT_EQ(compress2(z.data(), &bound, big.data(), static_cast<uLong>(big.size()), 9), Z_OK);
+    std::vector<uint8_t> sd0(SD0_MAGIC, SD0_MAGIC + SD0_HEADER_SIZE);
+    const uint32_t n = static_cast<uint32_t>(bound);
+    sd0.insert(sd0.end(), reinterpret_cast<const uint8_t*>(&n), reinterpret_cast<const uint8_t*>(&n) + 4);
+    sd0.insert(sd0.end(), z.begin(), z.begin() + bound);
+    EXPECT_THROW(sd0_decompress(sd0), Sd0Error);
+}

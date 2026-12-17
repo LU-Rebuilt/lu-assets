@@ -1,11 +1,13 @@
 # SD0 (Segmented Data 0) Compression Format
 
-**Extension:** (internal, embedded within `.pk` archives)
-**Used by:** PK archives to compress individual file entries
+**Extension:** `.sd0` (downloaded files, e.g. `versions/*.pk.sd0`), and inside `.pk` archives
+**Used by:** PK archives to compress individual file entries, and the patcher's downloads
 
 ## Overview
 
-SD0 is NetDevil's chunked compression wrapper around zlib. Compressed data is split into independently decompressible chunks of approximately 256 KB each, allowing partial decompression.
+SD0 is NetDevil's chunked compression wrapper around zlib. Compressed data is split into independently decompressible chunks of at most 256 KiB each.
+
+The client reads it in two places, with the same rules: `Sd0Decompress` (0x0101c750) for pack-file entries and `SaveDownloadedFile` (0x010424fd) for downloaded files.
 
 ## Binary Layout
 
@@ -27,15 +29,20 @@ The SD0 magic bytes include a version byte (`0x01`) at offset 3, but no version-
 ## Key Details
 
 - Little-endian byte order
-- Magic bytes: `73 64 30 01 FF` ("sd0" + version byte + terminator)
-- Header is exactly 5 bytes
-- Each chunk decompresses independently to approximately 256 KB (262,144 bytes)
-- Chunks repeat until all compressed data is consumed
-- Standard zlib (RFC 1950) compression within each chunk
-- Used exclusively inside PK archives for compressed file entries
-- `sd0_compress()` compresses each chunk at zlib level 9 (`Z_BEST_COMPRESSION`), matching
-  what real client-shipped files use — byte-identical round-trip verified against every
-  real sample checked (2539/2539 in the sandbox corpus)
+- Magic bytes: `73 64 30 01 FF` ("sd0" + version byte + terminator); a file of just the header is empty
+- Chunks run to the end of the data: there is no chunk count, total size or end marker
+- A chunk of size 0 is skipped
+- Each chunk is its own zlib (RFC 1950) stream, inflated into a 0x40000-byte (256 KiB) buffer;
+  a chunk that inflates to more, fails to inflate, or runs past the end of the data fails the
+  whole file (`SaveDownloadedFile` then deletes the output)
+- `sd0_compress()` cuts the input into 256 KiB chunks and compresses each at zlib level 9
+  (`Z_BEST_COMPRESSION`), which is what the client's files use: the corpus round trip
+  reproduces all 2,538 readable `.sd0` files of the client history byte for byte
+- Damaged copies: 583 archived 1.7.45 and 1.9.76 map files (`.lvl`, `.lutriggers`, `.raw`,
+  `.luz`, `.ast`) are a complete SD0 stream followed by leftover bytes (often part of
+  another SD0 stream); in 552 of them the file is exactly as long as the content its stream
+  inflates to. The client rejects them, and so does `sd0_decompress()`. Two `.sd0`
+  downloads in the history are truncated.
 
 ## References
 
