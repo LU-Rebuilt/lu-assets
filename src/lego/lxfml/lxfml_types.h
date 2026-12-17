@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include <stdexcept>
 
@@ -15,8 +16,8 @@ namespace lu::assets {
 //   - NexusDashboard (github.com/DarkflameUniverse/NexusDashboard) — LXFML parsing reference
 
 // LXFML (LEGO XML Format Markup Language) brick model parser.
-// 2,444 .lxfml files in the client's BrickModels/ directory.
-// Standard XML format — parsed with pugixml.
+// Brick models (see README.md for corpus counts).
+// Read from the lossless XML tree in common/xml.
 //
 // Top-level structure:
 //   <LXFML versionMajor="4|5" versionMinor="..." name="...">
@@ -77,12 +78,28 @@ struct LxfmlApplication {
     std::string name;
     int32_t version_major = 0;
     int32_t version_minor = 0;
+
+    bool operator==(const LxfmlApplication&) const = default;
+};
+
+// Any other <Meta> child. LDD's own part database (its Assemblies/*.lxfml) writes
+// <Author name>, one <Annotation key="value"/> per catalog field (platformid,
+// maingroupname, designname, ...), <DefaultCamera lat lon> and <PartMap ...>.
+struct LxfmlMetaItem {
+    size_t position = 0;  // index among the <Meta> children
+    std::string element;
+    std::vector<std::pair<std::string, std::string>> attrs;  // in file order
+
+    bool operator==(const LxfmlMetaItem&) const = default;
 };
 
 struct LxfmlMeta {
     LxfmlApplication application;
     std::string brand;              // <Brand name="..."/>
     std::string brick_set_version;  // <BrickSet version="..."/>
+    std::vector<LxfmlMetaItem> other;
+
+    bool operator==(const LxfmlMeta&) const = default;
 };
 
 // ── Cameras ───────────────────────────────────────────────────────────────────
@@ -91,6 +108,9 @@ struct LxfmlCamera {
     int32_t ref_id = 0;
     std::string name;           // optional attribute
     float field_of_view = 80.0f;
+    // orthographic="true|false", after fieldOfView (seen in LDD 3.1 files).
+    bool has_orthographic = false;
+    bool orthographic = false;
     float distance = 0.0f;
 
     // Format B (v5): 4x3 matrix [r00,r01,r02, r10,r11,r12, r20,r21,r22, tx,ty,tz]
@@ -104,6 +124,8 @@ struct LxfmlCamera {
     float angle = 0.0f;
     float ax = 0.0f, ay = 1.0f, az = 0.0f;
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+
+    bool operator==(const LxfmlCamera&) const = default;
 };
 
 // ── Bricks (main LU placement format) ────────────────────────────────────────
@@ -119,6 +141,8 @@ struct LxfmlBone {
     float angle = 0.0f;
     float ax = 0.0f, ay = 1.0f, az = 0.0f;
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+
+    bool operator==(const LxfmlBone&) const = default;
 };
 
 struct LxfmlPart {
@@ -127,6 +151,8 @@ struct LxfmlPart {
     std::string materials;       // comma-separated material IDs, e.g. "21" or "26,1"
     std::string decoration;      // optional: comma-separated decoration IDs
     std::vector<LxfmlBone> bones;
+
+    bool operator==(const LxfmlPart&) const = default;
 };
 
 struct LxfmlBrick {
@@ -135,6 +161,8 @@ struct LxfmlBrick {
     bool has_item_nos = false;
     std::string item_nos;
     std::vector<LxfmlPart> parts;
+
+    bool operator==(const LxfmlBrick&) const = default;
 };
 
 // ── RigidSystems (physics articulation) ───────────────────────────────────────
@@ -151,6 +179,8 @@ struct LxfmlRigidRef {
     float ax = 0.0f, ay = 0.0f, az = 0.0f;  // constraint axis (scalar form)
     float zx = 0.0f, zy = 0.0f, zz = 1.0f;  // constraint z-axis (scalar form)
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;  // anchor position (scalar form)
+
+    bool operator==(const LxfmlRigidRef&) const = default;
 };
 
 // Reference to a Scene Group within a Joint constraint.
@@ -159,14 +189,19 @@ struct LxfmlGroupRef {
     float ax = 0.0f, ay = 0.0f, az = 0.0f;  // constraint axis
     float zx = 0.0f, zy = 0.0f, zz = 1.0f;  // constraint z-axis
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;  // anchor position
+
+    bool operator==(const LxfmlGroupRef&) const = default;
 };
 
 // Physics joint between two rigid bodies or scene groups.
-// type="hinge" is the only observed type in client files.
+// type is "hinge" or "ball", the two the client's ReadJoint (0x00966de0) accepts
+// (corpus: 30,579 hinge, 409 ball).
 struct LxfmlJoint {
     std::string type;
     std::vector<LxfmlRigidRef> rigid_refs;   // present in RigidSystem joints
     std::vector<LxfmlGroupRef> group_refs;   // present in Scene/GroupSystem joints
+
+    bool operator==(const LxfmlJoint&) const = default;
 };
 
 // A rigid body consisting of one or more bones sharing a transformation.
@@ -181,12 +216,16 @@ struct LxfmlRigid {
     float ax = 0.0f, ay = 1.0f, az = 0.0f;
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;
     std::vector<int32_t> bone_refs;  // parsed from "0,1,2" boneRefs attribute
+
+    bool operator==(const LxfmlRigid&) const = default;
 };
 
 // One articulated rigid body system — a set of rigids connected by joints.
 struct LxfmlRigidSystem {
     std::vector<LxfmlRigid> rigids;
     std::vector<LxfmlJoint> joints;
+
+    bool operator==(const LxfmlRigidSystem&) const = default;
 };
 
 // ── GroupSystems (real data, contrary to the old "always empty" assumption) ─────
@@ -195,16 +234,18 @@ struct LxfmlRigidSystem {
 // from both LxfmlSceneGroup (v4) and LxfmlV2Group (v2); this is the <Group> element
 // found inside <GroupSystems><GroupSystem>. Recursively nestable (a Group's children
 // can themselves be Group elements — real files exercise this). Present with real
-// data in 82/1966 real client files; every other file has either no GroupSystems
+// data in 151/3730 corpus files; every other file has either no GroupSystems
 // element or exactly one empty <GroupSystem> child (see LxfmlFile::group_system_count).
 struct LxfmlGroupSystemGroup {
     float transformation[12] = {1,0,0, 0,1,0, 0,0,1, 0,0,0};
     float pivot[3] = {0,0,0};
     std::vector<int32_t> part_refs;   // parsed from "18,22,0,..." partRefs attribute
     std::vector<LxfmlGroupSystemGroup> children; // nested Group elements
+
+    bool operator==(const LxfmlGroupSystemGroup&) const = default;
 };
 
-// ── Models (v2 LDD-native placement format, 6/1966 real client files) ───────
+// ── Models (v2 LDD-native placement format, 6/3730 corpus files) ───────
 //
 // A wholly distinct sub-format from v4 Scene / v5 Bricks: uses rotation-pivot
 // attributes (rotPivW/X/Y/Z, a quaternion) instead of angle-axis or a matrix, has
@@ -219,6 +260,8 @@ struct LxfmlGroupSystemGroup {
 struct LxfmlSubBrick {
     int32_t material_id = 0;
     int32_t surface_id = 0;
+
+    bool operator==(const LxfmlSubBrick&) const = default;
 };
 
 // Note: all float fields on LxfmlV2Brick/LxfmlV2Group/LxfmlV2Model below are DOUBLE
@@ -243,6 +286,8 @@ struct LxfmlV2Brick {
     double rot_piv_w = 1.0, rot_piv_x = 0.0, rot_piv_y = 0.0, rot_piv_z = 0.0;
     double x = 0.0, y = 0.0, z = 0.0;
     std::vector<LxfmlSubBrick> sub_bricks;
+
+    bool operator==(const LxfmlV2Brick&) const = default;
 };
 
 // Records the interleaving of Brick/Group children within a v2 Group or Model — real
@@ -252,6 +297,8 @@ struct LxfmlV2Brick {
 struct LxfmlV2ChildRef {
     enum class Kind { Brick, Group } kind;
     size_t index; // index into the parent's bricks or groups vector
+
+    bool operator==(const LxfmlV2ChildRef&) const = default;
 };
 
 struct LxfmlV2Group {
@@ -268,6 +315,8 @@ struct LxfmlV2Group {
     std::vector<LxfmlV2Brick> bricks;
     std::vector<LxfmlV2Group> groups; // Groups can nest inside Groups
     std::vector<LxfmlV2ChildRef> child_order; // real document order of the above two
+
+    bool operator==(const LxfmlV2Group&) const = default;
 };
 
 struct LxfmlV2Model {
@@ -281,6 +330,8 @@ struct LxfmlV2Model {
     // DIRECT children of Model, with no intermediate Group wrapper at all.
     std::vector<LxfmlV2Brick> bricks;
     std::vector<LxfmlV2ChildRef> child_order; // real document order of the above two
+
+    bool operator==(const LxfmlV2Model&) const = default;
 };
 
 // ── Scene (v4 LDD placement format) ──────────────────────────────────────────
@@ -290,6 +341,8 @@ struct LxfmlV2Model {
 struct LxfmlSubMaterial {
     int32_t surface_id = 0;
     int32_t material_id = 0;
+
+    bool operator==(const LxfmlSubMaterial&) const = default;
 };
 
 // Per-surface decoration override on a Scene Part. Real but rare (9 occurrences
@@ -297,6 +350,8 @@ struct LxfmlSubMaterial {
 struct LxfmlDecoration {
     int32_t surface_id = 0;
     int32_t decoration_id = 0;
+
+    bool operator==(const LxfmlDecoration&) const = default;
 };
 
 // A brick placed in the Scene hierarchy. Uses angle-axis + translation,
@@ -322,6 +377,8 @@ struct LxfmlScenePart {
     // derivable from the part's other fields. Ignored when sub_materials/decorations
     // is non-empty (always open in that case).
     bool empty_self_closed = true;
+
+    bool operator==(const LxfmlScenePart&) const = default;
 };
 
 // A logical group of parts in the Scene with a shared transform.
@@ -337,6 +394,8 @@ struct LxfmlSceneGroup {
     // Same per-instance self-closed-vs-open-empty choice as LxfmlScenePart::
     // empty_self_closed — applies when parts and joints are both empty.
     bool empty_self_closed = true;
+
+    bool operator==(const LxfmlSceneGroup&) const = default;
 };
 
 struct LxfmlSceneModel {
@@ -345,15 +404,19 @@ struct LxfmlSceneModel {
     std::vector<LxfmlJoint> joints; // Joint elements at the Model level (sibling of
                                      // Group, not nested inside one) — real files use
                                      // both placements.
+
+    bool operator==(const LxfmlSceneModel&) const = default;
 };
 
 struct LxfmlScene {
     bool has_camera_ref_id = true; // real files omit this attribute 311/715 of the time
     int32_t camera_ref_id = -1;
     std::vector<LxfmlSceneModel> models;
+
+    bool operator==(const LxfmlScene&) const = default;
 };
 
-// ── BuildingInstructions content (real but very rare: 1/1966 real client files) ──
+// ── BuildingInstructions content (real but very rare: 1/3730 corpus files) ──
 //
 // Contrary to the old "always empty" assumption, BuildingInstructions can contain a
 // real, recursively-nested build sequence: <BuildingInstructions><BuildingInstruction>
@@ -361,6 +424,8 @@ struct LxfmlScene {
 
 struct LxfmlPartRef {
     int32_t part_ref_id = 0;
+
+    bool operator==(const LxfmlPartRef&) const = default;
 };
 
 struct LxfmlStep {
@@ -369,10 +434,14 @@ struct LxfmlStep {
     int32_t camera_ref_id = 0;
     std::vector<LxfmlPartRef> part_refs;
     std::vector<LxfmlStep> steps; // nested sub-steps
+
+    bool operator==(const LxfmlStep&) const = default;
 };
 
 struct LxfmlBuildingInstruction {
     std::vector<LxfmlStep> steps;
+
+    bool operator==(const LxfmlBuildingInstruction&) const = default;
 };
 
 // ── File root ─────────────────────────────────────────────────────────────────
@@ -384,7 +453,7 @@ struct LxfmlBuildingInstruction {
 // many children it has.
 
 // Which top-level placement format this file uses. Exactly one is ever present in a
-// real file (1244 Bricks / 715 Scene / 6 Models out of 1966 real client files) — the
+// real file (2021 Bricks / 1703 Scene / 6 Models out of 3730 corpus files) — the
 // writer picks the matching serializer based on this rather than re-deriving it from
 // which vector happens to be non-empty.
 enum class LxfmlFormat {
@@ -432,13 +501,13 @@ struct LxfmlFile {
     // file, but modeled as a vector rather than assumed). Each GroupSystem holds zero
     // or more top-level <Group> elements (see LxfmlGroupSystemGroup) — real files are
     // usually empty here (contrary to the format's old "always empty" assumption; see
-    // LxfmlGroupSystemGroup's doc comment), but 82/1966 have real grouping data.
+    // LxfmlGroupSystemGroup's doc comment), but 151/3730 corpus files have real grouping data.
     bool has_group_systems = false;
     std::vector<std::vector<LxfmlGroupSystemGroup>> group_systems;
 
     // BuildingInstructions: present in 3 shapes in real files — self-closed
     // (<BuildingInstructions/>), open-empty with whitespace, or fully absent. The vast
-    // majority of real files (1965/1966) are one of these 3 shapes with no real content;
+    // majority of real files (3729/3730) are one of these 3 shapes with no real content;
     // exactly 1 real file has genuine <BuildingInstruction><Step>... data (see
     // LxfmlBuildingInstruction), in which case the shape is OpenEmpty and
     // building_instruction_data holds the parsed content.
@@ -448,5 +517,13 @@ struct LxfmlFile {
 
     // Prepacks: v2-format files only, always self-closed and empty in real samples.
     bool has_prepacks = false;
+
+    // What the source held that this model does not: element paths ("LXFML/Meta/
+    // Annotation"), attributes ("LXFML/Bricks/Brick@foo"), text, comments, and numbers
+    // that did not parse. Empty for a file the model holds completely; lxfml_write
+    // cannot reproduce anything listed here.
+    std::vector<std::string> unmodeled;
+
+    bool operator==(const LxfmlFile&) const = default;
 };
 } // namespace lu::assets

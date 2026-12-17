@@ -60,6 +60,7 @@
 #include "forkparticle/effect/effect_writer.h"
 #include "lego/brick_geometry/brick_geometry_reader.h"
 #include "lego/brick_geometry/brick_geometry_writer.h"
+#include "common/xml/xml_doc.h"
 #include "lego/lxfml/lxfml_reader.h"
 #include "lego/lxfml/lxfml_writer.h"
 #include "havok/unified/hkx_reader.h"
@@ -318,99 +319,101 @@ void check_hkx(const fs::path& path, FormatStats& stats) {
     }
 }
 
-// LXFML mismatches fall into two buckets: a genuine bug, or one of two documented,
-// unfixable source-file quirks (see lxfml_writer.h):
-//   1. A ~0.05-1% float tie-break case where the .NET tool's original formatter picked a
-//      different (but equally valid, same-bit-pattern-on-reparse) 17-significant-digit
-//      string than ours does.
-//   2. A one-off hand-edited anomaly in the shipped asset itself (stray tab used for
-//      indentation, a truncated/hand-typed decimal literal, a stray extra byte) — these
-//      affect a small, fixed list of specific files, not a discoverable format rule.
-// This walks both buffers and, at each point of divergence, widens to the enclosing
-// numeric token on each side; if the two numbers are equal as either float or double,
-// it's bucket 1. Anything else (including a length mismatch, which bucket 2's anomalies
-// usually cause) is reported as a real mismatch.
-struct NumSpan { size_t start, end; };
-NumSpan lxfml_numeric_span(const std::vector<uint8_t>& buf, size_t i) {
-    auto is_num_char = [](uint8_t c) {
-        return static_cast<bool>(isdigit(c)) || c == '.' || c == '-' || c == 'E' ||
-               c == 'e' || c == '+';
-    };
-    size_t s = i, e = i;
-    while (s > 0 && is_num_char(buf[s - 1])) s--;
-    while (e < buf.size() && is_num_char(buf[e])) e++;
-    return {s, e};
-}
-
-bool lxfml_is_float_tie(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
-    size_t ia = 0, ib = 0;
-    bool any_diff = false;
-    while (ia < a.size() && ib < b.size()) {
-        if (a[ia] == b[ib]) { ia++; ib++; continue; }
-        any_diff = true;
-        NumSpan sa = lxfml_numeric_span(a, ia);
-        NumSpan sb = lxfml_numeric_span(b, ib);
-        if (sa.end == sa.start || sb.end == sb.start) return false;
-        std::string na(a.begin() + sa.start, a.begin() + sa.end);
-        std::string nb(b.begin() + sb.start, b.begin() + sb.end);
-        char* enda; char* endb;
-        double da = strtod(na.c_str(), &enda);
-        double db = strtod(nb.c_str(), &endb);
-        if (enda == na.c_str() || endb == nb.c_str()) return false;
-        bool equal = (da == db) || (static_cast<float>(da) == static_cast<float>(db));
-        if (!equal) return false;
-        ia = sa.end; ib = sb.end;
-    }
-    if (ia != a.size() || ib != b.size()) return false;
-    return any_diff;
-}
-
-// Files with known one-off hand-edited anomalies in the shipped asset itself (see the
-// comment above) — never expected to round-trip byte-perfectly. Matched by filename
-// since the anomaly is specific to that exact shipped file, not a derivable rule.
-bool lxfml_is_known_anomaly(const fs::path& path) {
-    static const std::vector<std::string> names = {
-        "allbricks.lxfml", "cre_dragon.lxfml", "cre_dragon_named.lxfml", "cre_burno.lxfml",
-        "env_nim_pr_doghouse.lxfml", "glass_minifig.lxfml", "mf_ninja-maelstrom_01.lxfml",
-        "env_ng_ninjago_spinjitzu_railpost_large_earth.lxfml",
-        "smash_won_fv_pedistalwarrior.lxfml", "smash_won_gnar_crate-tiny-03.lxfml",
-    };
-    std::string fname = path.filename().string();
-    return std::find(names.begin(), names.end(), fname) != names.end();
-}
-
-void check_lxfml(const fs::path& path, FormatStats& stats) {
+// Lossless XML tree: parse -> write must give back every byte.
+void check_xml_dom(const fs::path& path, FormatStats& stats) {
     auto data = read_file(path);
     if (data.empty()) return;
-
-    std::vector<uint8_t> out;
+    // SD0-compressed copies: check the content, as check_file does.
+    if (data.size() >= 5 && memcmp(data.data(), "sd0\x01\xff", 5) == 0) {
+        try {
+            data = lu::assets::sd0_decompress(data);
+        } catch (const std::exception& ex) {
+            stats.skipped++;
+            if (stats.messages.size() < g_max_messages)
+                stats.messages.push_back("SKIP  " + path.string() + ": sd0 decompress failed: " + ex.what());
+            return;
+        }
+    }
+    std::string out;
     try {
-        auto lxfml = lu::assets::lxfml_parse(data);
-        auto out_str = lu::assets::lxfml_write(lxfml);
-        out.assign(out_str.begin(), out_str.end());
+        out = lu::assets::xml_write(lu::assets::xml_parse(data));
     } catch (const std::exception& ex) {
         stats.parse_fail++;
-        if (stats.messages.size() < g_max_messages) {
+        if (stats.messages.size() < g_max_messages)
             stats.messages.push_back("PARSE " + path.string() + ": " + ex.what());
-        }
         return;
     }
-
-    if (out == data) {
+    if (out.size() == data.size() && memcmp(out.data(), data.data(), data.size()) == 0) {
         stats.ok++;
         return;
     }
-    if (lxfml_is_known_anomaly(path) || lxfml_is_float_tie(data, out)) {
+    stats.mismatch++;
+    if (stats.messages.size() < g_max_messages)
+        stats.messages.push_back("DIFF  " + path.string() + ": XML tree did not give back the same bytes");
+}
+
+// LXFML: the typed reader must hold everything in the file (LxfmlFile::unmodeled
+// empty), and writing and reading back must give the same model. lxfml_write
+// regenerates the XML, so a file written in another style (float spelling, attribute
+// order, indentation) comes back with the same content but different bytes: QUIRK.
+// Byte-exact editing goes through the lossless XML tree (checked as ".lxfml(xml)").
+void check_lxfml(const fs::path& path, FormatStats& stats) {
+    auto data = read_file(path);
+    if (data.empty()) return;
+    auto note = [&](const std::string& m) {
+        if (stats.messages.size() < g_max_messages) stats.messages.push_back(m);
+    };
+
+    lu::assets::LxfmlFile lxfml;
+    std::string out_str;
+    try {
+        lxfml = lu::assets::lxfml_parse(data);
+        out_str = lu::assets::lxfml_write(lxfml);
+    } catch (const std::exception& ex) {
+        stats.parse_fail++;
+        note("PARSE " + path.string() + ": " + ex.what());
+        return;
+    }
+    // Stray text between elements (two hand-edited files carry a lone "\\") has no
+    // place in the model; anything else unmodeled is a gap in the reader.
+    bool only_text = !lxfml.unmodeled.empty();
+    for (const auto& u : lxfml.unmodeled)
+        if (!u.ends_with(" text")) only_text = false;
+    if (only_text) {
+        stats.known_quirk++;
+        note("QUIRK " + path.string() + ": stray text dropped: " + lxfml.unmodeled[0]);
+        return;
+    }
+    if (!lxfml.unmodeled.empty()) {
+        stats.mismatch++;
+        std::string list;
+        for (size_t i = 0; i < lxfml.unmodeled.size() && i < 4; ++i)
+            list += (i ? ", " : "") + lxfml.unmodeled[i];
+        if (lxfml.unmodeled.size() > 4) list += ", ... (" + std::to_string(lxfml.unmodeled.size()) + ")";
+        note("DIFF  " + path.string() + ": not in the typed model: " + list);
+        return;
+    }
+    if (out_str.size() == data.size() && memcmp(out_str.data(), data.data(), data.size()) == 0) {
+        stats.ok++;
+        return;
+    }
+    lu::assets::LxfmlFile again;
+    try {
+        std::vector<uint8_t> out(out_str.begin(), out_str.end());
+        again = lu::assets::lxfml_parse(out);
+    } catch (const std::exception& ex) {
+        stats.mismatch++;
+        note("DIFF  " + path.string() + ": written file does not parse: " + ex.what());
+        return;
+    }
+    // Ignore the whole-file line ending only; everything else must survive.
+    again.uses_double_cr_line_endings = lxfml.uses_double_cr_line_endings;
+    if (again == lxfml) {
         stats.known_quirk++;
         return;
     }
     stats.mismatch++;
-    if (stats.messages.size() < g_max_messages) {
-        char buf[160];
-        snprintf(buf, sizeof(buf), "DIFF  %s: size %zu -> %zu, first diff @ 0x%zx",
-                 path.string().c_str(), data.size(), out.size(), first_diff(data, out));
-        stats.messages.push_back(buf);
-    }
+    note("DIFF  " + path.string() + ": content changed by write and read back");
 }
 
 // Round-trip every Gamebryo-format entry inside a .pk archive. Entries are identified by
@@ -644,6 +647,13 @@ int main(int argc, char* argv[]) {
             check_sd0(path, stats[".sd0"]);
             return true;
         }
+        // XML formats: the lossless tree first, then the format's own reader.
+        if (ext == ".xml") {
+            check_xml_dom(path, stats[".xml"]);
+            return true;
+        }
+        if (ext == ".lxfml" || ext == ".lutriggers" || ext == ".aud")
+            check_xml_dom(path, stats[ext + "(xml)"]);
         if (ext == ".lxfml") {
             check_lxfml(path, stats[".lxfml"]);
             return true;

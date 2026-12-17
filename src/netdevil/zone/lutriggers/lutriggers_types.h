@@ -25,31 +25,44 @@ struct LuTriggersError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// Read by the client's LWOTriggerCommand::ReadFromXml (0x0107f4ca): id and target are
+// required (the command is dropped without them); targetName and args are optional.
 struct LuTriggerCommand {
     std::string id;
     std::string target;
+    bool has_target_name = false;  // 686/3904 corpus commands
+    std::string target_name;
+    bool has_args = true;          // absent on 188/3904
     std::string args;
+
+    bool operator==(const LuTriggerCommand&) const = default;
 };
 
 struct LuTriggerEvent {
     std::string id;
     std::vector<LuTriggerCommand> commands;
+
+    bool operator==(const LuTriggerEvent&) const = default;
 };
 
 struct LuTrigger {
     uint32_t id = 0;
-    bool enabled = false;
+    bool enabled = false;  // the client reads an integer; non-zero is enabled
     std::vector<LuTriggerEvent> events;
+
+    bool operator==(const LuTrigger&) const = default;
 };
 
+// LevelTriggerManager::ReadTriggersXml (0x01089875) reads nextID, then each <trigger>
+// through LWOTriggerDefinition::ReadFromXml (0x01086878: id, enabled, <event>s).
 struct LuTriggersFile {
-    // The original file bytes, verbatim. XML formatting (whitespace, attribute order,
-    // quoting) has no canonical binary form, so byte-identical round-trips carry the
-    // source bytes; lutriggers_write emits these. Structured edits must regenerate the XML
-    // and cannot be byte-identical to the original file.
-    std::vector<uint8_t> raw;
-
     uint32_t next_id = 0;
     std::vector<LuTrigger> triggers;
+
+    // What the source held that this model does not (element and attribute paths,
+    // text, bad numbers). Empty for every corpus file; lutriggers_write drops these.
+    std::vector<std::string> unmodeled;
+
+    bool operator==(const LuTriggersFile&) const = default;
 };
 } // namespace lu::assets

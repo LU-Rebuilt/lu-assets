@@ -454,3 +454,53 @@ TEST(LXFML, UpconvertRejectsFormatNone) {
     ASSERT_EQ(src.format, LxfmlFormat::None);
     EXPECT_THROW(lxfml_upconvert_to_v5(src), LxfmlError);
 }
+
+TEST(LXFML, UnreadContentIsListed) {
+    const std::string src =
+        "<?xml version=\"1.0\"?>\n<LXFML versionMajor=\"5\" versionMinor=\"0\" extra=\"1\">\n"
+        "  <Bricks>\n    <Brick refID=\"0\" designID=\"x\">\n      <Mystery/>\n    </Brick>\n"
+        "  </Bricks>\n  <!-- note -->\n</LXFML>\n";
+    auto f = lxfml_parse(to_bytes(src));
+    std::vector<std::string> want = {
+        "LXFML@extra", "LXFML/Bricks/Brick/Mystery", "LXFML comment",
+        "@designID=\"x\" (not an integer)",
+    };
+    EXPECT_EQ(f.unmodeled, want);
+    EXPECT_TRUE(lxfml_parse(to_bytes(MINIMAL_LXFML)).unmodeled.empty());
+}
+
+TEST(LXFML, BadFloatListIsListed) {
+    const std::string src =
+        "<LXFML versionMajor=\"5\" versionMinor=\"0\"><Bricks><Brick refID=\"0\" designID=\"1\">"
+        "<Part refID=\"0\" designID=\"1\" materials=\"1\"><Bone refID=\"0\" transformation=\"1,0,0\"/>"
+        "</Part></Brick></Bricks></LXFML>";
+    auto f = lxfml_parse(to_bytes(src));
+    ASSERT_EQ(f.unmodeled.size(), 1u);
+    EXPECT_NE(f.unmodeled[0].find("not 12 comma-separated numbers"), std::string::npos);
+}
+
+TEST(LXFML, OtherMetaItemsAndOrthographicCameraRoundTrip) {
+    const std::string src =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\r\n"
+        "<LXFML versionMajor=\"4\" versionMinor=\"0\" name=\"9244\">\r\n"
+        "  <Meta>\r\n"
+        "    <Application name=\"LEGO Digital Designer\" versionMajor=\"2\" versionMinor=\"1\"/>\r\n"
+        "    <Author name=\"someone\"/>\r\n"
+        "    <Annotation designname=\"TRANSMISSION LINK\"/>\r\n"
+        "  </Meta>\r\n"
+        "  <Cameras>\r\n"
+        "    <Camera refID=\"0\" fieldOfView=\"80\" orthographic=\"true\" distance=\"10\" angle=\"0\" ax=\"0\" ay=\"1\" az=\"0\" tx=\"0\" ty=\"0\" tz=\"0\"/>\r\n"
+        "  </Cameras>\r\n"
+        "</LXFML>\r\n";
+    auto f = lxfml_parse(to_bytes(src));
+    EXPECT_TRUE(f.unmodeled.empty());
+    ASSERT_EQ(f.meta.other.size(), 2u);
+    EXPECT_EQ(f.meta.other[0].position, 1u);
+    EXPECT_EQ(f.meta.other[0].element, "Author");
+    EXPECT_EQ(f.meta.other[1].attrs[0].first, "designname");
+    ASSERT_EQ(f.cameras.size(), 1u);
+    EXPECT_TRUE(f.cameras[0].has_orthographic);
+    EXPECT_TRUE(f.cameras[0].orthographic);
+    auto again = lxfml_parse(to_bytes(lxfml_write(f)));
+    EXPECT_EQ(again, f);
+}

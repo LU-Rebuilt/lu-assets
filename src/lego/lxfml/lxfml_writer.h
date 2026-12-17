@@ -5,20 +5,16 @@
 
 namespace lu::assets {
 
-// Serialize an LxfmlFile back to LXFML XML text.
+// Regenerate LXFML XML text from the typed model, in the style most files use: v4/v5
+// floats with 17 significant digits, the usual attribute order per element, two-space
+// indentation, and the file's line ending ("\r\n", or "\r\r\n" when
+// uses_double_cr_line_endings). v2 Models files use fixed 8-decimal floats and
+// alphabetical attributes, matching all 6 corpus samples.
 //
-// Byte-perfect for the overwhelming majority of real content: v5 Bricks and v4 Scene
-// float attributes are formatted with 17 significant digits and round-half-away-from-
-// zero tie-breaking, matching real files exactly except in the rare case (~0.05% of
-// values in the real corpus) where the true value sits precisely on a decimal tie at
-// the 17th digit — LEGO Digital Designer/LU's own tool (almost certainly .NET) breaks
-// those ties using its internal Grisu3/Dragon4 algorithm's implementation-specific
-// state, which isn't derivable without running that exact algorithm; our output may
-// differ from the original by 1 in the last decimal digit in those cases (the value
-// itself is unchanged — both strings parse back to the identical double).
-//
-// v2 Models format uses fixed 8-decimal-place float formatting and alphabetically-
-// sorted attributes, both verified byte-exact against all 6 real v2 files.
+// Of the 3,730 corpus files, 2,020 come back byte for byte; the rest come back with the
+// same content in another spelling (float digits, attribute order, tabs, " />"). To keep
+// a file's exact bytes, edit its XmlDocument (common/xml) instead. Content listed in
+// LxfmlFile::unmodeled is not written.
 std::string lxfml_write(const LxfmlFile& lxfml);
 
 } // namespace lu::assets

@@ -1,20 +1,64 @@
 # LXFML (LEGO XML Format Markup Language) Format
 
 **Extension:** `.lxfml`
-**Used by:** The LEGO Universe client (2,444 files in BrickModels/) to define brick model assemblies with part placement, materials, and physics articulation
+**Used by:** the LEGO Universe client for brick models (res/brickmodels/, and the
+UserMade/ models the server sends down), and LEGO Digital Designer's own part database
+(Assemblies/*.lxfml).
 
 ## Overview
 
-LXFML is LEGO's standard XML format for brick model definitions. LU uses version 5 (LDDExtended) with a Bricks/Part/Bone hierarchy for placement, while older version 4 (LDD) uses a Scene/Group/Part hierarchy. Files include camera definitions, rigid body systems for physics joints, and 4x3 transformation matrices.
+LXFML is LEGO's XML format for brick models. Three major versions exist, each with its own
+placement hierarchy:
 
-## XML Structure
+| Version | Placement | Written by |
+|---------|-----------|------------|
+| 5.0 | `<Bricks><Brick><Part><Bone transformation=...>` | LEGO Universe tools and server ("LEGO Universe" 0.0, "CCOP" 0.0), LDD |
+| 4.0 | `<Scene><Model><Group><Part angle ax ay az tx ty tz>` | LEGO Digital Designer 2.1–4.1 |
+| 2.1 | `<Models><Model><Group><Brick rotPivW ... x y z>` | early LDD |
+
+Corpus (every distinct `.lxfml` in the client history database, 3,730 files):
+
+| | Files |
+|---|---|
+| v5.0 | 2,021 (1,092 "LEGO Universe", 787 "CCOP", 103 LDD, 39 without `<Application>`) |
+| v4.0 | 1,703 (1,366 LDD, 337 without `<Application>`) |
+| v2.1 | 6 |
+| with `<RigidSystem>` | 1,989 |
+| Joint types | hinge 30,579, ball 409 |
+| with real `<BuildingInstruction>` steps | 1 |
+| with `<Annotation>` and other LDD catalog `<Meta>` items | 63 (LDD's part database) |
+
+## How the client reads it
+
+The client has two loaders (Ghidra, legouniverse.exe):
+
+- `ModelLoaderLXFML5` (0x00969d30). `LXFML5Tester::Test` (0x00966540) and
+  `ReadHeader` (0x009666f0) accept a file only if the root is `<LXFML>` and
+  `versionMajor`/`versionMinor` are exactly 5.0; anything else is a VersionError.
+  `ReadHeader` then reads `name`. Readers exist for Meta (0x00967960), Cameras
+  (0x00969ed0: `refID`, `fieldOfView`, `orthographic`, ...), Brick (0x0096c740:
+  `refID`, `designID` (must be non-zero), `itemNos`, `uuid`), Part (0x0096b8a0, incl.
+  `decoration`), Bone (0x0096a210), RigidSystems/Rigid (`boneRefs`), Joint (0x00966de0:
+  type `ball` or `hinge`, `RigidRef rigidRef`), GroupSystems/Group (`partRefs`), and
+  BuildingInstructions/Step/PartRef.
+- `ModelLoaderLXFML4` (0x00903b40) for v4 Scene files.
+
+The client also has a writer, `ModelSaverLXFML5::Write` (0x0096cf60).
+`WriteTransformation` (0x00964a90) writes the 12 numbers of a 4x4 matrix's upper 3
+columns row by row: r00,r01,r02, r10,r11,r12, r20,r21,r22, tx,ty,tz. Floats go through
+`String::Append(float)` (0x0090a3d0): a value whose magnitude is below a small epsilon
+becomes 0, and the rest are printed with `"%.30LG"` (`DoubleToStr`, 0x00986270), with ','
+turned into '.'. No file in the corpus uses that style. Its numbers have at most 17
+significant digits, written by other tools (LDD, the LU server, the LU tools).
+
+## XML structure (v5)
 
 ```xml
 <LXFML versionMajor="5" versionMinor="0" name="model_name">
   <Meta>
-    <Application name="LDDExtended" versionMajor="4" versionMinor="3"/>
-    <Brand name="LU"/>
-    <BrickSet version="1564.2"/>
+    <Application name="LEGO Universe" versionMajor="0" versionMinor="0"/>
+    <Brand name="LEGOUniverse"/>
+    <BrickSet version="238"/>
   </Meta>
   <Cameras>
     <Camera refID="0" fieldOfView="80" distance="50"
@@ -23,7 +67,8 @@ LXFML is LEGO's standard XML format for brick model definitions. LU uses version
   <Bricks cameraRef="0">
     <Brick refID="0" designID="3005">
       <Part refID="0" designID="3005" materials="21" decoration="">
-        <Bone refID="0" transformation="1,0,0,0,1,0,0,0,1,0,0,0"/>
+        <Bone refID="0" transformation="1,0,0,0,1,0,0,0,1,0,0,0">
+        </Bone>
       </Part>
     </Brick>
   </Bricks>
@@ -35,43 +80,45 @@ LXFML is LEGO's standard XML format for brick model definitions. LU uses version
       </Joint>
     </RigidSystem>
   </RigidSystems>
+  <GroupSystems>
+    <GroupSystem>
+    </GroupSystem>
+  </GroupSystems>
+  <BuildingInstructions>
+  </BuildingInstructions>
 </LXFML>
 ```
 
-### Key Elements
+- **transformation**: 12 comma-separated floats, row-major 4x3: rotation rows then
+  translation.
+- **Camera**: either `transformation` (12 floats) or angle-axis `angle ax ay az` with
+  target `tx ty tz`. Bone and Rigid allow the same two forms. `orthographic="true"`
+  sits after `fieldOfView` in LDD 3.1 files.
+- **materials**: comma-separated material IDs ("21" or "26,1").
+- **RigidRef**: either `a`, `z`, `t` vec3 strings or the nine scalars
+  `ax ay az zx zy zz tx ty tz`.
+- **GroupSystems/BuildingInstructions**: usually empty, but real data exists: 151 files
+  carry nested `<Group partRefs pivot transformation>`; one carries build steps.
 
-- **Bone transformation**: 12 comma-separated floats [r00,r01,r02, r10,r11,r12, r20,r21,r22, tx,ty,tz] (4x3 row-major matrix)
-- **Camera Format A** (v4): angle-axis rotation (angle, ax, ay, az) + target (tx, ty, tz)
-- **Camera Format B** (v5): 12-float transformation matrix (same as Bone)
-- **Materials**: comma-separated LEGO material IDs (e.g. "21" or "26,1")
-- **RigidRef**: constraint axis (a), z-axis (z), and anchor position (t) as 3-float vectors
-- **Joint type**: "hinge" is the only observed type in client files
+## Reading and writing in lu-assets
 
-## Versions
-
-LXFML version is specified by the `versionMajor` attribute on the root `<LXFML>` element. Three major versions exist:
-
-| Version | Application name | Hierarchy | Used by |
-|---------|-----------------|-----------|---------|
-| 2 | Models | Models/Part | Early LEGO models |
-| 4 | LDD | Scene/Group/Part | LEGO Digital Designer |
-| **5** | LDDExtended | Bricks/Part/Bone | LEGO Universe client |
-
-LU uses **version 5** exclusively (2,444 files in BrickModels/). Version affects the element hierarchy and camera format:
-- **v4**: Cameras use angle-axis rotation (angle, ax, ay, az) + target (tx, ty, tz)
-- **v5**: Cameras use a 12-float 4x3 transformation matrix (same format as Bone)
-- **v4**: Objects placed under `<Scene><Group><Part>` with explicit transform
-- **v5**: Objects placed under `<Bricks><Brick><Part><Bone>` with transform on Bone
-
-## Key Details
-
-- Standard XML format parsed with pugixml
-- Version 5 (LU) uses Bricks/Part/Bone hierarchy; version 4 uses Scene/Group/Part
-- RigidSystems present in approximately 1,530 of 2,437 client files
-- GroupSystems and BuildingInstructions elements are always empty in client files
-- Design IDs reference the LEGO part catalog
+- `xml_parse` / `xml_write` (common/xml) is the lossless layer: every corpus file comes
+  back byte for byte. An editor that must keep a file's formatting edits that tree.
+- `lxfml_parse` builds the typed `LxfmlFile` from that tree. Everything it does not
+  read is listed in `LxfmlFile::unmodeled`: element and attribute paths, text,
+  comments, and numbers that don't parse. Nothing is dropped silently. Across the
+  corpus the list is empty except for 2 hand-edited files that carry a stray `\` between
+  elements.
+- `lxfml_write` regenerates the XML from the typed model in the style most files use:
+  17 significant digits, the usual attribute order, and the file's own line ending.
+  Corpus result: 2,020 files come back byte for byte. The other 1,710 come back with the
+  same content in a different spelling: other float formatting, alphabetical attribute
+  order (LDD part database), tabs, " />", and the two stray-text files. The round-trip
+  sweep checks this by parsing the written file again and comparing models.
 
 ## References
 
-- lu-toolbox (github.com/Squareville/lu-toolbox) — LXFML import pipeline
-- NexusDashboard (github.com/DarkflameUniverse/NexusDashboard) — LXFML parsing reference
+- legouniverse.exe (Ghidra): ModelLoaderLXFML5, LXFML5Tester, ModelSaverLXFML5,
+  String::Append(float), DoubleToStr: addresses above
+- lu-toolbox (github.com/Squareville/lu-toolbox): LXFML import pipeline
+- NexusDashboard (github.com/DarkflameUniverse/NexusDashboard): LXFML parsing reference

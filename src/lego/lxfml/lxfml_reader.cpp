@@ -1,40 +1,183 @@
 #include "lego/lxfml/lxfml_reader.h"
 
-#include <pugixml.hpp>
-#include <string>
-#include <sstream>
-#include <cstring>
+#include "common/xml/xml_doc.h"
+
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <unordered_set>
 
 namespace lu::assets {
 
 namespace {
 
-// Parse "f0,f1,...,f11" into N floats.
+// ── Reading with a record of what was read ──────────────────────────────────
+// The typed model holds only what this reader reads. Every element and attribute it
+// looks at is marked; afterwards whatever is left unmarked is listed in
+// LxfmlFile::unmodeled, so content the model can't hold is reported, not dropped
+// silently. Numbers that don't parse are listed there as well.
+
+struct Tracker {
+    std::unordered_set<const void*> used;
+    std::vector<std::string> bad;
+};
+
+bool parse_full_double(const std::string& s, double& out) {
+    if (s.empty()) return false;
+    const char* b = s.c_str();
+    char* e = nullptr;
+    errno = 0;
+    out = std::strtod(b, &e);
+    return e == b + s.size();
+}
+
+bool parse_full_long(const std::string& s, long long& out) {
+    if (s.empty()) return false;
+    const char* b = s.c_str();
+    char* e = nullptr;
+    errno = 0;
+    out = std::strtoll(b, &e, 10);
+    return e == b + s.size() && errno == 0;
+}
+
+class XAttr {
+public:
+    XAttr(const XmlAttr* a, Tracker* t) : a_(a), t_(t) {}
+    explicit operator bool() const { return a_ != nullptr; }
+    std::string as_string(const char* def = "") const { return a_ ? a_->value() : def; }
+    int32_t as_int(int32_t def = 0) const {
+        if (!a_) return def;
+        long long v = 0;
+        if (!parse_full_long(a_->value(), v) || v < INT32_MIN || v > INT32_MAX) {
+            t_->bad.push_back("@" + a_->name + "=\"" + a_->value() + "\" (not an integer)");
+            return def;
+        }
+        return int32_t(v);
+    }
+    double as_double(double def = 0.0) const {
+        if (!a_) return def;
+        double v = 0;
+        if (!parse_full_double(a_->value(), v)) {
+            t_->bad.push_back("@" + a_->name + "=\"" + a_->value() + "\" (not a number)");
+            return def;
+        }
+        return v;
+    }
+    float as_float(float def = 0.0f) const { return float(as_double(def)); }
+    Tracker& tracker() const { return *t_; }
+
+private:
+    const XmlAttr* a_;
+    Tracker* t_;
+};
+
+class XNode {
+public:
+    XNode(const XmlNode* n, Tracker* t) : n_(n), t_(t) {}
+    explicit operator bool() const { return n_ != nullptr; }
+    std::string_view name() const { return n_ ? std::string_view(n_->name) : std::string_view(); }
+    // Marks this element read, and the attribute if present.
+    XAttr attribute(std::string_view attr_name) const {
+        if (!n_) return {nullptr, t_};
+        t_->used.insert(n_);
+        const XmlAttr* a = n_->attr(attr_name);
+        if (a) t_->used.insert(a);
+        return {a, t_};
+    }
+    // First child element with this name, marked read.
+    XNode child(std::string_view child_name) const {
+        const XmlNode* c = n_ ? n_->child(child_name) : nullptr;
+        if (c) t_->used.insert(c);
+        return {c, t_};
+    }
+    // Child elements with this name, marked read.
+    std::vector<XNode> children(std::string_view child_name) const {
+        std::vector<XNode> out;
+        if (!n_) return out;
+        t_->used.insert(n_);
+        for (const XmlNode* c : n_->elements(child_name)) {
+            t_->used.insert(c);
+            out.push_back({c, t_});
+        }
+        return out;
+    }
+    // All child elements; not marked (the caller marks those it reads).
+    std::vector<XNode> children() const {
+        std::vector<XNode> out;
+        if (!n_) return out;
+        t_->used.insert(n_);
+        for (const XmlNode* c : n_->elements()) out.push_back({c, t_});
+        return out;
+    }
+    void use() const { if (n_) t_->used.insert(n_); }
+    // Every attribute, in file order, all marked read.
+    std::vector<std::pair<std::string, std::string>> all_attributes() const {
+        std::vector<std::pair<std::string, std::string>> out;
+        if (!n_) return out;
+        t_->used.insert(n_);
+        for (const auto& a : n_->attrs) {
+            t_->used.insert(&a);
+            out.emplace_back(a.name, a.value());
+        }
+        return out;
+    }
+    // "<Tag/>" rather than "<Tag>...</Tag>".
+    bool self_closed() const { return n_ && n_->self_closing; }
+
+private:
+    const XmlNode* n_;
+    Tracker* t_;
+};
+
+// Parse "f0,f1,...": exactly N comma-separated numbers.
 template<int N>
-void parse_float_list(const char* str, float out[N]) {
-    std::istringstream ss(str);
+void parse_float_list(XAttr attr, float out[N], const char* def = nullptr) {
+    if (!attr && !def) return;
+    Tracker& t = attr.tracker();
+    std::string s = attr ? attr.as_string() : std::string(def);
+    size_t pos = 0;
     for (int i = 0; i < N; ++i) {
-        ss >> out[i];
-        if (ss.peek() == ',') ss.ignore();
+        size_t comma = s.find(',', pos);
+        std::string tok = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        const char* b = tok.c_str();
+        char* e = nullptr;
+        float v = std::strtof(b, &e);
+        if (tok.empty() || e != b + tok.size() || (i + 1 < N) == (comma == std::string::npos)) {
+            t.bad.push_back("\"" + s + "\" (not " + std::to_string(N) + " comma-separated numbers)");
+            return;
+        }
+        out[i] = v;
+        pos = comma + 1;
     }
 }
 
-// Parse "0,1,2" into a vector of ints.
-std::vector<int32_t> parse_int_list(const char* str) {
+// Parse "0,1,2" into a vector of ints ("" gives none).
+std::vector<int32_t> parse_int_list(XAttr attr) {
+    Tracker& t = attr.tracker();
     std::vector<int32_t> result;
-    std::istringstream ss(str);
-    int32_t v;
-    while (ss >> v) {
-        result.push_back(v);
-        if (ss.peek() == ',') ss.ignore();
+    std::string s = attr.as_string();
+    if (s.empty()) return result;
+    size_t pos = 0;
+    for (;;) {
+        size_t comma = s.find(',', pos);
+        std::string tok = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        long long v = 0;
+        if (!parse_full_long(tok, v) || v < INT32_MIN || v > INT32_MAX) {
+            t.bad.push_back("\"" + s + "\" (not comma-separated integers)");
+            return result;
+        }
+        result.push_back(int32_t(v));
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
     }
     return result;
 }
 
 // Parse vec3 from "x,y,z" string into out[3].
-void parse_vec3(const char* str, float out[3]) {
-    parse_float_list<3>(str, out);
+void parse_vec3(XAttr attr, float out[3], const char* def = nullptr) {
+    parse_float_list<3>(attr, out, def);
 }
 
 // ── Angle-axis → 4x3 matrix conversion ──────────────────────────────────────
@@ -64,18 +207,24 @@ void angle_axis_to_transform(float angle_deg, float ax, float ay, float az,
 
 // ── Parse helpers ────────────────────────────────────────────────────────────
 
-LxfmlCamera parse_camera(const pugi::xml_node& node) {
+LxfmlCamera parse_camera(const XNode& node) {
     LxfmlCamera cam;
     cam.ref_id       = node.attribute("refID").as_int();
     cam.name         = node.attribute("name").as_string();
     cam.field_of_view = node.attribute("fieldOfView").as_float(80.0f);
+    if (auto o = node.attribute("orthographic")) {
+        cam.has_orthographic = true;
+        std::string v = o.as_string();
+        if (v == "true") cam.orthographic = true;
+        else if (v != "false") o.tracker().bad.push_back("@orthographic=\"" + v + "\" (not true/false)");
+    }
     cam.distance     = node.attribute("distance").as_float(0.0f);
 
     auto transform_attr = node.attribute("transformation");
     if (transform_attr) {
         // Format B: 4x3 matrix as 12 comma-separated floats
         cam.has_transformation = true;
-        parse_float_list<12>(transform_attr.as_string(), cam.transformation);
+        parse_float_list<12>(transform_attr, cam.transformation);
     } else {
         // Format A: separate angle-axis + look-at target
         cam.angle = node.attribute("angle").as_float(0.0f);
@@ -89,7 +238,7 @@ LxfmlCamera parse_camera(const pugi::xml_node& node) {
     return cam;
 }
 
-LxfmlJoint parse_joint(const pugi::xml_node& node) {
+LxfmlJoint parse_joint(const XNode& node) {
     LxfmlJoint j;
     j.type = node.attribute("type").as_string();
     for (auto& child : node.children()) {
@@ -99,9 +248,9 @@ LxfmlJoint parse_joint(const pugi::xml_node& node) {
             rr.rigid_ref = child.attribute("rigidRef").as_int();
             if (child.attribute("a")) {
                 rr.has_vec3_form = true;
-                parse_vec3(child.attribute("a").as_string("0,0,0"), rr.a);
-                parse_vec3(child.attribute("z").as_string("0,0,1"), rr.z);
-                parse_vec3(child.attribute("t").as_string("0,0,0"), rr.t);
+                parse_vec3(child.attribute("a"), rr.a, "0,0,0");
+                parse_vec3(child.attribute("z"), rr.z, "0,0,1");
+                parse_vec3(child.attribute("t"), rr.t, "0,0,0");
             } else {
                 rr.has_vec3_form = false;
                 rr.ax = child.attribute("ax").as_float(0.0f);
@@ -133,7 +282,7 @@ LxfmlJoint parse_joint(const pugi::xml_node& node) {
     return j;
 }
 
-LxfmlRigidSystem parse_rigid_system(const pugi::xml_node& node) {
+LxfmlRigidSystem parse_rigid_system(const XNode& node) {
     LxfmlRigidSystem rs;
     for (auto& child : node.children()) {
         std::string_view tag = child.name();
@@ -142,7 +291,7 @@ LxfmlRigidSystem parse_rigid_system(const pugi::xml_node& node) {
             r.ref_id = child.attribute("refID").as_int();
             if (auto t = child.attribute("transformation")) {
                 r.has_transformation = true;
-                parse_float_list<12>(t.as_string(), r.transformation);
+                parse_float_list<12>(t, r.transformation);
             } else {
                 r.has_transformation = false;
                 r.angle = child.attribute("angle").as_float(0.0f);
@@ -154,7 +303,7 @@ LxfmlRigidSystem parse_rigid_system(const pugi::xml_node& node) {
                 r.tz = child.attribute("tz").as_float(0.0f);
             }
             auto br = child.attribute("boneRefs");
-            if (br) r.bone_refs = parse_int_list(br.as_string());
+            if (br) r.bone_refs = parse_int_list(br);
             rs.rigids.push_back(std::move(r));
         } else if (tag == "Joint") {
             rs.joints.push_back(parse_joint(child));
@@ -163,7 +312,7 @@ LxfmlRigidSystem parse_rigid_system(const pugi::xml_node& node) {
     return rs;
 }
 
-LxfmlSceneGroup parse_scene_group(const pugi::xml_node& node) {
+LxfmlSceneGroup parse_scene_group(const XNode& node) {
     LxfmlSceneGroup g;
     g.ref_id = node.attribute("refID").as_int();
     g.name   = node.attribute("name").as_string();
@@ -209,11 +358,9 @@ LxfmlSceneGroup parse_scene_group(const pugi::xml_node& node) {
             }
             // When there's no real sub-element, real files split roughly 89%/11%
             // between self-closed and open-tag/close-tag-on-next-line — a genuine
-            // per-instance choice. Detected the same way as BuildingInstructions: a
-            // self-closed element has zero children; open-empty has exactly one
-            // whitespace-only PCDATA child (parse_ws_pcdata_single, see load_buffer).
+            // per-instance choice, read from the tag itself.
             if (p.sub_materials.empty() && p.decorations.empty()) {
-                p.empty_self_closed = !child.first_child();
+                p.empty_self_closed = child.self_closed();
             }
             g.parts.push_back(std::move(p));
         } else if (tag == "Joint") {
@@ -221,7 +368,7 @@ LxfmlSceneGroup parse_scene_group(const pugi::xml_node& node) {
         }
     }
     if (g.parts.empty() && g.joints.empty()) {
-        g.empty_self_closed = !node.first_child();
+        g.empty_self_closed = node.self_closed();
     }
     return g;
 }
@@ -260,14 +407,14 @@ void flatten_scene_group(const LxfmlSceneGroup& group,
 // Distinct schema from v4/v5: rotPivW/X/Y/Z (quaternion) + x/y/z, per-brick assembly
 // grouping, SubBrick material overrides. See lxfml_types.h for the full field list.
 
-LxfmlSubBrick parse_v2_subbrick(const pugi::xml_node& node) {
+LxfmlSubBrick parse_v2_subbrick(const XNode& node) {
     LxfmlSubBrick sb;
     sb.material_id = node.attribute("materialID").as_int();
     sb.surface_id  = node.attribute("surfaceID").as_int();
     return sb;
 }
 
-LxfmlV2Brick parse_v2_brick(const pugi::xml_node& node) {
+LxfmlV2Brick parse_v2_brick(const XNode& node) {
     LxfmlV2Brick b;
     b.angle = node.attribute("angle").as_double(0.0);
     b.ax = node.attribute("ax").as_double(0.0);
@@ -301,7 +448,7 @@ LxfmlV2Brick parse_v2_brick(const pugi::xml_node& node) {
     return b;
 }
 
-LxfmlV2Group parse_v2_group(const pugi::xml_node& node) {
+LxfmlV2Group parse_v2_group(const XNode& node) {
     LxfmlV2Group g;
     g.angle = node.attribute("angle").as_double(0.0);
     g.ax = node.attribute("ax").as_double(0.0);
@@ -335,7 +482,7 @@ LxfmlV2Group parse_v2_group(const pugi::xml_node& node) {
     return g;
 }
 
-LxfmlV2Model parse_v2_model(const pugi::xml_node& node) {
+LxfmlV2Model parse_v2_model(const XNode& node) {
     LxfmlV2Model m;
     m.angle = node.attribute("angle").as_double(0.0);
     m.ax = node.attribute("ax").as_double(0.0);
@@ -395,14 +542,14 @@ void flatten_v2_group(const LxfmlV2Group& group, std::vector<LxfmlBrick>& out) {
 
 // ── GroupSystems <Group> parsing (recursive; see LxfmlGroupSystemGroup) ─────────
 
-LxfmlGroupSystemGroup parse_group_system_group(const pugi::xml_node& node) {
+LxfmlGroupSystemGroup parse_group_system_group(const XNode& node) {
     LxfmlGroupSystemGroup g;
     auto t = node.attribute("transformation");
-    if (t) parse_float_list<12>(t.as_string(), g.transformation);
+    if (t) parse_float_list<12>(t, g.transformation);
     auto p = node.attribute("pivot");
-    if (p) parse_vec3(p.as_string(), g.pivot);
+    if (p) parse_vec3(p, g.pivot);
     auto pr = node.attribute("partRefs");
-    if (pr && pr.as_string()[0] != '\0') g.part_refs = parse_int_list(pr.as_string());
+    if (pr) g.part_refs = parse_int_list(pr);
     for (auto& child : node.children("Group")) {
         g.children.push_back(parse_group_system_group(child));
     }
@@ -411,7 +558,7 @@ LxfmlGroupSystemGroup parse_group_system_group(const pugi::xml_node& node) {
 
 // ── BuildingInstructions content (real but very rare — see lxfml_types.h) ────────
 
-LxfmlStep parse_step(const pugi::xml_node& node) {
+LxfmlStep parse_step(const XNode& node) {
     LxfmlStep s;
     s.name = node.attribute("name").as_string();
     if (auto cr = node.attribute("cameraRefID")) {
@@ -431,37 +578,63 @@ LxfmlStep parse_step(const pugi::xml_node& node) {
     return s;
 }
 
+
+// Lists, in document order, what the reader did not read: elements and attributes
+// left unmarked, text, comments and CDATA inside the root, and bad numbers.
+void collect_unmodeled(const XmlNode& n, const std::string& path, const Tracker& t,
+                       std::vector<std::string>& out) {
+    std::string here = path.empty() ? n.name : path + "/" + n.name;
+    if (!t.used.count(&n)) {
+        out.push_back(here);
+        return;
+    }
+    for (const auto& a : n.attrs)
+        if (!t.used.count(&a)) out.push_back(here + "@" + a.name);
+    for (const auto& c : n.children) {
+        switch (c.kind) {
+            case XmlNode::Kind::Element: collect_unmodeled(c, here, t, out); break;
+            case XmlNode::Kind::Text:
+                if (c.raw.find_first_not_of(" \t\r\n") != std::string::npos)
+                    out.push_back(here + " text");
+                break;
+            case XmlNode::Kind::Comment: out.push_back(here + " comment"); break;
+            case XmlNode::Kind::CData: out.push_back(here + " CDATA"); break;
+            default: out.push_back(here + " markup"); break;
+        }
+    }
+}
+
 } // anonymous namespace
 
 LxfmlFile lxfml_parse(std::span<const uint8_t> data) {
-    pugi::xml_document doc;
-    // parse_ws_pcdata_single keeps a whitespace-only text node as a single PCDATA child
-    // instead of dropping it — needed to tell "<Tag/>" (self-closed, 0 children) apart
-    // from "<Tag>\r\n  </Tag>" (open-empty, 1 whitespace PCDATA child) for
-    // BuildingInstructions, which real files use both forms of.
-    auto result = doc.load_buffer(data.data(), data.size(),
-                                   pugi::parse_default | pugi::parse_ws_pcdata_single);
-    if (!result) {
-        throw LxfmlError("LXFML: XML parse error: " + std::string(result.description()));
+    XmlDocument doc;
+    try {
+        doc = xml_parse(data);
+    } catch (const XmlError& e) {
+        throw LxfmlError(std::string("LXFML: ") + e.what());
     }
+    return lxfml_parse(doc);
+}
 
-    auto root = doc.child("LXFML");
-    if (!root) {
+LxfmlFile lxfml_parse(const XmlDocument& doc) {
+    Tracker tracker;
+    const XmlNode* root_node = doc.root();
+    if (!root_node || root_node->name != "LXFML") {
         throw LxfmlError("LXFML: missing root LXFML element");
     }
+    XNode root(root_node, &tracker);
+    tracker.used.insert(root_node);
 
     LxfmlFile lxfml;
 
-    // Detect the whole-file "\r\r\n" line-ending quirk (see lxfml_types.h) from the
-    // declaration line alone — the pattern is always whole-file-consistent (0 mixed
-    // files in the real corpus), and pugixml normalizes line endings during parsing, so
-    // this information isn't recoverable from the parsed tree.
-    {
-        std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
-        size_t decl_end = text.find("?>");
-        if (decl_end != std::string_view::npos) {
-            lxfml.uses_double_cr_line_endings =
-                text.substr(decl_end, 5) == "?>\r\r\n";
+    // The whole-file "\r\r\n" line-ending quirk (see lxfml_types.h), read from the
+    // text after the declaration: the pattern is always whole-file-consistent (0 mixed
+    // files in the real corpus).
+    for (size_t i = 0; i + 1 < doc.nodes.size(); ++i) {
+        if (doc.nodes[i].kind == XmlNode::Kind::ProcessingInstruction &&
+            doc.nodes[i + 1].kind == XmlNode::Kind::Text) {
+            lxfml.uses_double_cr_line_endings = doc.nodes[i + 1].raw.starts_with("\r\r\n");
+            break;
         }
     }
 
@@ -488,6 +661,12 @@ LxfmlFile lxfml_parse(std::span<const uint8_t> data) {
         }
         if (auto bs = meta_node.child("BrickSet")) {
             lxfml.meta.brick_set_version = bs.attribute("version").as_string();
+        }
+        auto items = meta_node.children();
+        for (size_t i = 0; i < items.size(); ++i) {
+            std::string_view tag = items[i].name();
+            if (tag == "Application" || tag == "Brand" || tag == "BrickSet") continue;
+            lxfml.meta.other.push_back({i, std::string(tag), items[i].all_attributes()});
         }
     }
 
@@ -528,7 +707,7 @@ LxfmlFile lxfml_parse(std::span<const uint8_t> data) {
                     auto t = bone_node.attribute("transformation");
                     if (t && t.as_string()[0] != '\0') {
                         bone.has_transformation = true;
-                        parse_float_list<12>(t.as_string(), bone.transform);
+                        parse_float_list<12>(t, bone.transform);
                     } else {
                         bone.has_transformation = false;
                         bone.angle = bone_node.attribute("angle").as_float(0.0f);
@@ -611,7 +790,7 @@ LxfmlFile lxfml_parse(std::span<const uint8_t> data) {
     }
 
     // <GroupSystems> — one entry per <GroupSystem> child; each may hold real <Group>
-    // grouping data (82/1966 real files) or be empty (the common case).
+    // grouping data (151/3730 corpus files) or be empty (the common case).
     if (auto gs_node = root.child("GroupSystems")) {
         lxfml.has_group_systems = true;
         for (auto& gs : gs_node.children("GroupSystem")) {
@@ -624,13 +803,12 @@ LxfmlFile lxfml_parse(std::span<const uint8_t> data) {
     }
 
     // <BuildingInstructions> — 3 real shapes: self-closed, open-empty, or (in exactly 1
-    // real client file) genuine nested <BuildingInstruction><Step> content. Distinguished
-    // via parse_ws_pcdata_single (see load_buffer call above): a self-closed element has
-    // zero children, an open-empty one has exactly one whitespace-only PCDATA child.
+    // corpus file) genuine nested <BuildingInstruction><Step> content.
     if (auto bi = root.child("BuildingInstructions")) {
-        lxfml.building_instructions = bi.first_child()
-            ? LxfmlFile::ElementShape::OpenEmpty
-            : LxfmlFile::ElementShape::SelfClosed;
+        bi.use();
+        lxfml.building_instructions = bi.self_closed()
+            ? LxfmlFile::ElementShape::SelfClosed
+            : LxfmlFile::ElementShape::OpenEmpty;
         for (auto& bi_node : bi.children("BuildingInstruction")) {
             LxfmlBuildingInstruction inst;
             for (auto& step_node : bi_node.children("Step")) {
@@ -641,10 +819,16 @@ LxfmlFile lxfml_parse(std::span<const uint8_t> data) {
     }
 
     // <Prepacks> — v2-format files only; always self-closed and empty in real samples.
-    if (root.child("Prepacks")) {
+    if (auto pp = root.child("Prepacks")) {
+        (void)pp;
         lxfml.has_prepacks = true;
     }
 
+    collect_unmodeled(*root_node, "", tracker, lxfml.unmodeled);
+    lxfml.unmodeled.insert(lxfml.unmodeled.end(), tracker.bad.begin(), tracker.bad.end());
+    for (const auto& n : doc.nodes)
+        if (n.kind == XmlNode::Kind::Comment || n.kind == XmlNode::Kind::Doctype)
+            lxfml.unmodeled.push_back("top-level " + std::string(n.kind == XmlNode::Kind::Comment ? "comment" : "DOCTYPE"));
     return lxfml;
 }
 

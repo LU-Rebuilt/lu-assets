@@ -506,6 +506,7 @@ void write_camera(XmlBuilder& xml, int depth, const LxfmlCamera& c) {
     std::vector<Attr> attrs = {{"refID", std::to_string(c.ref_id)}};
     if (!c.name.empty()) attrs.push_back({"name", c.name});
     attrs.push_back({"fieldOfView", format_float17(c.field_of_view)});
+    if (c.has_orthographic) attrs.push_back({"orthographic", c.orthographic ? "true" : "false"});
     attrs.push_back({"distance", format_float17(c.distance)});
     if (c.has_transformation) {
         attrs.push_back({"transformation", format_float_list17(c.transformation, 12)});
@@ -604,21 +605,31 @@ std::string lxfml_write(const LxfmlFile& lxfml) {
 
     if (lxfml.has_meta) {
         xml.open(1, "Meta", {});
+        // Application, Brand, BrickSet in that order, with the other items at their
+        // recorded positions.
+        std::vector<std::pair<std::string, std::vector<Attr>>> items;
         if (!lxfml.meta.application.name.empty() ||
             lxfml.meta.application.version_major != 0 ||
             lxfml.meta.application.version_minor != 0) {
-            xml.self_closed(2, "Application", {
+            items.push_back({"Application", {
                 {"name", lxfml.meta.application.name},
                 {"versionMajor", std::to_string(lxfml.meta.application.version_major)},
                 {"versionMinor", std::to_string(lxfml.meta.application.version_minor)},
-            });
+            }});
         }
         if (!lxfml.meta.brand.empty()) {
-            xml.self_closed(2, "Brand", {{"name", lxfml.meta.brand}});
+            items.push_back({"Brand", {{"name", lxfml.meta.brand}}});
         }
         if (!lxfml.meta.brick_set_version.empty()) {
-            xml.self_closed(2, "BrickSet", {{"version", lxfml.meta.brick_set_version}});
+            items.push_back({"BrickSet", {{"version", lxfml.meta.brick_set_version}}});
         }
+        for (const auto& o : lxfml.meta.other) {
+            std::vector<Attr> attrs;
+            for (const auto& [k, v] : o.attrs) attrs.push_back({k, v});
+            size_t at = std::min(o.position, items.size());
+            items.insert(items.begin() + static_cast<std::ptrdiff_t>(at), {o.element, attrs});
+        }
+        for (const auto& [element, attrs] : items) xml.self_closed(2, element, attrs);
         xml.close(1, "Meta");
     }
 

@@ -21,13 +21,9 @@ struct AudError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// SceneLoader::LoadSceneAudio (0x0102ee0e) reads the <SceneAudioAttributes> element:
+// six strings and two floats, in the order below.
 struct AudFile {
-    // The original file bytes, verbatim. XML formatting (whitespace, attribute order,
-    // quoting) has no canonical binary form, so byte-identical round-trips carry the
-    // source bytes; aud_write emits these. Structured edits must regenerate the XML
-    // and cannot be byte-identical to the original file.
-    std::vector<uint8_t> raw;
-
     std::string music_cue;
     std::string music_param_name;
     std::string guid_2d;
@@ -36,5 +32,11 @@ struct AudFile {
     std::string program_name;
     float music_param_value = 0.0f;
     float boredom_time = -1.0f;
+
+    // Attributes, elements or text the model does not hold, and numbers that do not
+    // parse. Empty for every corpus file; aud_write drops these.
+    std::vector<std::string> unmodeled;
+
+    bool operator==(const AudFile&) const = default;
 };
 } // namespace lu::assets
