@@ -35,7 +35,7 @@ Offset  Size      Type        Field
 +0x14   4         u32         shader_id
 +var    16        u32[4]      texture_ids — terrain layer texture indices
 +var    4         f32         scale
-+var    W*H*4     f32[]       heightmap — width * height float values
++var    W*H*4     f32[]       heightmap — `height` rows of `width` floats (see below)
 (version >= 32):
 +var    4         u32         color_map_res
 (version < 32): color_map_res = width
@@ -57,6 +57,17 @@ Offset  Size      Type        Field
                               below 31: read and skipped, the client's map is zeros
                               (RAWReadSceneMap @ 01014200; R = width - 1)
 ```
+
+### Heightmap axes
+
+`heightmap[row * width + col]` is the height at world
+`x = offset_x + row * scale`, `z = offset_z + col * scale`. Rows run along X (`height`
+of them) and columns along Z (`width` of them). The client builds each cell from the
+triangles (r,c) (r,c+1) (r+1,c) and (r+1,c) (r,c+1) (r+1,c+1), which face up. Sources in
+legouniverse.exe: `HeightFieldChunk::BuildChunkFullMesh` (0x01073430),
+`TerrainManager::PointToChunk` (0x010660c0) and `GetHeightFieldValue` (0x01069330).
+`terrain_generate_mesh` follows this. Before 2026-12-16 it swapped the axes, so the
+terrain was mirrored across each chunk's diagonal.
 
 The header's third byte (`dev_flag`) is 0 in every terrain file. When it is not, the
 client reads nothing else from the file (ReadNewTerrainFormat @ 0103b920); `terrain_parse`

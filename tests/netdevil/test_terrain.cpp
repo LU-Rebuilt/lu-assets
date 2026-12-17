@@ -275,3 +275,25 @@ TEST(Terrain, V30RoundTripByteIdentical) {
     auto terrain = terrain_parse(data);
     EXPECT_EQ(terrain_write(terrain), data);
 }
+
+// The client puts heightmap[row * width + col] at x = offset_x + row * scale,
+// z = offset_z + col * scale (BuildChunkFullMesh / PointToChunk), with up-facing
+// triangles (r,c) (r,c+1) (r+1,c).
+TEST(Terrain, MeshAxesFollowTheClient) {
+    auto terrain = terrain_parse(build_one_chunk_terrain());
+    auto mesh = terrain_generate_mesh(terrain);
+    ASSERT_EQ(mesh.vertices.size(), 16u * 3);
+    // Sample row 1, col 2 holds 6 (row * 4 + col).
+    size_t v = (1 * 4 + 2) * 3;
+    EXPECT_FLOAT_EQ(mesh.vertices[v + 0], 100.0f + 1 * 2.5f);
+    EXPECT_FLOAT_EQ(mesh.vertices[v + 1], 6.0f);
+    EXPECT_FLOAT_EQ(mesh.vertices[v + 2], 200.0f + 2 * 2.5f);
+    ASSERT_EQ(mesh.triangle_count, 18u);
+    for (size_t t = 0; t < mesh.indices.size(); t += 3) {
+        const float* a = &mesh.vertices[mesh.indices[t] * 3];
+        const float* b = &mesh.vertices[mesh.indices[t + 1] * 3];
+        const float* c = &mesh.vertices[mesh.indices[t + 2] * 3];
+        float ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+        EXPECT_GT(ny, 0.0f) << "triangle " << t / 3 << " faces down";
+    }
+}

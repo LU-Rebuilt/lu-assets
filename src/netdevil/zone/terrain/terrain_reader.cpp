@@ -203,39 +203,41 @@ TerrainMesh terrain_generate_mesh(const TerrainFile& terrain) {
     for (const auto& chunk : terrain.chunks) {
         if (chunk.heightmap.empty() || chunk.width <= 1 || chunk.height <= 1) continue;
 
-        // Ghidra RE of FUN_010699b0: width = X columns, height = Z rows
-        // heightmap index = z_row * width + x_col
-        uint32_t w = chunk.width;  // X dimension
-        uint32_t h = chunk.height; // Z dimension
+        // The client's layout (legouniverse.exe): heightmap[row * width + col], with
+        // `height` rows along world X and `width` columns along world Z.
+        //   HeightFieldChunk::BuildChunkFullMesh (0x01073430): the vertex for
+        //     heightmap[k * width + j] sits at (k * scale, height, j * scale).
+        //   TerrainManager::PointToChunk (0x010660c0) / GetHeightFieldValue
+        //     (0x01069330): row = round((x - offsetX) / scale) clamped to height-1,
+        //     col = round((z - offsetZ) / scale) clamped to width-1.
+        //   RAWReadChunk (0x0103b770) reads the chunk offset as X then Z.
+        uint32_t w = chunk.width;  // columns, along Z
+        uint32_t h = chunk.height; // rows, along X
         float s = chunk.scale;
         if (s <= 0) s = 1.0f;
 
         uint32_t baseIdx = static_cast<uint32_t>(out.vertices.size() / 3);
 
-        // Outer = Z rows, inner = X columns (matching client iteration order)
-        for (uint32_t zi = 0; zi < h; ++zi) {
-            for (uint32_t xi = 0; xi < w; ++xi) {
-                uint32_t idx = zi * w + xi;
+        for (uint32_t row = 0; row < h; ++row) {
+            for (uint32_t col = 0; col < w; ++col) {
+                uint32_t idx = row * w + col;
                 float y = (idx < chunk.heightmap.size()) ? chunk.heightmap[idx] : 0.0f;
-                float x = (static_cast<float>(xi) + (chunk.offset_x / s)) * s;
-                float worldY = (y / s) * s;
-                float z = (static_cast<float>(zi) + (chunk.offset_z / s)) * s;
-                out.vertices.push_back(x);
-                out.vertices.push_back(worldY);
-                out.vertices.push_back(z);
+                out.vertices.push_back(chunk.offset_x + static_cast<float>(row) * s);
+                out.vertices.push_back(y);
+                out.vertices.push_back(chunk.offset_z + static_cast<float>(col) * s);
             }
         }
 
-        // Triangle generation: stride = w (X columns per Z row)
-        for (uint32_t zi = 1; zi < h; ++zi) {
-            for (uint32_t xi = 1; xi < w; ++xi) {
-                uint32_t tl = baseIdx + (zi - 1) * w + (xi - 1);
-                uint32_t tr = baseIdx + (zi - 1) * w + xi;
-                uint32_t bl = baseIdx + zi * w + (xi - 1);
-                uint32_t br = baseIdx + zi * w + xi;
-
-                out.indices.push_back(tl); out.indices.push_back(tr); out.indices.push_back(bl);
-                out.indices.push_back(tr); out.indices.push_back(br); out.indices.push_back(bl);
+        // Two triangles per cell, in the client's order (BuildChunkFullMesh):
+        // (r,c) (r,c+1) (r+1,c) and (r+1,c) (r,c+1) (r+1,c+1). They face up (+Y).
+        for (uint32_t row = 0; row + 1 < h; ++row) {
+            for (uint32_t col = 0; col + 1 < w; ++col) {
+                uint32_t a = baseIdx + row * w + col;
+                uint32_t b = a + 1;
+                uint32_t c = a + w;
+                uint32_t d = c + 1;
+                out.indices.push_back(a); out.indices.push_back(b); out.indices.push_back(c);
+                out.indices.push_back(c); out.indices.push_back(b); out.indices.push_back(d);
                 out.triangle_count += 2;
             }
         }
@@ -313,8 +315,7 @@ TerrainVertexColors terrain_generate_colors(const TerrainFile& terrain, TerrainC
 
     for (const auto& chunk : terrain.chunks) {
         if (chunk.heightmap.empty() || chunk.width <= 1 || chunk.height <= 1) continue;
-        // Ghidra RE: width = X columns, height = Z rows
-        // heightmap index = z_row * width + x_col
+        // Same vertex order as terrain_generate_mesh: heightmap index row * width + col.
         uint32_t w = chunk.width, h = chunk.height;
 
         for (uint32_t zi = 0; zi < h; ++zi) {
