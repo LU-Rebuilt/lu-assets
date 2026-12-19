@@ -99,6 +99,7 @@ int id(View word) {
 }
 
 struct Mappings {
+    std::set<std::string> decorated;
     std::map<std::string, Placement> pivots;
     std::map<std::string, std::string> designs;
     std::map<std::string, std::string> colors{
@@ -146,7 +147,8 @@ struct Mappings {
             auto target = node->attr_value("lego");
             if (node->name == "Material" && target) colors[key] = *target;
             if (node->name == "Brick" && target) designs[key] = *target;
-            if (node->name != "Transformation") continue;
+            if (node->name=="Decoration" && target && node->attr("angle")) decorated.insert(key);
+            else if (node->name!="Transformation") continue;
             if (target) designs[key] = *target;
             auto value = [&](View field) { return number(node->attr_value(field).value_or("")); };
             auto& pivot = pivots[key];
@@ -193,6 +195,7 @@ std::string location(View file, View model, size_t line) {
 struct Converter {
     static constexpr View footer = "</Bricks></LXFML>\n";
     Reader reader;
+    std::function<void(View, unsigned)> on_decal;
     Mappings mappings;
     std::map<std::string, Document> files;
     std::set<const Model*> active;
@@ -260,7 +263,22 @@ struct Converter {
         return doc;
     }
 
-    void place(const std::string& key, const std::string& color, Placement world) {
+    void place(std::string key, const std::string& color, Placement world) {
+        // Match only pXX patterns on a known base, retaining the mould variant.
+        if (mappings.decorated.contains(key)) {
+            if (!on_decal) throw Error("decoration requires a warning handler: " + key);
+            on_decal(key, index);
+        } else if (on_decal && !mappings.pivots.contains(key) && !mappings.designs.contains(key)) {
+            const auto pos=key.size()>=8 ? key.size()-7 : key.npos;
+            if (pos!=key.npos && key[pos]=='p' && key.ends_with(".dat") &&
+                key.substr(pos+1,2).find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz")==key.npos) {
+                auto base=key.substr(0,pos)+".dat";
+                if (mappings.pivots.contains(base)) {
+                    on_decal(key, index);
+                    key=std::move(base);
+                }
+            }
+        }
         auto p = mappings.pivots.find(key);
         if (p == mappings.pivots.end()) throw Error("missing part transformation " + key);
         auto material = mappings.colors.find(color);
@@ -344,9 +362,11 @@ struct Converter {
 };
 } // namespace
 
-std::string ldraw_convert(std::string_view source, std::string_view mapping_xml, Reader read_submodel) {
+std::string ldraw_convert(std::string_view source, std::string_view mapping_xml, Reader read_submodel,
+                          std::function<void(View, unsigned)> on_decal) {
     Converter converter;
     converter.reader = std::move(read_submodel);
+    converter.on_decal = std::move(on_decal);
     if (!mapping_xml.empty()) converter.mappings.load(xml_parse(mapping_xml));
     auto& doc = converter.parse("<source>", source);
     auto& xml = converter.xml;

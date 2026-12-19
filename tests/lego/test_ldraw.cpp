@@ -66,7 +66,18 @@ int main() try {
     require(copies.bricks.at(1).parts.at(0).materials == "28", "second instance");
     auto tile = lxfml_parse(xml_parse(ldraw_convert("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3069b.dat", {})));
     require(tile.bricks.at(0).parts.at(0).design_id == 3069, "tile variant");
-    reject("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3069bp0a.dat", "missing part");
+    const auto printed="1 4 0 0 0 1 0 0 0 1 0 0 0 1 3069bp0a.dat";
+    reject(printed, "missing part");
+    unsigned warnings=0;
+    auto warn=[&](std::string_view name,unsigned index) {
+        require(name=="3069bp0a.dat" && index==0,"diagnostic identity");
+        ++warnings;
+    };
+    auto bare=ldraw_convert("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3069b.dat",{});
+    require(ldraw_convert(printed,{},{},warn)==bare && warnings==1,"plain mould fallback");
+    auto table=R"(<LDrawMapping><Decoration ldraw="3069bp0a.dat" lego="3069" decoration="99"
+        tx="-0.4" ty="-0.32" tz="0" angle="0"/></LDrawMapping>)";
+    require(ldraw_convert(printed,table,{},warn)==bare && warnings==2,"explicit decal record");
     reject("1 4 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr", "unresolved submodel");
     reject("1 4 1e100 0 0 1 0 0 0 1 0 0 0 1 3024.dat", "overflow");
     reject("1 4 nan 0 0 1 0 0 0 1 0 0 0 1 3024.dat", "invalid number");
