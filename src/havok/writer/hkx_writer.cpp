@@ -960,9 +960,7 @@ uint32_t HkxWriter::WriteRootLevelContainer(const std::vector<NamedVariant>& var
 
 // --- Main write functions ---
 
-bool HkxWriter::Write(const std::filesystem::path& outputPath,
-                       const ParseResult& result,
-                       const WriteOptions& options) {
+std::vector<uint8_t> HkxWriter::Encode(const ParseResult& result, const WriteOptions& options) {
     Reset();
     // Objects are laid out with the 7.1 class layouts (hkx_binary_offsets.h,
     // checked against havok/classes by the tests); other versions lay the same
@@ -972,13 +970,13 @@ bool HkxWriter::Write(const std::filesystem::path& outputPath,
         m_Error = "HkxWriter writes Havok-7.1.0-r1 packfiles (file version 7, 4-byte pointers) only; asked for '" +
                   options.havokVersion + "', file version " + std::to_string(options.fileVersion) +
                   ", pointer size " + std::to_string(options.pointerSize);
-        return false;
+        return {};
     }
     m_FileVersion = options.fileVersion;
 
     if (result.physicsData.empty() && result.rigidBodies.empty()) {
         m_Error = "No physics objects to write";
-        return false;
+        return {};
     }
     // hkRootLevelContainer first (the header's contents object), naming one
     // hkpPhysicsData "hkpPhysicsData", as LU's physics-only files do.
@@ -1001,9 +999,15 @@ bool HkxWriter::Write(const std::filesystem::path& outputPath,
         physDataOff = WritePhysicsData(data);
     }
     AddGlobalFixup(slots[0], 2, physDataOff);
-    if (!m_Error.empty()) return false;
+    if (!m_Error.empty()) return {};
 
-    auto fileData = BuildFile(options);
+    return BuildFile(options);
+}
+
+bool HkxWriter::Write(const std::filesystem::path& outputPath,
+                       const ParseResult& result,
+                       const WriteOptions& options) {
+    auto fileData = Encode(result, options);
     if (fileData.empty()) return false;
 
     std::ofstream file(outputPath, std::ios::binary);

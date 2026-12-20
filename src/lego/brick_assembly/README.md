@@ -2,6 +2,20 @@
 
 Converts LXFML brick models into renderable geometry with material colors.
 
+## Shared source geometry
+
+COP2 and [Content Collision Tools](https://github.com/LU-Rebuilt/cct) use
+`brick_definition.h` independently. Pass source bytes and the caller's byte limit
+to `brick_xml` for LXF extraction and XML checks, then use `placed_bricks` for
+static placements. Preserve the original bytes separately for editing.
+
+`brick_definition` reads a design's XML from the caller's brickdb.zip buffer.
+Cache the decoded definition per design within a job. `brick_colliders` reads
+authored boxes and spheres from Collision. `brick_connectors` reads attachment
+sites from Connectivity. A box stores half-extents in its own axes. Compose
+`bone_transform(bone).compose(collider.frame)` to place it in model coordinates.
+The caller owns material selection, pet recognition and collision policy.
+
 ## Pipeline
 
 ```
