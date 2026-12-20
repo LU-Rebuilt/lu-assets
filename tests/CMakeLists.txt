@@ -4,6 +4,12 @@
 # binary can exceed that and fail the build. Give discovery more headroom.
 set(LU_ASSETS_GTEST_DISCOVERY_TIMEOUT 120)
 
+if(MSVC)
+    # UTF-8 source fixtures and the existing animation tests' math constants.
+    add_compile_options(/utf-8)
+    add_compile_definitions(_USE_MATH_DEFINES)
+endif()
+
 add_subdirectory(common)
 add_subdirectory(netdevil)
 add_subdirectory(gamebryo)

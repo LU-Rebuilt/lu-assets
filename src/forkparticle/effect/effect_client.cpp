@@ -5,6 +5,10 @@
 #include <charconv>
 #include <cstring>
 #include <optional>
+#ifdef __APPLE__
+#include <locale>
+#include <sstream>
+#endif
 
 namespace lu::assets {
 
@@ -57,8 +61,17 @@ float c_atof(const std::string& s) {
     const char* b = s.data() + pos;
     const char* e = s.data() + s.size();
     // from_chars would also take "inf"/"nan", which the CRT's atof does not.
+    // Apple libc++ lacks the floating-point overload on supported SDKs.
+#ifdef __APPLE__
+    if (b < e && (std::isdigit(static_cast<unsigned char>(*b)) || *b == '.')) {
+        std::istringstream input{s.substr(pos)};
+        input.imbue(std::locale::classic());
+        if (!(input >> v)) v = 0.0;
+    }
+#else
     if (b < e && (std::isdigit(static_cast<unsigned char>(*b)) || *b == '.'))
         std::from_chars(b, e, v, std::chars_format::general);
+#endif
     return static_cast<float>(neg ? -v : v);
 }
 

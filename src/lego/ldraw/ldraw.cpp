@@ -83,9 +83,17 @@ double number(View word) {
     if (word.starts_with('+')) word.remove_prefix(1);
     if (word.empty()) throw Error("missing number");
     double value{};
+#ifdef __APPLE__
+    // Apple libc++ lacks floating-point from_chars on supported SDKs.
+    std::istringstream input{std::string(word)};
+    input.imbue(std::locale::classic());
+    if (!(input >> std::noskipws >> value) || !input.eof() || !std::isfinite(value))
+        throw Error("invalid number");
+#else
     auto end = word.data() + word.size();
     auto r = std::from_chars(word.data(), end, value);
     if (r.ec != std::errc{} || r.ptr != end || !std::isfinite(value)) throw Error("invalid number");
+#endif
     return value;
 }
 
