@@ -6,9 +6,12 @@
 
 #include <charconv>
 #include <fstream>
+#include <locale>
 #include <map>
 #include <set>
+#include <sstream>
 #include <tuple>
+#include <type_traits>
 
 namespace lu::modular {
 namespace {
@@ -18,9 +21,17 @@ void check(bool ok,const char* msg) { if(!ok) throw std::runtime_error(msg); }
 
 template<class T> T number(std::string_view value) {
     T result{};
-    auto end=value.data()+value.size();
-    const auto parsed=std::from_chars(value.data(),end,result);
-    check(parsed.ec==std::errc{} && parsed.ptr==end && std::isfinite(result),"invalid modular number");
+    if constexpr (std::is_floating_point_v<T>) {
+        // Use the same decimal point even on platforms without floating from_chars.
+        std::istringstream input{std::string(value)};
+        input.imbue(std::locale::classic());
+        check(!value.starts_with('+') && (input >> std::noskipws >> result) &&
+              input.eof() && std::isfinite(result),"invalid modular number");
+    } else {
+        auto end=value.data()+value.size();
+        const auto parsed=std::from_chars(value.data(),end,result);
+        check(parsed.ec==std::errc{} && parsed.ptr==end,"invalid modular number");
+    }
     return result;
 }
 const XmlNode& child(const XmlNode& n,const char* key) {
