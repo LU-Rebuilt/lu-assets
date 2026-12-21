@@ -882,9 +882,140 @@ struct Writer {
         x.close(tag);
     }
 
+    // Segment names are not in a FEV. A segment is named after the file it plays (its
+    // first, "(+N)" when it plays N more), as FMOD's own examples.fdp does; one without
+    // files is "segment <id>". Designer allows a name twice; within one theme the id is
+    // added to keep them apart.
+    static std::map<uint32_t, std::string> segment_names(const FdpMusic& m) {
+        std::map<uint32_t, std::string> names;
+        std::map<std::pair<uint32_t, std::string>, int> uses;
+        for (const auto& s : m.segments) {
+            std::string n = "segment " + std::to_string(s.sgmd.segment_id);
+            if (!s.files.empty()) {
+                std::string stem = s.files[0].substr(s.files[0].find_last_of("/\\") + 1);
+                if (auto dot = stem.rfind('.'); dot != std::string::npos && dot > 0) stem.resize(dot);
+                if (!stem.empty()) n = stem;
+                if (s.files.size() > 1) n += " (+" + std::to_string(s.files.size() - 1) + ")";
+            }
+            ++uses[{s.sgmd.theme_id, n}];
+            names[s.sgmd.segment_id] = n;
+        }
+        for (const auto& s : m.segments) {
+            auto& n = names[s.sgmd.segment_id];
+            if (uses[{s.sgmd.theme_id, n}] > 1) n += " [" + std::to_string(s.sgmd.segment_id) + "]";
+        }
+        return names;
+    }
+
+    // Theme names are not in a FEV either; the cues that play a theme are. A theme is
+    // named after its cue (its first, "(+N)" when N more play it), or "theme <id>" when
+    // no cue does. Several themes of one cue get their ids added.
+    static std::map<uint32_t, std::string> theme_names(const FdpMusic& m) {
+        std::map<uint32_t, std::string> cue_names(m.cues.begin(), m.cues.end());
+        std::map<uint32_t, std::vector<uint32_t>> cues_of;
+        for (const auto& sc : m.scenes)
+            for (const auto& ci : sc.cue_instances) {
+                auto& c = cues_of[ci.condition_id];   // the sheet's (cue, theme) pair
+                if (cue_names.count(ci.cue_id) && std::find(c.begin(), c.end(), ci.cue_id) == c.end())
+                    c.push_back(ci.cue_id);
+            }
+        std::map<uint32_t, std::string> names;
+        std::map<std::string, int> uses;
+        for (const auto& t : m.themes) {
+            const uint32_t id = t.thmd.theme_id;
+            std::string n = "theme " + std::to_string(id);
+            if (const auto& c = cues_of[id]; !c.empty()) {
+                n = cue_names[c[0]];
+                if (c.size() > 1) n += " (+" + std::to_string(c.size() - 1) + ")";
+            }
+            ++uses[n];
+            names[id] = n;
+        }
+        for (auto& [id, n] : names)
+            if (uses[n] > 1) n += " [" + std::to_string(id) + "]";
+        return names;
+    }
+
+    struct Cell { int col = 0, row = 0; };
+
+    // Where each segment goes in its theme's box: a theme reads left to right in the
+    // order its music plays. Start segments are the first column, every other segment
+    // is one column right of the first segment that leads to it, and each further
+    // branch gets a row of its own. Segments no start segment leads to come below,
+    // each chain from its own beginning.
+    static std::map<uint32_t, Cell> segment_layout(const FdpMusic& m) {
+        std::map<uint32_t, uint32_t> theme_of, end_of;
+        std::map<uint32_t, std::vector<uint32_t>> members;
+        for (const auto& s : m.segments) {
+            theme_of[s.sgmd.segment_id] = s.sgmd.theme_id;
+            members[s.sgmd.theme_id].push_back(s.sgmd.segment_id);
+        }
+        for (const auto& l : m.links) end_of[l.lnkd.link_id] = l.lnkd.end_segment_id;
+        // Links inside a theme, highest weight first.
+        std::map<uint32_t, std::vector<uint32_t>> next;
+        std::set<uint32_t> entered;
+        for (const auto& [seg, ids] : m.links_from)
+            for (uint32_t id : ids) {
+                auto e = end_of.find(id);
+                if (e == end_of.end() || e->second == seg) continue;
+                auto a = theme_of.find(seg), b = theme_of.find(e->second);
+                if (a == theme_of.end() || b == theme_of.end() || a->second != b->second) continue;
+                next[seg].push_back(e->second);
+                entered.insert(e->second);
+            }
+        std::map<uint32_t, std::vector<uint32_t>> starts;
+        for (const auto& t : m.themes) starts[t.thmd.theme_id] = t.thmd.start_sequence_ids;
+
+        std::map<uint32_t, Cell> cells;
+        for (const auto& [theme, segs] : members) {
+            int row = 0;
+            auto place = [&](const std::vector<uint32_t>& roots) {
+                // Breadth first, so a segment hangs off its shortest way in.
+                std::map<uint32_t, std::vector<uint32_t>> children;
+                std::vector<uint32_t> queue;
+                std::vector<uint32_t> tops;
+                for (uint32_t r : roots)
+                    if (auto t = theme_of.find(r); t != theme_of.end() && t->second == theme && !cells.count(r)) {
+                        cells[r] = {};
+                        queue.push_back(r);
+                        tops.push_back(r);
+                    }
+                for (size_t i = 0; i < queue.size(); ++i) {
+                    const uint32_t seg = queue[i];
+                    for (uint32_t n : next[seg])
+                        if (!cells.count(n)) {
+                            cells[n].col = cells[seg].col + 1;
+                            children[seg].push_back(n);
+                            queue.push_back(n);
+                        }
+                }
+                // Rows: the first child continues its parent's row.
+                std::vector<uint32_t> stack(tops.rbegin(), tops.rend());
+                bool new_row = false;
+                while (!stack.empty()) {
+                    const uint32_t seg = stack.back();
+                    stack.pop_back();
+                    if (new_row) ++row;
+                    cells[seg].row = row;
+                    const auto& c = children[seg];
+                    new_row = c.empty();
+                    stack.insert(stack.end(), c.rbegin(), c.rend());
+                }
+                if (!tops.empty()) ++row;
+            };
+            place(starts[theme]);
+            for (uint32_t seg : segs)
+                if (!entered.count(seg)) place({seg});
+            for (uint32_t seg : segs) place({seg});   // loops nothing leads into
+        }
+        return cells;
+    }
+
     // Names, notes, parameter start values, link weights and editor positions are not
-    // in a FEV: names get "<kind> <id>", weights follow the stored order (Designer
-    // stores links and start segments highest weight first), positions a grid.
+    // in a FEV: segments are named after their files (segment_names), themes after
+    // their cues (theme_names), timelines "timeline <id>", weights follow the stored order (Designer stores links
+    // and start segments highest weight first), segments are laid out along their
+    // links (segment_layout), themes in rows.
     void composition() {
         const auto& m = music;
         if (m.unnamed_files) {
@@ -933,21 +1064,38 @@ struct Writer {
         x.close("SceneEditor");
         x.open("ThemeEditor");
         x.open("ThemeEditorItemRepository");
-        for (size_t i = 0; i < m.themes.size(); ++i) {
-            x.line("<ThemeItem ThemeID=\"" + std::to_string(m.themes[i].thmd.theme_id) + "\">");
-            x.tag("Position", std::to_string((i % 6) * 600) + ", " + std::to_string((i / 6) * 400));
+        const auto cells = segment_layout(m);
+        constexpr int kSegmentW = 160, kSegmentH = 60;   // room for a segment and its links
+        std::map<uint32_t, Cell> extent;                 // theme -> last column and row used
+        for (const auto& sg : m.segments) {
+            const Cell& c = cells.at(sg.sgmd.segment_id);
+            Cell& e = extent[sg.sgmd.theme_id];
+            e.col = std::max(e.col, c.col);
+            e.row = std::max(e.row, c.row);
+        }
+        // Themes fill rows from left to right, each as wide as its segments need.
+        int tx = 0, ty = 0, row_height = 0;
+        for (const auto& t : m.themes) {
+            const Cell e = extent[t.thmd.theme_id];
+            const int w = std::max(400, 140 + (e.col + 1) * kSegmentW), h = 200 + (e.row + 1) * kSegmentH;
+            if (tx > 0 && tx + w > 3600) {
+                tx = 0;
+                ty += row_height;
+                row_height = 0;
+            }
+            x.line("<ThemeItem ThemeID=\"" + std::to_string(t.thmd.theme_id) + "\">");
+            x.tag("Position", std::to_string(tx) + ", " + std::to_string(ty));
             x.close("ThemeItem");
+            tx += w;
+            row_height = std::max(row_height, h);
         }
         // Segments sit inside their theme's box (positions relative to it).
-        {
-            std::map<uint32_t, int> in_theme;
-            for (const auto& sg : m.segments) {
-                int k = in_theme[sg.sgmd.theme_id]++;
-                x.line("<SegmentItem SegmentID=\"" + std::to_string(sg.sgmd.segment_id) + "\">");
-                x.tag("Theme", static_cast<int>(sg.sgmd.theme_id));
-                x.tag("Position", std::to_string(40 + (k % 4) * 120) + ", " + std::to_string(60 + (k / 4) * 60));
-                x.close("SegmentItem");
-            }
+        for (const auto& sg : m.segments) {
+            const Cell& c = cells.at(sg.sgmd.segment_id);
+            x.line("<SegmentItem SegmentID=\"" + std::to_string(sg.sgmd.segment_id) + "\">");
+            x.tag("Theme", static_cast<int>(sg.sgmd.theme_id));
+            x.tag("Position", std::to_string(40 + c.col * kSegmentW) + ", " + std::to_string(60 + c.row * kSegmentH));
+            x.close("SegmentItem");
         }
         x.close("ThemeEditorItemRepository");
         x.close("ThemeEditor");
@@ -1016,13 +1164,14 @@ struct Writer {
         }
         x.close("SceneRepository");
 
+        const auto names = segment_names(m);
         x.open("SegmentRepository");
         for (const auto& s : m.segments) {
             const auto& g = s.sgmd;
             x.line("<Segment ID=\"" + std::to_string(g.segment_id) + "\">");
             x.tag("Theme", static_cast<int>(g.theme_id));
             x.tag("Timeline", static_cast<int>(g.timeline_id));
-            x.tag("Name", "segment " + std::to_string(g.segment_id));
+            x.tag("Name", names.at(g.segment_id));
             x.tag("Notes", "");
             for (const auto& f : s.files) x.tag("Filename", f);
             x.tag("TimeSignature", std::to_string(g.time_signature_beats) + "/" +
@@ -1038,11 +1187,12 @@ struct Writer {
         uint32_t max_theme = 0;
         for (const auto& t : m.themes) max_theme = std::max(max_theme, t.thmd.theme_id);
         factory("ThemeFactory", next_id(max_theme));
+        const auto theme_name = theme_names(m);
         x.open("ThemeRepository");
         for (const auto& t : m.themes) {
             const auto& d = t.thmd;
             x.line("<Theme ID=\"" + std::to_string(d.theme_id) + "\">");
-            x.tag("Name", "theme " + std::to_string(d.theme_id));
+            x.tag("Name", theme_name.at(d.theme_id));
             x.tag("Notes", "");
             x.tag("StartMode", static_cast<int>(d.playback_method));
             x.tag("TransitionStyle", static_cast<int>(d.default_transition));

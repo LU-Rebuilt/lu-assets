@@ -94,12 +94,14 @@ Music files whose paths are UNC (`\\server\share\...`) go under `_unc/<server>/<
 | `scnd` (cue, theme) pairs | `<Scene ID>` `<CueSheet>` "cue, theme, cue, theme, …" |
 
 Not stored in a FEV, and generated:
-- names of themes, segments and timelines ("theme 22");
+- segment names: the file a segment plays ("Race-Lp_1-132"), its first one and "(+N)" when it plays more; "segment 414" when it plays none; the id is added when a theme has the same name twice;
+- theme names: the cue that plays the theme ("GF_Race-Track2"), its first one and "(+N)" when more do; "theme 22" when none does;
+- timeline names ("timeline 3");
 - notes;
 - parameter start values (0);
 - weights (0, −1, −2, … in stored order);
 - factory UIDs (largest id + 1);
-- editor positions (a grid; segments inside their theme's box);
+- editor positions: a theme's segments run left to right along their links, from its start segments, with a row for each further branch; themes in rows;
 - the `<SharedFile>` length cache, which Designer rebuilds from the files.
 
 With `fdp_export --silent-audio`, a music placeholder is as long as the shortest segment that plays it (`fdp_music_files`), which gives each segment its stored length back.

@@ -205,6 +205,67 @@ TEST(FdpMusic, BadSampleMapThrows) {
     EXPECT_THROW(fdp_music_model(fev), FevError);
 }
 
+TEST(FdpWrite, SegmentsRunAlongTheirLinks) {
+    // A late-added intro (segment 9) starts the theme: 9 -> 4 -> {2 -> 4, 7}; segment 1
+    // is linked from nowhere. 2 and 7 play the same file, 1 plays none.
+    FevFile fev = music_fev();
+    auto& comp = std::get<std::vector<FevMusicDataItem>>(fev.music_data.items[0].chunks[0].body);
+    std::vector<FevMusicDataItem> lnks = {leaf("lnkh", uint16_t{4})};
+    uint32_t id = 30;
+    for (uint32_t end : {4u, 2u, 7u, 4u}) {
+        FevMdLnkd l;
+        l.link_id = id++;
+        l.end_segment_id = end;
+        lnks.push_back(container("lnk ", {leaf("lnkd", l), container("cond", {})}));
+    }
+    lnks.push_back(leaf("lfsh", uint16_t{3}));
+    auto from = [&](uint32_t seg, std::vector<uint32_t> ids) {
+        FevMdLfsd f;
+        f.from_segment_id = seg;
+        f.link_ids = std::move(ids);
+        lnks.push_back(leaf("lfsd", f));
+    };
+    from(9, {30});
+    from(4, {31, 32});
+    from(2, {33});
+    FevMdStr names;
+    names.names = {"music/end.wav", "music/intro.wav", "music/loop.wav"};
+    FevMdSmpm map;
+    map.entries = {{2, 0, 0}, {4, 0, 2}, {7, 0, 0}, {9, 0, 1}};
+    for (auto& item : comp) {
+        auto& body = item.chunks[0].body;
+        if (item.chunks[0].type == "lnks") body = lnks;
+        if (item.chunks[0].type == "sgms")
+            body = std::vector<FevMusicDataItem>{
+                leaf("sgmh", uint16_t{5}),
+                segment(1, 10, 4.0f, {}),
+                segment(2, 10, 4.0f, {{"music_bank", 0}}),
+                segment(4, 10, 4.0f, {{"music_bank", 2}}),
+                segment(7, 10, 4.0f, {{"music_bank", 0}}),
+                segment(9, 10, 4.0f, {{"music_bank", 1}}),
+                container("smpf", {leaf("str ", names), leaf("smpm", map)}),
+            };
+        if (item.chunks[0].type == "thms") {
+            auto& thm = std::get<std::vector<FevMusicDataItem>>(body)[1];
+            auto& parts = std::get<std::vector<FevMusicDataItem>>(thm.chunks[0].body);
+            std::get<FevMdThmd>(parts[0].chunks[0].body).start_sequence_ids = {9};
+        }
+    }
+    std::string fdp = fdp_write(fev);
+    auto at = [&](int seg, const std::string& pos) {
+        return has(fdp, "<SegmentItem SegmentID=\"" + std::to_string(seg) + "\">\n<Theme>10</Theme>\n<Position>" + pos + "<");
+    };
+    EXPECT_TRUE(at(9, "40, 60"));
+    EXPECT_TRUE(at(4, "200, 60"));
+    EXPECT_TRUE(at(2, "360, 60"));
+    EXPECT_TRUE(at(7, "360, 120"));
+    EXPECT_TRUE(at(1, "40, 180"));
+    EXPECT_TRUE(has(fdp, "<Name>intro</Name>"));
+    EXPECT_TRUE(has(fdp, "<Name>end [2]</Name>"));
+    EXPECT_TRUE(has(fdp, "<Name>end [7]</Name>"));
+    EXPECT_TRUE(has(fdp, "<Name>segment 1</Name>"));
+}
+
 TEST(FdpWrite, CompositionCarriesTheMusicSettings) {
     std::string fdp = fdp_write(music_fev());
     EXPECT_TRUE(has(fdp, "<_PC_buildinteractivemusic>Yes</_PC_buildinteractivemusic>"));
@@ -227,6 +288,10 @@ TEST(FdpWrite, CompositionCarriesTheMusicSettings) {
     EXPECT_TRUE(has(fdp, "<CueSheet>5, 10</CueSheet>"));
     EXPECT_TRUE(has(fdp, "<Timeline ID=\"3\">"));
     EXPECT_TRUE(has(fdp, "<SegmentItem SegmentID=\"2\">\n<Theme>10</Theme>"));
+    // The theme is named after its cue, the segments after the files they play.
+    EXPECT_TRUE(has(fdp, "<Theme ID=\"10\">\n<Name>Battle</Name>"));
+    EXPECT_TRUE(has(fdp, "<Name>a (+1)</Name>"));
+    EXPECT_TRUE(has(fdp, "<Name>b</Name>"));
     // The music files are in their bank, in FSB sample order.
     auto a = fdp.find("<filename>music/a.wav</filename>");
     auto b = fdp.find("<filename>music/b.wav</filename>");
