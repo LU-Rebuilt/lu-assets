@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 // Reads .lvl files the way the 1.10.64 client does (SceneLoader, legouniverse.exe):
 //   LoadLvlFile          @ 01048a90  (old flat layout vs. CHNK layout)
@@ -78,6 +80,14 @@ ChunkHeader read_chunk_header(std::span<const uint8_t> file, size_t at, uint32_t
         h.data_offset < at + kChunkHeaderSize || h.data_offset > at + h.total_size) {
         throw LvlError("LVL: chunk " + std::to_string(h.id) + " at " + std::to_string(at) +
                        " has a bad size/data offset");
+    }
+    // Between the 20-byte header and the payload the editor leaves 0xCD filler (12 bytes
+    // in every known file). Anything else there would be data nobody reads.
+    for (size_t i = at + kChunkHeaderSize; i < h.data_offset; ++i) {
+        if (file[i] != 0xCD) {
+            throw LvlError("LVL: non-padding byte between the header and the payload of chunk " +
+                           std::to_string(h.id) + " at " + std::to_string(at));
+        }
     }
     return h;
 }
@@ -207,13 +217,37 @@ LvlEditorSettings parse_editor(BinaryReader& r) {
     return es;
 }
 
-// A sub-reader starting at an absolute offset (the environment chunk's offsets).
-BinaryReader reader_at(std::span<const uint8_t> file, uint32_t offset, const char* what) {
-    if (offset >= file.size()) {
+// A sub-reader for one part of the environment chunk: from an absolute offset to the end
+// of the chunk (the part must lie inside its chunk).
+BinaryReader reader_at(std::span<const uint8_t> file, uint32_t offset, size_t data_start,
+                       size_t chunk_end, const char* what) {
+    if (offset < data_start || offset >= chunk_end) {
         throw LvlError(std::string("LVL: ") + what + " offset " + std::to_string(offset) +
-                       " is past the end of the file");
+                       " is outside the environment chunk");
     }
-    return BinaryReader(file.subspan(offset));
+    return BinaryReader(file.subspan(offset, chunk_end - offset));
+}
+
+// Every byte of the environment chunk's payload that no part covers must be 0xCD filler
+// (the editor pads the chunk to 16 bytes). `parts` are [start, end) absolute ranges.
+void check_env_coverage(std::span<const uint8_t> file, size_t data_start, size_t chunk_end,
+                        std::vector<std::pair<size_t, size_t>> parts) {
+    std::sort(parts.begin(), parts.end());
+    size_t at = data_start;
+    auto filler = [&](size_t from, size_t to) {
+        for (size_t i = from; i < to; ++i) {
+            if (file[i] != 0xCD) {
+                throw LvlError("LVL: byte " + std::to_string(i) +
+                               " of the environment chunk belongs to no part and is not padding");
+            }
+        }
+    };
+    for (auto [b, e] : parts) {
+        if (b < at) throw LvlError("LVL: environment chunk parts overlap");
+        filler(at, b);
+        at = e;
+    }
+    filler(at, chunk_end);
 }
 
 // ── Objects ───────────────────────────────────────────────────────────────────
@@ -411,6 +445,7 @@ LvlFile lvl_parse(std::span<const uint8_t> data) {
         // Chunk 1000 (FIB): version, revision and the offsets of the other three chunks
         // (0 = absent). The client follows these offsets; it does not scan.
         ChunkHeader fib = read_chunk_header(data, 0, 1000);
+        lvl.fib_chunk = {fib.header_version, fib.data_version};
         BinaryReader fr(data.subspan(fib.data_offset, fib.pos + fib.total_size - fib.data_offset));
         lvl.version  = fr.read_u32();
         lvl.revision = fr.read_u32();
@@ -418,37 +453,50 @@ LvlFile lvl_parse(std::span<const uint8_t> data) {
         uint32_t ofs_obj  = fr.read_u32();
         uint32_t ofs_part = fr.read_u32();
         check_chunk_padding(fr, fr.size(), "FIB");
-        size_t file_end = fib.pos + fib.total_size;
+        // [start, end) of every chunk: together they must cover the file exactly.
+        std::vector<std::pair<size_t, size_t>> chunks{{fib.pos, fib.pos + fib.total_size}};
 
         if (ofs_env != 0) {
             ChunkHeader h = read_chunk_header(data, ofs_env, 2000);
-            file_end = std::max(file_end, h.pos + h.total_size);
+            chunks.emplace_back(h.pos, h.pos + h.total_size);
             lvl.has_environment  = true;
+            lvl.env_header_version = h.header_version;
             lvl.env_data_version = h.data_version;
-            BinaryReader er(data.subspan(h.data_offset, h.pos + h.total_size - h.data_offset));
+            const size_t env_end = h.pos + h.total_size;
+            BinaryReader er(data.subspan(h.data_offset, env_end - h.data_offset));
             uint32_t ofs_lighting = er.read_u32();
             uint32_t ofs_skydome  = er.read_u32();
             uint32_t ofs_editor   = er.read_u32();
+            const size_t parts_start = h.data_offset + 12;
+            std::vector<std::pair<size_t, size_t>> parts;
             // The client reads all three parts only when there is lighting.
             lvl.environment.has_lighting = ofs_lighting != 0;
             if (ofs_lighting != 0) {
-                auto lr = reader_at(data, ofs_lighting, "lighting");
+                auto lr = reader_at(data, ofs_lighting, parts_start, env_end, "lighting");
                 lvl.environment.lighting = parse_lighting(lr, lvl.version);
-                auto sr = reader_at(data, ofs_skydome, "skydome");
+                parts.emplace_back(ofs_lighting, ofs_lighting + lr.pos());
+                auto sr = reader_at(data, ofs_skydome, parts_start, env_end, "skydome");
                 lvl.environment.skydome = parse_skydome(sr, lvl.version);
+                parts.emplace_back(ofs_skydome, ofs_skydome + sr.pos());
                 if (lvl.version >= kRevisionFrom && ofs_editor != 0) {
-                    auto edr = reader_at(data, ofs_editor, "editor settings");
+                    auto edr = reader_at(data, ofs_editor, parts_start, env_end, "editor settings");
                     lvl.environment.editor     = parse_editor(edr);
                     lvl.environment.has_editor = true;
+                    parts.emplace_back(ofs_editor, ofs_editor + edr.pos());
+                } else if (ofs_editor != 0) {
+                    throw LvlError("LVL: editor settings offset in a version " +
+                                   std::to_string(lvl.version) + " file (the client reads them from 37)");
                 }
             } else if (ofs_skydome != 0 || ofs_editor != 0) {
                 throw LvlError("LVL: environment chunk has a skydome/editor offset but no lighting");
             }
+            check_env_coverage(data, parts_start, env_end, std::move(parts));
         }
 
         if (ofs_obj != 0) {
             ChunkHeader h = read_chunk_header(data, ofs_obj, 2001);
-            file_end = std::max(file_end, h.pos + h.total_size);
+            lvl.objects_chunk = {h.header_version, h.data_version};
+            chunks.emplace_back(h.pos, h.pos + h.total_size);
             lvl.has_objects = true;
             size_t end = h.pos + h.total_size;
             BinaryReader cr(data.subspan(0, end));
@@ -463,7 +511,8 @@ LvlFile lvl_parse(std::span<const uint8_t> data) {
 
         if (ofs_part != 0) {
             ChunkHeader h = read_chunk_header(data, ofs_part, 2002);
-            file_end = std::max(file_end, h.pos + h.total_size);
+            lvl.particles_chunk = {h.header_version, h.data_version};
+            chunks.emplace_back(h.pos, h.pos + h.total_size);
             lvl.has_particles = true;
             size_t end = h.pos + h.total_size;
             BinaryReader cr(data.subspan(0, end));
@@ -476,9 +525,18 @@ LvlFile lvl_parse(std::span<const uint8_t> data) {
             check_chunk_padding(cr, end, "particle");
         }
 
-        if (file_end != data.size()) {
-            throw LvlError("LVL: " + std::to_string(data.size() - file_end) +
-                           " byte(s) after the last chunk");
+        std::sort(chunks.begin(), chunks.end());
+        size_t at = 0;
+        for (auto [b, e] : chunks) {
+            if (b < at) throw LvlError("LVL: chunk at " + std::to_string(b) + " overlaps the one before it");
+            if (b > at) {
+                throw LvlError("LVL: " + std::to_string(b - at) + " byte(s) at " + std::to_string(at) +
+                               " belong to no chunk");
+            }
+            at = e;
+        }
+        if (at != data.size()) {
+            throw LvlError("LVL: " + std::to_string(data.size() - at) + " byte(s) after the last chunk");
         }
     } catch (const std::out_of_range& e) {
         throw LvlError(std::string("LVL: ") + e.what());

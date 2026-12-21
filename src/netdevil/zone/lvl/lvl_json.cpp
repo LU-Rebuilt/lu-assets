@@ -6,6 +6,30 @@ using json = nlohmann::json;
 
 namespace lu::assets {
 
+// Raw byte runs (kept so a file round-trips) as lower-case hex strings.
+static std::string to_hex(const std::vector<uint8_t>& b) {
+    static const char* d = "0123456789abcdef";
+    std::string s;
+    s.reserve(b.size() * 2);
+    for (uint8_t c : b) { s += d[c >> 4]; s += d[c & 15]; }
+    return s;
+}
+static std::vector<uint8_t> from_hex(const std::string& s) {
+    auto nib = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        throw LvlError("LVL JSON: bad hex digit");
+    };
+    if (s.size() % 2) throw LvlError("LVL JSON: odd-length hex string");
+    std::vector<uint8_t> b(s.size() / 2);
+    for (size_t i = 0; i < b.size(); ++i) b[i] = static_cast<uint8_t>(nib(s[2 * i]) << 4 | nib(s[2 * i + 1]));
+    return b;
+}
+static std::vector<uint8_t> hex_field(const json& j, const char* key) {
+    return j.contains(key) ? from_hex(j.at(key).get<std::string>()) : std::vector<uint8_t>{};
+}
+
 // ── Cull / Draw ──────────────────────────────────────────────────────────────
 
 void to_json(json& j, const LvlCullVal& v) {
@@ -148,6 +172,8 @@ void to_json(json& j, const LvlRenderAttr& a) {
         {"name", a.name},
         {"num_floats", a.num_floats},
         {"is_color", a.is_color},
+        {"is_color_byte", a.is_color_byte},
+        {"name_field", to_hex(a.name_field)},
         {"values", a.values},
     };
 }
@@ -155,6 +181,8 @@ void from_json(const json& j, LvlRenderAttr& a) {
     j.at("name").get_to(a.name);
     a.num_floats = j.value("num_floats", 4u);
     a.is_color = j.value("is_color", false);
+    a.is_color_byte = j.value("is_color_byte", uint8_t(a.is_color ? 1 : 0));
+    a.name_field = hex_field(j, "name_field");
     if (j.contains("values") && j.at("values").is_array()) {
         auto& arr = j.at("values");
         for (size_t i = 0; i < 16 && i < arr.size(); ++i)
@@ -163,10 +191,11 @@ void from_json(const json& j, LvlRenderAttr& a) {
 }
 
 void to_json(json& j, const LvlRenderTechnique& t) {
-    j = json{{"name", t.name}, {"attrs", t.attrs}};
+    j = json{{"name", t.name}, {"name_field", to_hex(t.name_field)}, {"attrs", t.attrs}};
 }
 void from_json(const json& j, LvlRenderTechnique& t) {
     t.name = j.value("name", "");
+    t.name_field = hex_field(j, "name_field");
     t.attrs = j.value("attrs", std::vector<LvlRenderAttr>{});
 }
 
@@ -272,31 +301,95 @@ void from_json(const json& j, LvlParticle& p) {
     p.config = j.value("config", std::vector<LdfEntry>{});
 }
 
+// ── Old-layout sound ─────────────────────────────────────────────────────────
+
+static json sound_to_json(const LvlEnvBlock& b) {
+    return json{
+        {"position", b.position},
+        {"config_text", b.config_text},
+        {"config", b.config},
+        {"old_name", b.old_name},
+        {"old_name_buffer", to_hex(b.old_name_buffer)},
+    };
+}
+static LvlEnvBlock sound_from_json(const json& j) {
+    LvlEnvBlock b;
+    j.at("position").get_to(b.position);
+    b.config_text = j.value("config_text", "");
+    b.config = j.value("config", std::vector<LdfEntry>{});
+    b.old_name = j.value("old_name", "");
+    b.old_name_buffer = hex_field(j, "old_name_buffer");
+    return b;
+}
+
+static json chunk_to_json(const LvlChunkVersion& c) {
+    return json{{"header_version", c.header_version}, {"data_version", c.data_version}};
+}
+static LvlChunkVersion chunk_from_json(const json& j, const char* key) {
+    LvlChunkVersion c;
+    if (j.contains(key)) {
+        c.header_version = j.at(key).value("header_version", uint16_t(1));
+        c.data_version = j.at(key).value("data_version", uint16_t(1));
+    }
+    return c;
+}
+
 // ── Top-level LvlFile ────────────────────────────────────────────────────────
 
 void to_json(json& j, const LvlFile& f) {
+    json sounds = json::array();
+    for (const auto& b : f.old_env_blocks) sounds.push_back(sound_to_json(b));
     j = json{
         {"version", f.version},
         {"revision", f.revision},
+        {"old_format", f.old_format},
+        {"old_second_version", f.old_second_version},
+        {"no_editor_settings", f.no_editor_settings},
+        {"fib_chunk", chunk_to_json(f.fib_chunk)},
+        {"objects_chunk", chunk_to_json(f.objects_chunk)},
+        {"particles_chunk", chunk_to_json(f.particles_chunk)},
         {"has_environment", f.has_environment},
+        {"env_header_version", f.env_header_version},
         {"env_data_version", f.env_data_version},
         {"environment", f.environment},
         {"has_objects", f.has_objects},
         {"objects", f.objects},
+        {"objects_truncated", f.objects_truncated},
+        {"objects_declared_count", f.objects_declared_count},
+        {"objects_truncated_tail", to_hex(f.objects_truncated_tail)},
+        {"sounds", sounds},
         {"has_particles", f.has_particles},
         {"particles", f.particles},
+        {"particles_declared_count", f.particles_declared_count},
+        {"particles_unread_tail", to_hex(f.particles_unread_tail)},
     };
 }
 void from_json(const json& j, LvlFile& f) {
     j.at("version").get_to(f.version);
     f.revision = j.value("revision", 0u);
+    f.old_format = j.value("old_format", false);
+    f.old_second_version = j.value("old_second_version", static_cast<uint16_t>(f.version));
+    f.no_editor_settings = j.value("no_editor_settings", uint8_t(0));
+    f.fib_chunk = chunk_from_json(j, "fib_chunk");
+    f.objects_chunk = chunk_from_json(j, "objects_chunk");
+    f.particles_chunk = chunk_from_json(j, "particles_chunk");
     f.has_environment = j.value("has_environment", false);
+    f.env_header_version = j.value("env_header_version", uint16_t(1));
     f.env_data_version = j.value("env_data_version", uint16_t(1));
     if (j.contains("environment")) j.at("environment").get_to(f.environment);
     f.has_objects = j.value("has_objects", false);
     f.objects = j.value("objects", std::vector<LvlObject>{});
+    f.objects_truncated = j.value("objects_truncated", false);
+    f.objects_declared_count = j.value("objects_declared_count", static_cast<uint32_t>(f.objects.size()));
+    f.objects_truncated_tail = hex_field(j, "objects_truncated_tail");
+    f.old_env_blocks.clear();
+    if (j.contains("sounds")) {
+        for (const auto& b : j.at("sounds")) f.old_env_blocks.push_back(sound_from_json(b));
+    }
     f.has_particles = j.value("has_particles", false);
     f.particles = j.value("particles", std::vector<LvlParticle>{});
+    f.particles_declared_count = j.value("particles_declared_count", static_cast<uint32_t>(f.particles.size()));
+    f.particles_unread_tail = hex_field(j, "particles_unread_tail");
 }
 
 } // namespace lu::assets

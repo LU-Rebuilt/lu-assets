@@ -1,148 +1,211 @@
 # LVL (Scene/Level) Format
 
 **Extension:** `.lvl`
-**Used by:** The LEGO Universe client to define individual scenes within a zone, containing objects, environment settings, and particle placements
+**Used by:** The LEGO Universe client for the scenes a zone's `.luz` lists: lighting and
+sky, placed objects (with LDF configs) and particle effects
 
-## Overview
+## Two layouts
 
-LVL files use a chunked binary format where each section begins with a 20-byte "CHNK" header. A zone is composed of multiple LVL scenes referenced by the parent LUZ file. Each LVL contains environment lighting, placed objects with LDF configs, and particle system placements.
+LVL files come in two layouts, told apart by the first four bytes:
 
-## Binary Layout
+- **Old (flat) layout**, file versions 31 to 43: no chunks, every section in order
+- **Chunked layout**, file versions 44 to 49: starts with `CHNK`; four chunks found
+  through offsets
 
-### CHNK Header (20 bytes, repeated per chunk)
+The 1.10.64 client reads both (`SceneLoader::LoadLvlFile` @ 01048a90).
 
-```
-Offset  Size  Type      Field
-------  ----  ----      -----
-0x00    4     u32       magic — 0x4B4E4843 ("CHNK")
-0x04    4     u32       chunk_id (1000, 2000, 2001, or 2002)
-0x08    2     u16       header_version
-0x0A    2     u16       data_version
-0x0C    4     u32       total_size — full chunk size INCLUDING this 20-byte header
-0x10    4     u32       data_offset — absolute file offset where chunk payload begins
-```
+## Versions in the client history
 
-Next chunk starts at: chunk_position + total_size.
+Distinct readable files per version (2,366 files, plus 90 damaged SD0 copies from the
+1.7.45/1.9.76 archives whose first stream is not one of them; 248 more damaged copies
+inflate to one of the 2,366):
 
-### Chunk 1000 — File Info Block (FIB)
+| Layout | Version | Files |
+|--------|---------|-------|
+| old | 31 | 2 |
+| old | 32 | 1 |
+| old | 33 | 8 |
+| old | 34 | 1 |
+| old | 35 | 4 |
+| old | 36 | 47 |
+| old | 37 | 2 |
+| old | 38 | 20 |
+| old | 39 | 216 |
+| old | 40 | 151 |
+| old | 41 | 209 |
+| old | 42 | 389 |
+| old | 43 | 28 |
+| chunked | 44 | 197 |
+| chunked | 45 | 264 |
+| chunked | 46 | 194 |
+| chunked | 47 | 200 |
+| chunked | 48 | 458 |
+| chunked | 49 | 65 |
 
-Contains file version and revision. Used to determine field presence in other chunks.
+0.179.12 to 1.2.33 ship only old-layout files (36 to 42). 1.4.49 is the first numbered
+client with chunked files (44, 45). 1.10.64 ships chunked 44 to 48 plus 11 old-layout files
+(40 to 43). Version 49 occurs only in two leaked builds.
 
-### Chunk 2000 — Environment
+## Chunked layout
 
-```
-Lighting info:
-  f32 blend_time (version >= 45)
-  f32[3] ambient, f32[3] specular, f32[3] upper_hemisphere
-  f32[3] light_position
-  Draw distances (version >= 39): fog_near, fog_far, post_fog, static/dynamic obj dist
-  Cull values (version >= 40): per-group min/max distances
-  f32[3] fog_color (version >= 31)
-  f32[3] directional_light (version >= 36)
-
-Skydome info:
-  u4_str filename — main skydome NIF path
-  u4_str sky_layer_filename (version >= 34)
-  u4_str ring_layer[4] — ring/cloud layer NIFs
-
-Editor settings (version >= 37):
-  Saved color palette entries (f32 r, g, b each)
-```
-
-### Chunk 2001 — Objects
-
-```
-Per object:
-  u64     object_id
-  u32     lot — LEGO Object Template ID
-  u32     node_type (version >= 38, see LvlNodeType enum)
-  u32     glom_id (version >= 32)
-  f32[3]  position (x, y, z)
-  f32[4]  rotation (w, x, y, z — stored WXYZ in file, converted to XYZW)
-  f32     scale
-  u32     config_char_count
-  u16[N]  config_string — UTF-16LE, parsed as text LDF (key=type:value pairs)
-  Render technique (version >= 7):
-    char[64] technique_name
-    Per attribute:
-      char[64] name, u32, u8, f32[16]
-      (the client reads 16 floats here — lu_formats' lvl.ksy says 4; no known
-       file has a render technique)
-```
-
-### Chunk 2002 — Particles
+### CHNK header (20 bytes)
 
 ```
-Per particle (SceneLoader::LoadParticles @ 01048320):
-  s16     priority (version >= 43)
-  f32[3]  position
-  f32[4]  rotation (w, x, y, z — WXYZ in file)
-  u4_wstr effect_names — semicolon-separated PSB paths
-  version < 46:  u16 (read and ignored)
-  version >= 46: u4_wstr config — LDF config string
-The client stops at the first particle whose effect_names is empty.
+Offset  Size  Type   Field
+0x00    4     u32    magic 0x4B4E4843 ("CHNK")
+0x04    4     u32    chunk id (1000, 2000, 2001 or 2002)
+0x08    2     u16    header version
+0x0A    2     u16    data version
+0x0C    4     u32    total size, header included
+0x10    4     u32    data offset: absolute file offset of the payload
 ```
 
-### Old (unchunked) layout
+In every file the payload starts 32 bytes into the chunk (the header, then 12 bytes of
+0xCD) and the chunk ends in 1 to 16 bytes of 0xCD padding up to a multiple of 16. The
+header version is 1 everywhere and so is the data version, except the environment
+chunk's: 1 in version 44 files, 2 from 45. The field layouts are chosen by the file
+version (in the FIB), not by these chunk versions. The chunks follow each other with
+no gap: FIB, environment, objects, particles.
 
-Files that do not start with "CHNK" are read in one pass (SceneLoader::LoadLvlFile):
+### Chunk 1000 — FIB (file info block), first in the file
 
 ```
-u16 version, u16 (ignored)
-version >= 32: u8 no_editor_settings
+u32 version, u32 revision,
+u32 environment chunk offset, u32 object chunk offset, u32 particle chunk offset
+```
+
+An offset of 0 means the chunk is absent. The client follows these offsets; it does not
+scan for chunks.
+
+### Chunk 2000 — environment
+
+```
+u32 lighting offset, u32 skydome offset, u32 editor settings offset   (absolute)
+then the three parts the offsets point to (in this order in every file)
+```
+
+With a lighting offset of 0 the client reads none of the three parts (`has_lighting`
+false): 281 chunked files have an environment chunk with no lighting.
+
+### Chunk 2001 — objects: `u32 count`, then that many objects
+
+### Chunk 2002 — particles: `u32 count`, then that many particles
+
+## Old layout
+
+```
+u16 version, u16 (equal to version in every file; not used)
+version >= 32: u8 no_editor_settings (0 in every file)
 version >= 37: u32 revision
-lighting, skydome (same layout as in chunk 2000)
+lighting, skydome
 version >= 37 and no_editor_settings == 0: editor settings
 version >= 3:  u32 count, objects
-version >= 5:  u32 count, sounds — f32[3] position, then
-               version >= 35: u4_wstr config; before: wchar[260] name
-version >= 5:  particles (before version 44 the file may end before them)
+version >= 5:  u32 count, sounds:
+                 f32[3] position, then
+                 version >= 35: config (u32 character count + UTF-16LE text);
+                 before: a 520-byte (260 UTF-16 character) zero-padded name
+version >= 5:  u32 count, particles (before version 44 the file may end before them)
 ```
 
-## Versions
+Sounds exist only in the old layout: 51 files (versions 34 to 40) have them, 898 in all.
 
-LVL files use a **chunked format** where each chunk has independent versioning via the CHNK header's `header_version` and `data_version` fields. Chunk 1000 (File Info Block) contains the overall file version and revision.
+## Shared parts
 
-Known chunk IDs and their roles:
+### Lighting (SceneLoader::ReadLightingInfo @ 0102f8f0)
 
-| Chunk ID | Name | Description |
-|----------|------|-------------|
-| 1000 | FIB | File Info Block -- file version and revision |
-| 2000 | Environment | Lighting, fog, skydome, editor settings |
-| 2001 | Objects | Placed objects with LDF configs |
-| 2002 | Particles | Particle system placements |
+```
+version >= 45: f32 blend time
+f32[3] ambient, f32[3] specular, f32[3] upper hemisphere, f32[3] light position
+version 31-38: f32 fog near, f32 fog far
+version >= 39: min and max draw distances, 6 × f32 each: fog near, fog far,
+               post-fog solid, post-fog fade, static object distance, dynamic object distance
+version >= 40: u32 count, then count × (u32 group id, f32 min, f32 max)  (cull settings)
+version >= 31: f32[3] fog colour
+version >= 36: f32[3] directional light colour
+version < 42:  f32[3] spawn position; version >= 33: f32[4] spawn rotation (W first)
+```
 
-The `data_version` within each chunk controls which fields are present. Key version thresholds for chunk 2000 (Environment):
+### Skydome (ReadSkydomeInfo @ 0102f550)
 
-| Version | Feature |
-|---------|---------|
-| >= 31 | Fog color |
-| >= 34 | Sky layer filename |
-| >= 36 | Directional light |
-| >= 37 | Editor color palette |
-| >= 39 | Draw distances (fog near/far, object distances) |
-| >= 40 | Per-group cull distances |
-| >= 45 | Blend time |
+```
+u32-length string skydome .nif
+version >= 34: u32-length string sky layer .nif, 4 × u32-length string ring layer .nif
+```
 
-For chunk 2001 (Objects): `node_type` present at version >= 38, `glom_id` at version >= 32, render technique at version >= 7.
+### Editor settings (version >= 37; ReadEditorSettings @ 0101b090)
 
-## Key Details
+```
+u32 block size (bytes after this field), u32 colour count, count × f32[3] (r, g, b)
+```
 
-- Little-endian byte order
-- Magic: `0x4B4E4843` ("CHNK") at the start of every chunk
-- The FIB chunk (first in the file) gives the other chunks' offsets; 0 means absent
-- Config strings are UTF-16LE on disk and kept losslessly as UTF-8 (`config_text`),
-  then parsed with the client's rules (`ldf_parse_name_value`)
-- Lighting: blend time (>= 45), ambient, specular, upper hemi, light position (a vec3
-  in every version), then from 31 fog near/far (31-38) or draw distances (>= 39, cull
-  groups >= 40) and fog colour, directional colour (>= 36), spawn point (< 42)
-- `node_type` is kept as stored; the client uses values 0-10 and treats others as 1
-- Object and particle chunks end in 1-16 bytes of 0xCD padding; anything else, a short
-  read or bytes after the last chunk make `lvl_parse` throw
-- Rotation quaternions are stored as WXYZ in the file but typically used as XYZW
-- Verified against legouniverse.exe: ReadLvlObjectData @ 0103ba20
+### Object (ReadLvlObjectData @ 0103ba20)
+
+```
+u64 object id, u32 LOT
+version >= 38: u32 node type
+version >= 32: u32 glom id
+f32[3] position, f32[4] rotation (W, X, Y, Z), f32 scale
+u32 character count + UTF-16LE config text (LDF "key=type:value" entries)
+version >= 7: u32 render attribute count; if not 0: char[64] technique name, then per
+              attribute: char[64] name, u32, u8, f32[16]
+```
+
+No file in the history has a render technique (all 194,649 objects have count 0).
+The node types used are 1 (183,023 objects), 2 (11,178), 4, 6, 7, 8, 9 and 10; the
+client uses a stored value only when it is 0 to 10 and treats others as 1.
+
+### Particle (LoadParticles @ 01048320)
+
+```
+version >= 43: s16 priority
+f32[3] position, f32[4] rotation (W first)
+u32 character count + UTF-16LE effect names (';'-separated .psb paths)
+version < 46:  u16 (not used)
+version >= 46: u32 character count + UTF-16LE config text
+```
+
+The client stops at the first particle whose effect names are empty; in no file does
+that leave particles unread.
+In all 20,715 particles of the history the priority and the version < 46 u16 are 0.
+
+## Config text
+
+Object, particle and sound configs are UTF-16LE on disk and kept losslessly as UTF-8
+(`config_text`, WTF-8 for unpaired surrogates), then split the client's way
+(`ldf_parse_name_value`: entries at both `,` and `\n`, a `\r` stays in the value).
+55 object configs contain a `\r`.
+
+## Library notes
+
+- `lvl_parse` throws `LvlError` on a short read and on any byte it would not reproduce:
+  non-0xCD bytes in a chunk's filler or padding, environment bytes no part covers, an
+  environment part outside its chunk, bytes outside every chunk, overlapping chunks, or
+  trailing bytes. The one exception is an old-layout file that ends inside its object
+  list (one version 43 file in the history): the objects before the end are kept and the
+  partial one is kept as raw bytes (`objects_truncated`, `objects_truncated_tail`)
+- `lvl_write` writes every field from the struct, so edits reach the file. A config is
+  written as its `config_text` while that still parses to `config`, and rebuilt from
+  `config` once `config` was edited; an LDF entry whose `value` and `raw_value`
+  disagree (only one was edited) makes the writer throw instead of dropping the edit
+- `lvl_write` throws rather than drop data the layout cannot hold: sounds in a chunked
+  file, objects/sounds/particles in versions that have no such section
+- The CHNK header and data versions are kept (`fib_chunk`, `env_header_version`,
+  `env_data_version`, `objects_chunk`, `particles_chunk`); the writer always lays
+  chunks out as above
+- The JSON form (`lvl_json.h`) carries every field, the old layout's included, so
+  JSON -> `lvl_write` reproduces the file
+
+## Round trip
+
+All 2,366 readable distinct `.lvl` files and the 90 damaged copies' first streams
+round-trip byte for byte; the JSON round trip and an edit-every-field check (parse,
+change, write, re-parse) also pass on all 2,456.
 
 ## References
 
 - lcdr/lu_formats lvl.ksy (github.com/lcdr/lu_formats)
 - DarkflameServer Zone.cpp LoadLevel() (github.com/DarkflameUniverse/DarkflameServer)
+- legouniverse.exe 1.10.64: SceneLoader::LoadLvlFile @ 01048a90, ReadLvlHeader @ 010117d0,
+  ReadLightingInfo @ 0102f8f0, ReadSkydomeInfo @ 0102f550, ReadEditorSettings @ 0101b090,
+  ReadLvlGameObjects @ 0103c420, ReadLvlObjectData @ 0103ba20, LoadSounds @ 0103c110,
+  LoadParticles @ 01048320, EnvironmentChunk::ReadLvlChunk2000 @ 01065720

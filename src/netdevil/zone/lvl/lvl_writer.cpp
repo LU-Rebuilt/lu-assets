@@ -21,7 +21,7 @@ static void write_quat_wxyz(BinaryWriter& w, const Quat& q) {
 static bool same_entries(const std::vector<LdfEntry>& a, const std::vector<LdfEntry>& b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {
-        if (a[i].key != b[i].key || a[i].type != b[i].type || a[i].raw_value != b[i].raw_value ||
+        if (a[i].key != b[i].key || a[i].type != b[i].type || ldf_value_text(a[i]) != ldf_value_text(b[i]) ||
             (a[i].type == LdfType::Unknown && a[i].type_id != b[i].type_id)) {
             return false;
         }
@@ -230,7 +230,13 @@ static std::vector<uint8_t> write_old_lvl(const LvlFile& lvl) {
     if (v >= 37 && lvl.no_editor_settings == 0) {
         write_editor(w, lvl.environment.editor);
     }
-    if (v < 3) return std::move(w.data());
+    if (v < 3) {
+        if (!lvl.objects.empty() || !lvl.old_env_blocks.empty() || !lvl.particles.empty()) {
+            throw LvlError("lvl_write: a version " + std::to_string(v) +
+                           " file has no object, sound or particle section");
+        }
+        return std::move(w.data());
+    }
 
     w.write_u32(lvl.objects_truncated ? lvl.objects_declared_count
                                       : static_cast<uint32_t>(lvl.objects.size()));
@@ -241,7 +247,12 @@ static std::vector<uint8_t> write_old_lvl(const LvlFile& lvl) {
         w.write_bytes(lvl.objects_truncated_tail.data(), lvl.objects_truncated_tail.size());
         return std::move(w.data());
     }
-    if (v < 5) return std::move(w.data());
+    if (v < 5) {
+        if (!lvl.old_env_blocks.empty() || !lvl.particles.empty()) {
+            throw LvlError("lvl_write: a version " + std::to_string(v) + " file has no sound or particle section");
+        }
+        return std::move(w.data());
+    }
 
     w.write_u32(static_cast<uint32_t>(lvl.old_env_blocks.size()));
     for (const LvlEnvBlock& block : lvl.old_env_blocks) {
@@ -253,7 +264,7 @@ static std::vector<uint8_t> write_old_lvl(const LvlFile& lvl) {
         }
     }
 
-    if (lvl.has_particles || v >= 44) write_particles(w, lvl);
+    if (lvl.has_particles || !lvl.particles.empty() || v >= 44) write_particles(w, lvl);
 
     return std::move(w.data());
 }
@@ -261,6 +272,9 @@ static std::vector<uint8_t> write_old_lvl(const LvlFile& lvl) {
 std::vector<uint8_t> lvl_write(const LvlFile& lvl) {
     if (lvl.old_format) {
         return write_old_lvl(lvl);
+    }
+    if (!lvl.old_env_blocks.empty()) {
+        throw LvlError("lvl_write: sounds exist only in the old (unchunked) layout");
     }
     BinaryWriter w;
     uint32_t version = lvl.version;
@@ -275,7 +289,7 @@ std::vector<uint8_t> lvl_write(const LvlFile& lvl) {
     write_particles(particle_payload, lvl);
 
     // === Chunk 1000 (fib) ===
-    size_t fib_size_pos = write_chunk_header(w, 1000, 1, 1);
+    size_t fib_size_pos = write_chunk_header(w, 1000, lvl.fib_chunk.header_version, lvl.fib_chunk.data_version);
     size_t fib_data_start = w.pos();
     w.write_u32(version);
     w.write_u32(lvl.revision);
@@ -288,7 +302,7 @@ std::vector<uint8_t> lvl_write(const LvlFile& lvl) {
     if (lvl.has_environment) {
         w.patch_u32(ofs_env_pos, static_cast<uint32_t>(w.pos()));
 
-        size_t env_size_pos = write_chunk_header(w, 2000, 1, lvl.env_data_version);
+        size_t env_size_pos = write_chunk_header(w, 2000, lvl.env_header_version, lvl.env_data_version);
         size_t env_data_start = w.pos();
 
         size_t lighting_ofs_pos = w.pos(); w.write_u32(0);
@@ -316,7 +330,7 @@ std::vector<uint8_t> lvl_write(const LvlFile& lvl) {
     if (lvl.has_objects || !lvl.objects.empty()) {
         w.patch_u32(ofs_obj_pos, static_cast<uint32_t>(w.pos()));
 
-        size_t obj_size_pos = write_chunk_header(w, 2001, 1, 1);
+        size_t obj_size_pos = write_chunk_header(w, 2001, lvl.objects_chunk.header_version, lvl.objects_chunk.data_version);
         size_t obj_data_start = w.pos();
         w.write_bytes(obj_payload.data().data(), obj_payload.data().size());
         finish_chunk(w, obj_size_pos, obj_data_start);
@@ -326,7 +340,7 @@ std::vector<uint8_t> lvl_write(const LvlFile& lvl) {
     if (lvl.has_particles || !lvl.particles.empty()) {
         w.patch_u32(ofs_particle_pos, static_cast<uint32_t>(w.pos()));
 
-        size_t particle_size_pos = write_chunk_header(w, 2002, 1, 1);
+        size_t particle_size_pos = write_chunk_header(w, 2002, lvl.particles_chunk.header_version, lvl.particles_chunk.data_version);
         size_t particle_data_start = w.pos();
         w.write_bytes(particle_payload.data().data(), particle_payload.data().size());
         finish_chunk(w, particle_size_pos, particle_data_start);
