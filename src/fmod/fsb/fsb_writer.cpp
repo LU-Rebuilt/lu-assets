@@ -1,4 +1,5 @@
 #include "fmod/fsb/fsb_writer.h"
+#include "fmod/fsb/fsb_reader.h"
 
 #include <cctype>
 #include "common/binary_writer/binary_writer.h"
@@ -132,6 +133,44 @@ std::vector<uint8_t> fsb_write_samples(const FsbFile& fsb, const std::vector<std
     std::vector<uint8_t> whole(fsb.data_offset, 0);
     whole.insert(whole.end(), audio.begin(), audio.end());
     return fsb_write(copy, whole);
+}
+
+std::vector<uint8_t> fsb_replace_samples(const FsbFile& built, std::span<const uint8_t> built_decrypted,
+                                         const std::vector<std::optional<FsbSampleReplacement>>& replace) {
+    if (replace.size() != built.samples.size())
+        throw FsbError("FSB replace: one entry per sample of the built bank is needed");
+    FsbFile out = built;
+    std::vector<std::vector<uint8_t>> audio(built.samples.size());
+    uint64_t data_size = 0;
+    for (size_t i = 0; i < built.samples.size(); ++i) {
+        auto& h = out.samples[i];
+        if (const auto& r = replace[i]) {
+            const auto& o = r->header;
+            if (r->audio.size() != o.compressed_size)
+                throw FsbError("FSB replace: sample " + std::to_string(i) + " audio is not compressed_size bytes");
+            if (o.extra_header_data.size() != h.extra_header_data.size())
+                throw FsbError("FSB replace: sample " + std::to_string(i) + " has a different header size");
+            if ((o.mode & 0x7u) != (h.mode & 0x7u))
+                throw FsbError("FSB replace: sample " + std::to_string(i) + " ('" + h.name +
+                               "') has a different loop mode");
+            h.length_samples = o.length_samples;
+            h.compressed_size = o.compressed_size;
+            h.loop_start = o.loop_start;
+            h.loop_end = o.loop_end;
+            h.mode = o.mode;
+            h.default_freq = o.default_freq;
+            h.num_channels = o.num_channels;
+            audio[i] = r->audio;
+        } else {
+            auto d = fsb_sample_data(built, built_decrypted, i);
+            audio[i].assign(d.begin(), d.end());
+        }
+        data_size += (audio[i].size() + 31) & ~uint64_t(31);
+    }
+    if (data_size > UINT32_MAX) throw FsbError("FSB replace: the audio exceeds 4 GiB");
+    out.data_size = static_cast<uint32_t>(data_size);
+    if (built.header_reserved == fsb_header_md5(built)) out.header_reserved = fsb_header_md5(out);
+    return fsb_write_samples(out, audio);
 }
 
 std::string fsb_sample_name(std::string_view source_file) {

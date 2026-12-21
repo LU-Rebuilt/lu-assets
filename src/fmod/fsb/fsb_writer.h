@@ -2,6 +2,7 @@
 #include "fmod/fsb/fsb_types.h"
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -38,6 +39,32 @@ std::vector<uint8_t> fsb_encrypt(std::span<const uint8_t> decrypted_data,
 // must already agree with the buffers (checked). With the header fields as read and
 // the samples from fsb_sample_data, the output equals fsb_write's.
 std::vector<uint8_t> fsb_write_samples(const FsbFile& fsb, const std::vector<std::vector<uint8_t>>& samples);
+
+// A sample's encoded audio, with its header as the bank that holds it gives it.
+struct FsbSampleReplacement {
+    FsbSampleHeader header;
+    std::vector<uint8_t> audio;  // compressed_size bytes, as fsb_sample_data returns them
+};
+
+// Rebuild a Designer-built bank with some of its samples' audio taken from another
+// bank: in LU tooling, the shipped bank's original encoded frames for every source
+// file that did not change, so only new or edited sounds are re-encoded.
+//
+// replace[i], when set, gives sample i its audio and everything that describes that
+// audio: length_samples, compressed_size, loop_start, loop_end, mode, default_freq
+// and num_channels. The sample keeps the built bank's name, position and the
+// settings the project gives it (volume, pan, priority, 3D distances, variations).
+// data_size follows the new audio. The header MD5 (FsbFile::header_reserved) is
+// recomputed when the built bank's is fsb_header_md5's, and kept otherwise. The bank
+// checksum depends only on sample names, so it stays.
+//
+// Throws FsbError when the lists differ in length, a replacement's audio is not its
+// compressed_size, its extended header data differs in size from the built
+// sample's, or its loop mode bits (FMOD_LOOP_OFF/NORMAL/BIDI, 0x1-0x4) differ from
+// the built sample's: the project asks for a loop setting the audio was not built
+// with, so that sample must keep its new encoding.
+std::vector<uint8_t> fsb_replace_samples(const FsbFile& built, std::span<const uint8_t> built_decrypted,
+                                         const std::vector<std::optional<FsbSampleReplacement>>& replace);
 
 // The checksums FMOD Designer 4.32 writes into an FSB4 header, from its FSB
 // writer (fsbank_file.cpp in fmod_designercl.exe: FUN_00402840 builds the bank,

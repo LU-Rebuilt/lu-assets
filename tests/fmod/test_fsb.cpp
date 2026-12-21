@@ -664,3 +664,45 @@ TEST(FSB, SourceFromLoopPointsAndLength) {
     EXPECT_EQ(fsb_source(s).frames, 839000u);
     EXPECT_EQ(fsb_source(s, 19024).frames, 839000u);
 }
+
+// fsb_replace_samples: the shipped audio goes back in, the project's settings stay.
+TEST(FSB, ReplaceSamplesPutsOriginalAudioBack) {
+    std::vector<uint8_t> built_audio(40, 0x11);   // "re-encoded": 40 bytes, pads to 64
+    built_audio.resize(64, 0);
+    auto built_bytes = build_fsb4_file("hit", 40, built_audio);
+    auto built = fsb_parse(built_bytes);
+    built.samples[0].default_vol = 0.5f;          // a project setting
+    built.header_reserved = fsb_header_md5(built);
+    built_bytes = fsb_write(built, built_bytes);
+    built = fsb_parse(built_bytes);
+
+    FsbSampleReplacement r;
+    r.header = built.samples[0];
+    r.header.name = "other";
+    r.header.length_samples = 1152;
+    r.header.compressed_size = 7;
+    r.header.loop_end = 1151;
+    r.header.default_freq = 22050;
+    r.header.default_vol = 1.0f;
+    r.audio = {1, 2, 3, 4, 5, 6, 7};
+    auto out_bytes = fsb_replace_samples(built, built_bytes, {r});
+    auto out = fsb_parse(out_bytes);
+    ASSERT_EQ(out.samples.size(), 1u);
+    EXPECT_EQ(out.samples[0].name, "hit");                 // built name kept
+    EXPECT_NEAR(out.samples[0].default_vol, 0.5f, 0.01f);  // project setting kept
+    EXPECT_EQ(out.samples[0].compressed_size, 7u);
+    EXPECT_EQ(out.samples[0].length_samples, 1152u);
+    EXPECT_EQ(out.samples[0].loop_end, 1151u);
+    EXPECT_EQ(out.samples[0].default_freq, 22050u);
+    EXPECT_EQ(out.data_size, 32u);
+    EXPECT_EQ(out.bank_checksums, built.bank_checksums);
+    EXPECT_EQ(out.header_reserved, fsb_header_md5(out));
+    auto d = fsb_sample_data(out, out_bytes, 0);
+    EXPECT_EQ(std::vector<uint8_t>(d.begin(), d.end()), r.audio);
+
+    // No replacement: the bank comes back unchanged.
+    EXPECT_EQ(fsb_replace_samples(built, built_bytes, {std::nullopt}), built_bytes);
+
+    r.header.mode = (r.header.mode & ~0x7u) | 0x2u ^ 0x3u;  // another loop mode
+    EXPECT_THROW(fsb_replace_samples(built, built_bytes, {r}), FsbError);
+}
