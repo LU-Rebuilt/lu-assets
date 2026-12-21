@@ -5,11 +5,10 @@
 
 namespace lu::assets {
 
-// Serialize a SettingsFile back to the compiled-binary .settings format.
-// Byte-identical to the source file for any SettingsFile produced by settings_parse:
-// every header field (including the unreliable declared_sequence_count) and the raw
-// footer bytes are written back verbatim. Verified against all 3754 real client
-// .settings files across every available client version/leak.
+// Serialize a SettingsFile in the Animation Tool's layout (see settings_types.h).
+// Every field is written from the struct; stale_tail is appended last, so a file
+// from settings_parse comes back byte for byte. Throws SettingsError for a
+// version older than 2.2.2, a root of the wrong type, or a node type outside 0..10.
 std::vector<uint8_t> settings_write(const SettingsFile& settings);
 
 } // namespace lu::assets

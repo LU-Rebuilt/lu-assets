@@ -8,7 +8,8 @@
 namespace lu::assets {
 
 // DDS (DirectDraw Surface) texture header parser.
-// Standard Microsoft DDS format used for all LU textures (16,448 files).
+// Standard Microsoft DDS format; LU's textures (22,775 distinct files in the client
+// history) are DXT1/DXT3/DXT5 and uncompressed RGB(A).
 // Format reference: https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-packing
 //
 // DDS files start with magic "DDS " (0x20534444) followed by a 124-byte header.
@@ -64,14 +65,37 @@ struct DdsHeader {
     uint32_t reserved2;
 };
 
+// Header flags (DDS_HEADER.dwFlags) and caps2 bits used to size the surface data.
+inline constexpr uint32_t DDSD_MIPMAPCOUNT = 0x20000;
+inline constexpr uint32_t DDSCAPS2_CUBEMAP = 0x200;
+inline constexpr uint32_t DDSCAPS2_CUBEMAP_ALLFACES = 0xFC00; // +X -X +Y -Y +Z -Z
+inline constexpr uint32_t DDSCAPS2_VOLUME = 0x200000;
+
 struct DdsFile {
     DdsHeader header;
     size_t data_offset;     // Byte offset where pixel data starts
     uint32_t width;
     uint32_t height;
-    uint32_t mip_count;
+    uint32_t mip_count;     // header mip_map_count, or 1 when it is 0
     bool is_compressed;     // True if DXT compressed
     uint32_t four_cc;       // FourCC code if compressed
     uint32_t bits_per_pixel; // If uncompressed
+
+    uint32_t faces = 1;     // cube map faces present (caps2 face bits), else 1
+    uint32_t depth = 1;     // volume depth when DDSCAPS2_VOLUME is set, else 1
+
+    // Bytes of surface data the header describes: every face, every mip level
+    // and every volume slice. 0 when the format cannot be sized here (a FourCC
+    // other than DXT1-DXT5, or a DX10 header).
+    uint64_t surface_size = 0;
+
+    // Bytes the file holds after data_offset.
+    size_t file_data_size = 0;
+
+    // The file ends before the surface data the header describes.
+    bool truncated() const { return surface_size != 0 && file_data_size < surface_size; }
 };
+
+// Size in bytes of the surface data a header describes (see DdsFile::surface_size).
+uint64_t dds_surface_size(const DdsHeader& header);
 } // namespace lu::assets

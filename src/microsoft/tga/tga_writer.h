@@ -5,8 +5,9 @@
 
 namespace lu::assets {
 
-// Serialize a TgaFile back to the TGA container format. Byte-identical to the source
-// file for any TgaFile produced by tga_parse (18-byte header + verbatim payload).
+// Serialize a TgaFile from its fields. Byte-identical to the source file for any
+// TgaFile produced by tga_parse. Throws TgaError when image_id, color_map or
+// image_data does not match the header fields that give their sizes.
 std::vector<uint8_t> tga_write(const TgaFile& tga);
 
 } // namespace lu::assets

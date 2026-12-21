@@ -1,97 +1,154 @@
-# Settings (Gamebryo Compiled Animation-Sequencing) Format
+# Settings (Gamebryo Animation Tool project file)
 
 **Extension:** `.settings`
-**Used by:** The LEGO Universe client (737 files per client version; 3754 total across every available client version/leak) to define animation sequences, sequence groups, and inter-sequence transitions for actors
+**Written by:** the Gamebryo Animation Tool, next to an actor's `.kfm` (`<kfm base name>.settings`)
+**Read by:** the Animation Tool only. The game client has no reader for it.
 
 ## Overview
 
-Settings files are a binary encoding of the same data model as the `.kfm` text format (`;Gamebryo KFM File Version x.x.x`). They define which animation sequences an actor supports, how they are grouped into categories, and transition rules between animations. The tool that wrote them has not been identified — `SequenceEditor.exe`, found alongside client installs, was checked as the presumed authoring tool but turned out to be an unrelated OpenAL audio utility with no Gamebryo code at all.
+The Animation Tool keeps its own project state for an actor in this file: how the
+actor's sequences and sequence groups are sorted into folders in its project tree,
+keyboard bindings for the interactive preview, a few view settings, and its PhysX
+preview settings. The animation data itself (sequence IDs, `.kf` files, transitions,
+groups) is in the `.kfm`. Gamebryo's Controller Extractor plugin treats the file as one
+of the KFM's companion files (`.kfm`, `.set`, `.map`, `.settings`, `_Anim.h`) and
+deletes it together with them when it re-exports an actor.
 
-The `"Sequences"`/`"Sequence Groups"` section markers are NOT string constants the retail engine compares against — those bytes don't appear anywhere in `legouniverse.exe` (confirmed via Ghidra byte-pattern search across the full binary). The real engine reader must dispatch purely on the numeric `section_type` tags (1 and 4); the string markers only matter for our own reader's byte-exact round-trip.
+The layout below comes from the Animation Tool's C# source in the Gamebryo 2.6 SDK
+(`ProjectData._Save` / `_Load`, `ProjectTreeNode.Write` / `Read`). Every LU file
+parses with it, with no bytes left over except the stale tails described below.
 
-## Binary Layout
+## Encoding
+
+The tool writes with .NET's `BinaryWriter`, little-endian:
+
+- **string**: a 7-bit-encoded length (one byte below 128, more bytes for longer
+  strings), then that many UTF-8 bytes. No LU string is longer than 127 bytes.
+- **bool**: one byte. **int32/uint32**: 4 bytes. **int64**: 8 bytes. **double**: 8 bytes.
+
+The tool holds its settings as `float` and widens them to `double` when saving, so
+every double in a file is exactly a float value.
+
+## Layout (version 2.2.2 and later)
 
 ```
---- Header ---
-Offset  Size  Type      Field
-------  ----  ----      -----
-+0x00   1     u8        version_len
-+0x01   N     char[N]   version — "2.3.0" in nearly every file; 22/3754 use "2.2.2"
-                         with an identical header layout to 2.3.0
-+var    4     u32       header_flags — always 1
-+var    4     u32       model_filename_len — always 0 (empty NIF filename)
-+var    4     u32       unk_c — stale authoring-tool memory, not semantic data (see below)
-+var    1     u8        unk_d — correlates with unk_c, same origin (see below)
-+var    4     u32       unk_e — mostly two dominant "mode" values (see below)
-+var    1     u8        unk_f — always 0
-
---- Sequences Section ---
-+var    4     u32       section_type — always 1
-+var    1     u8        marker_len (= 9)
-+var    9     char[9]   "Sequences"
-+var    4     u32       declared_count (UNRELIABLE — may undercount)
-  Per entry (until "Sequence Groups" marker detected):
-  +0x00  4    u32       entry_type — 2 = group name, 3 = animation sequence
-  +0x04  1    u8        name_len
-  +0x05  N    char[N]   name
-  +var   4    u32       entry_id — type 3: event code; type 2: animation count
-
---- Sequence Groups Section ---
-+var    4     u32       section_type — always 4
-+var    1     u8        marker_len (= 15)
-+var    15    char[15]  "Sequence Groups"
-+var    4     u32       group_count — 0 in nearly every file (see below)
-  Per group entry (group_count times; rare — see below):
-  +0x00  4    u32       entry_count — number of animations in this group
-  +0x04  1    u8        name_len
-  +0x05  N    char[N]   name
-  +var   4    u32       unk_trailing — undetermined (see below)
-
---- Animation Table ---
-+var    4     u32       animation_count
-  Per animation (15 bytes each):
-  +0x00  4    u32       event_code — sequence ID
-  +0x04  4    u32       num_transitions — always 0 in every real file
-  +0x08  4    u32       unk_field — always 0 in every real file
-  +0x0C  1    u8        unk_byte_1 — always 0 in every real file
-  +0x0D  1    u8        unk_byte_2 — always 0 in every real file
-  +0x0E  1    u8        unk_byte_3 — always 0 in every real file
-
---- Footer ---
-  Variable-length remaining data stored as raw bytes.
+string  version              "2.3.0" or "2.2.2" (the tool's Gamebryo version)
+int32   up_axis              0 = Z up, 1 = Y up
+string  background_filename  "" = the tool's default background
+double  background_height
+uint32  idle_sequence_id     0xFFFFFFFF = none chosen
+string  image_subfolder
+node    sequence folder root          type 1, text "Sequences"
+node    sequence group folder root    type 4, text "Sequence Groups"
+int32   binding count
+  int32   sequence_id
+  bool    sync
+  int64   key code                    System.Windows.Forms.Keys; 0 = none
+  string  key text
+  string  modifier text
+int32   group binding count
+  int32   group_id
+  (a binding table as above: count + bindings)
+-- written only when the tool ran with PhysX present:
+bool    debug_enabled
+double  debug_scale
+double  timestep
+double  gravity_x, gravity_y, gravity_z
+double  ground_friction
+double  ground_bounce
+double  force_power
+int32   physical sequence count
+  uint32  sequence_id
+double  force_exponent
 ```
 
-## Version
+A **node** is `int32 type`, `string text`, then:
 
-All but 22 of the 3754 real client files use version **"2.3.0"**; the 22 exceptions use **"2.2.2"** with an identical header layout, so there is no version-conditional parsing needed. The version is related to Gamebryo's KFM serialization version but is not the same as the `.kfm` file version.
+| Type | Name | Followed by |
+|---|---|---|
+| 0 | CharacterModelRoot | nothing |
+| 1 | SequenceFolderRoot | int32 child count, children |
+| 2 | SequenceFolder | int32 child count, children |
+| 3 | Sequence | uint32 sequence ID |
+| 4 | SequenceGroupFolderRoot | int32 child count, children |
+| 5 | SequenceGroupFolder | int32 child count, children |
+| 6 | SequenceGroup | uint32 group ID |
+| 7-10 | overview / preview roots | nothing |
 
-## The unk_c / unk_d / unk_e fields — corpus survey findings
+Only the two roots (types 1 and 4) and their subtrees are saved. A folder's text is
+its name; a sequence or group node's text is the name the tool showed when it saved,
+and the tool replaces it with the name from the `.kfm` on load.
 
-Investigated via a full-corpus statistical survey (all 3754 real `.settings` files across every available client version/leak) plus static Ghidra RE of `legouniverse.exe`. Conclusion: **not semantically meaningful game data** — preserved verbatim for byte-perfect round-trip only.
+Older versions differ (the tool's loader handles them): before 2.2.1 four more doubles
+follow `background_height` (animation rate and background colour), 2.2.1 lacks
+`idle_sequence_id` and `image_subfolder`, 2.2 has transition colours, and 2.0 and older
+have no group binding table. LU has none of these; lu-assets reads and writes 2.2.2 and
+later only.
 
-- **unk_c** is 0 in 3317/3754 files (88%). The remaining 437 have one of only ~60 distinct high-entropy 32-bit values, each shared verbatim across small groups of files that are clearly from the same authoring batch (e.g. three `amb_frog-*.settings` variants all share the same value; two `mf_kipper_*.settings` variants share another). Identical values across otherwise-unrelated file content, with no correlation to sequence/animation count or file size, matches the classic signature of a stale/uninitialized in-memory pointer or heap address serialized directly by the authoring tool's save routine.
-- **unk_d** is 0 whenever unk_c is 0, and one of {63, 64, 191, 192} whenever unk_c is non-zero — plausible as bytes adjacent to the same leaked pointer/struct in memory. Same non-semantic origin as unk_c.
-- **unk_e** is 0xFFFFFFFF in 3534/3754 files (94%) and 0xF5 in 136/3754 (all large/complex files). The 0xFFFFFFFF value loosely tracks "this file defines no type-2 sequence-group entries" but isn't an exact predicate (234 counterexamples). No exact formula found against sequence count, group-entry count, or animation count.
+## Stale tails
 
-Further resolution would require either live debugging of the actual authoring tool (never identified) or the tool's source.
+The tool opens the file with `File.OpenWrite`, which does not truncate. When a save is
+shorter than the file already on disk, the end of the older file stays behind it. The
+reader keeps those bytes in `SettingsFile::stale_tail` so the file writes back byte for
+byte; clear it to get the file a truncating save would have written.
 
-## The rare Sequence Groups case
+The tool, when it runs with PhysX, reads a physics block from whatever follows the
+group bindings, stale or not. lu-assets does the same: it takes a physics block when a
+complete one fits, and puts the rest in `stale_tail`. So a stale tail that is long
+enough is read as a physics block, exactly as the tool would read it. Two files look
+like this: their "physics" values are the default block shifted by 40 bytes (friction
+1.0, bounce 0.01).
 
-`group_count` is 0 in every real file except one pair (`mf_main_low_hardware.settings` / `mf_main_low_software.settings`, identical content repeated across every client version — genuinely a single unique sample). That file has `group_count=1`, a group named `"Lookat_01"` listing 6 animations. The group entry layout (`entry_count` + name + a trailing `u32`, no per-member payload) was confirmed against that one sample; the animation table starts immediately after via `animation_count` resync.
+Several files prove the stale-tail reading: a later version of `mech_gonk.settings`,
+`mf_mythirian.settings`, `dragon_test_object1.settings` and `celebrate_newitem.settings`
+has the same length as an earlier one, and the bytes after its own data are exactly the
+earlier version's bytes at the same offsets.
 
-The trailing `u32` after the name (`unk_trailing`) is **undetermined** — not just unresolved but unresolvable from this corpus: since only one real file has `group_count != 0` at all, there is exactly one observed value (0) and no second data point to correlate against. Unlike unk_c/unk_d/unk_e above, this isn't a case of "investigated and found to be non-semantic" — it's "investigated and found there is nothing left to investigate." Resolving it further would require either a `.settings` file the current corpus doesn't contain, or the authoring tool's source (never identified — see below).
+## Corpus results
 
-## Key Details
+`tests/gamebryo/settings_corpus_check` over the 670 distinct `.settings` files in LU's
+client history: all 670 parse and write back byte-identical, and each still parses to
+the same fields after its stale tail is removed.
 
-- Little-endian byte order
-- The `declared_sequence_count` in the Sequences section header is NOT reliable (one real file declares 6 but has 465 entries)
-- Parser reads Sequences entries until detecting the "Sequence Groups" section marker
-- Entry type 2 = sequence group/category name; entry type 3 = animation sequence (confirmed via full-corpus tally: 5422 type-2 and 100085 type-3 entries)
-- Entry IDs for type 3 match event codes in the animation table
-- `num_transitions` and every animation-table unk field are always 0 across all 100085 real animation-table entries — inter-sequence transitions appear to be unused in practice
-- 15 bytes per animation table entry
+- Versions: 653 are 2.3.0, 17 are 2.2.2.
+- `up_axis`: 630 Y up, 40 Z up.
+- `background_filename` and `image_subfolder` are empty in every file.
+- `background_height` is 0 in 565 files and between -14.93 and 13.30 in the other 105.
+- `idle_sequence_id` is unset in 606 files, one of the file's own sequences in 49, and
+  another ID in 15 (an ID the tool kept from a different actor).
+- Project tree: 29,429 sequence nodes, 1,613 sequence folders and one sequence group
+  node (`Lookat_01`, in one file shipped as both `mf_main_low_hardware.settings` and
+  `mf_main_low_software.settings`).
+- Every file has exactly one binding per sequence in its tree (29,429 in all), and none
+  sets `sync`, a key code or a key/modifier text. One file has a group binding table
+  (the `Lookat_01` group, 5 bindings).
+- Each of the 651 files with a `.kfm` beside it lists the same sequence IDs as that
+  `.kfm`, and the same group IDs.
+- 397 files have a physics block, none with physical sequences. 59 files have a stale
+  tail; in 27 of them no physics block precedes it.
+
+Physics values in the 365 files whose physics block is the last thing in the file:
+
+| Files | debug | scale | step | gravity | friction | bounce | force | exponent |
+|---|---|---|---|---|---|---|---|---|
+| 259 | 0 | 1 | 0.01 | (0, 0, -9.8) | 0.3 | 0.3 | 1 | 1 |
+| 96 | 0 | 0 | 0 | (0, 0, -9.8) | 0.3 | 0.3 | 1 | 1 |
+| 4 | 0 | 0 | 0 | (0, 0, 0) | 0 | 0 | 0 | 0 |
+| 2 | 0 | 0 | 0 | (0, 0, 0) | 1 | 0.01 | -0 | -0 |
+| 1 | 0 | 0 | 0 | (0, 0, 0) | 0.3 | 0.3 | 1 | 1 |
+| 1 | 1 | 0 | 0 | (0, 0, -9.8) | 0.3 | 0.3 | 1 | 1 |
+| 1 | 1 | 0 | 0 | (0, 0, 0) | 0 | 0 | 0 | 0 |
+| 1 | 1 | 1 | 0 | (-0, 0, 0) | 0 | 0 | 1 | 1 |
+
+The first row is the 2.6 tool's defaults (debug scale 1, timestep 0.01, gravity
+-9.8 on Z, friction 0.3, bounce 0.3, force power 1, force exponent 1). The tool's
+source does not say why 96 files have a zero debug scale and timestep. The rows with
+zeros at the start and shifted values look like stale bytes that the tool also
+reads as physics.
 
 ## References
 
-- kfm.xml (github.com/niftools/kfmxml) — KFM format field definitions (the text-format sibling this binary format shares a data model with)
-- Full-corpus statistical survey (3754 real files) and Ghidra byte-pattern search of `legouniverse.exe`
+- Gamebryo 2.6 SDK, Animation Tool source: `ProjectData.cs` (`_Save`, `_Load`,
+  `_SavePhysics`, `_LoadPhysics`, the SeqInputInfo tables) and `ProjectTreeNode.cs`
+  (`NodeType`, `Write`, `Read`)
+- Gamebryo 2.3 SDK, `NiControllerExtractorPlugin.cpp` (the KFM companion files)

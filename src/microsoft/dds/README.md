@@ -1,11 +1,18 @@
 # DDS (DirectDraw Surface) Format
 
 **Extension:** `.dds`
-**Used by:** The LEGO Universe client for all textures (16,448 files), including diffuse, normal, and specular maps
+**Used by:** The LEGO Universe client for its textures (diffuse, normal and specular maps, UI images)
 
 ## Overview
 
-DDS is Microsoft's standard texture format for DirectX applications. LU uses DXT1, DXT3, and DXT5 block-compressed textures as well as uncompressed RGB/RGBA formats with optional mipmaps.
+DDS is Microsoft's standard texture container for DirectX. LU uses DXT1, DXT3 and DXT5
+block-compressed textures and uncompressed RGB/ARGB, with or without mipmaps, plus a few
+cube maps and volume textures.
+
+lu-assets parses the 128-byte header (`dds_parse_header`) and leaves the surface data to
+the renderer. `dds_write` rebuilds the header from the struct and appends the surface
+bytes it is given, so header edits are written; changing pixels means re-encoding the
+surface data yourself.
 
 ## Binary Layout
 
@@ -35,27 +42,29 @@ Offset  Size  Type            Field
 0x68    4     u32             a_bit_mask
 
 0x6C    4     u32             caps
-0x70    4     u32             caps2
+0x70    4     u32             caps2 — 0x200 cube map (+0xFC00 face bits), 0x200000 volume
 0x74    4     u32             caps3
 0x78    4     u32             caps4
 0x7C    4     u32             reserved2
 
---- Pixel Data ---
-0x80    ...                   pixel/block data follows header
+--- Surface data ---
+0x80    ...                   every face, each with its full mip chain (and every slice
+                              of a volume texture); a DX10 file has a 20-byte extended
+                              header first
 ```
 
-### Common FourCC Codes
+### FourCC codes
 
 ```
 Value        Hex          Description
 -----        ---          -----------
-"DXT1"       0x31545844   BC1 — 4:1 compression, 1-bit alpha
-"DXT3"       0x33545844   BC2 — 4:1 compression, explicit 4-bit alpha
-"DXT5"       0x35545844   BC3 — 4:1 compression, interpolated alpha
-"DX10"       0x30315844   Extended header follows (DX10+)
+"DXT1"       0x31545844   BC1 — 8 bytes per 4x4 block, 1-bit alpha
+"DXT3"       0x33545844   BC2 — 16 bytes per 4x4 block, explicit 4-bit alpha
+"DXT5"       0x35545844   BC3 — 16 bytes per 4x4 block, interpolated alpha
+"DX10"       0x30315844   Extended header follows (not used by LU)
 ```
 
-### Pixel Format Flags
+### Pixel format flags
 
 ```
 Flag                Value       Description
@@ -66,17 +75,53 @@ DDPF_RGB            0x00040     Uncompressed RGB data
 DDPF_LUMINANCE      0x20000     Luminance data
 ```
 
+## Surface size
+
+The reader computes `DdsFile::surface_size`, the bytes of surface data the header
+describes: for each mip level (`mip_map_count`, or 1 when it is 0), `max(1, (w+3)/4) *
+max(1, (h+3)/4)` blocks of 8 (DXT1) or 16 (DXT2-5) bytes, or `ceil(w * bits / 8) * h`
+bytes uncompressed, times the volume depth, halving each dimension per level (never
+below 1), times the number of cube faces. `DdsFile::truncated()` is true when the file
+holds less than that. Formats it cannot size (other FourCCs, DX10) give 0.
+
 ## Version
 
-DDS has no version field. The format is identified by its magic number `0x20534444` ("DDS ") and fixed 124-byte header size. All DDS files across all DirectX versions share the same base header layout. LU client files use DXT1, DXT3, and DXT5 block compression (BC1-BC3) as well as uncompressed RGB/RGBA. No DX10 extended headers are used in LU client files.
+DDS has no version field. The format is identified by its magic number and the fixed
+124-byte header. No LU file has a DX10 extended header.
+
+## Corpus results
+
+The client history has 22,776 distinct files named `.dds`. One is not a DDS:
+`gnarledbarktest512_new_desat_full.dds` (0.179.12) is a Photoshop PSD. The other 22,775
+parse, and header plus surface bytes write back byte-identical.
+
+| Format | Files |
+|---|---|
+| DXT5 | 18,256 |
+| DXT1 | 2,198 |
+| DXT3 | 1,659 |
+| 32-bit A8R8G8B8 | 393 |
+| 24-bit R8G8B8 | 256 |
+| 16-bit R5G6B5 | 12 |
+| 32-bit X8R8G8B8 | 1 |
+
+- 6,146 files have a mip chain; 16,629 are a single level.
+- 9 are cube maps (all six faces) and 8 are volume textures.
+- 22,773 files hold exactly the surface data their header describes. Two copies in the
+  1.9.76 dump are cut short: `mesh/creatures/strom01.dds` ends 103 bytes early and
+  `mesh/env/env_nim_ag_spiderentrancecolor.dds` 213,473 bytes early; the other clients'
+  copies of these textures are complete. `roundtrip_sweep` reports them as QUIRK.
+- `reserved1` is zero except for the NVIDIA Texture Tools mark: `reserved1[9]` =
+  "NVTT" (0x5454564E) and `reserved1[10]` = its version, 0x20003 (2.0.3) in 4,444 files
+  and 0x20007 (2.0.7) in 53.
+- 4 files have the ASCII bytes "DDSX" in `caps3` and 0xFFFFFFFF in `caps4` and
+  `reserved2`. The tool that wrote this mark is not identified.
 
 ## Key Details
 
 - Little-endian byte order
-- Magic: `0x20534444` ("DDS " with trailing space)
 - Header is always 124 bytes; pixel format struct is always 32 bytes
-- Pixel data starts at offset 0x80 (128 bytes from file start)
-- Mipmap chain follows the base level if mip_map_count > 1
+- Surface data starts at offset 0x80
 - Standard Microsoft format; no LU-specific modifications
 
 ## References

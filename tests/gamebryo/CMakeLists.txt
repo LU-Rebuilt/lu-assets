@@ -17,3 +17,7 @@ target_link_libraries(nif_corpus_check PRIVATE lu_assets)
 # Corpus check of KFM files (run by hand: kfm_corpus_check <kfm-corpus.tsv>).
 add_executable(kfm_corpus_check kfm_corpus_check.cpp)
 target_link_libraries(kfm_corpus_check PRIVATE lu_assets)
+
+# Corpus check of .settings files (run by hand: settings_corpus_check <settings.tsv>).
+add_executable(settings_corpus_check settings_corpus_check.cpp)
+target_link_libraries(settings_corpus_check PRIVATE lu_assets)

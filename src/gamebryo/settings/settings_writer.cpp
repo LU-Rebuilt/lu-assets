@@ -1,55 +1,107 @@
 #include "gamebryo/settings/settings_writer.h"
 #include "common/binary_writer/binary_writer.h"
 
+#include <cstring>
+#include <string>
+
 namespace lu::assets {
 
+namespace {
+
+// .NET BinaryWriter.Write(string): 7-bit-encoded length, then the bytes.
+void write_net_string(BinaryWriter& w, const std::string& s) {
+    uint32_t len = static_cast<uint32_t>(s.size());
+    while (len >= 0x80) {
+        w.write_u8(static_cast<uint8_t>(len | 0x80));
+        len >>= 7;
+    }
+    w.write_u8(static_cast<uint8_t>(len));
+    w.write_bytes(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+}
+
+void write_f64(BinaryWriter& w, double v) {
+    uint64_t bits;
+    std::memcpy(&bits, &v, 8);
+    w.write_u64(bits);
+}
+
+void write_node(BinaryWriter& w, const SettingsNode& n) {
+    if (n.type < 0 || n.type > 10) {
+        throw SettingsError("Settings write: node type " + std::to_string(n.type) +
+                            " is not a project tree node type");
+    }
+    if (!n.is_folder() && !n.children.empty()) {
+        throw SettingsError("Settings write: node '" + n.text + "' of type " +
+                            std::to_string(n.type) + " is not a folder but has children");
+    }
+    w.write_s32(n.type);
+    write_net_string(w, n.text);
+    if (n.has_id()) {
+        w.write_u32(n.id);
+    } else if (n.is_folder()) {
+        w.write_s32(static_cast<int32_t>(n.children.size()));
+        for (const SettingsNode& c : n.children) write_node(w, c);
+    }
+}
+
+void write_bindings(BinaryWriter& w, const std::vector<SettingsInputBinding>& bindings) {
+    w.write_s32(static_cast<int32_t>(bindings.size()));
+    for (const SettingsInputBinding& b : bindings) {
+        w.write_u32(b.sequence_id);
+        w.write_u8(b.sync);
+        w.write_u64(static_cast<uint64_t>(b.key_code));
+        write_net_string(w, b.key_text);
+        write_net_string(w, b.modifier_text);
+    }
+}
+
+} // anonymous namespace
+
 std::vector<uint8_t> settings_write(const SettingsFile& s) {
+    if (settings_version_number(s.version) < settings_version_number("2.2.2")) {
+        throw SettingsError("Settings write: version '" + s.version +
+                            "' is not 2.2.2 or later");
+    }
+    if (s.sequences.type != 1 || s.sequence_groups.type != 4) {
+        throw SettingsError("Settings write: the roots must be of type 1 (sequence folders) "
+                            "and 4 (sequence group folders)");
+    }
+
     BinaryWriter w;
+    write_net_string(w, s.version);
+    w.write_s32(s.up_axis);
+    write_net_string(w, s.background_filename);
+    write_f64(w, s.background_height);
+    w.write_u32(s.idle_sequence_id);
+    write_net_string(w, s.image_subfolder);
 
-    w.write_string8(s.version);
+    write_node(w, s.sequences);
+    write_node(w, s.sequence_groups);
 
-    // Header fields — same order as settings_parse.
-    w.write_u32(s.header_flags);
-    w.write_u32(s.model_filename_len);
-    w.write_u32(s.unk_c);
-    w.write_u8(s.unk_d);
-    w.write_u32(s.unk_e);
-    w.write_u8(s.unk_f);
-
-    // Sequences section
-    w.write_u32(s.section_type_sequences);
-    w.write_string8("Sequences");
-    w.write_u32(s.declared_sequence_count);
-    for (const SettingsSequence& seq : s.sequences) {
-        w.write_u32(seq.entry_type);
-        w.write_string8(seq.name);
-        w.write_u32(seq.entry_id);
+    write_bindings(w, s.input_bindings);
+    w.write_s32(static_cast<int32_t>(s.group_input_bindings.size()));
+    for (const SettingsGroupInputBindings& g : s.group_input_bindings) {
+        w.write_u32(g.group_id);
+        write_bindings(w, g.bindings);
     }
 
-    // Sequence Groups section
-    w.write_u32(s.section_type_groups);
-    w.write_string8("Sequence Groups");
-    w.write_u32(s.group_count);
-    for (const SettingsGroupEntry& group : s.group_entries) {
-        w.write_u32(group.entry_count);
-        w.write_string8(group.name);
-        w.write_u32(group.unk_trailing);
+    if (s.physics) {
+        const SettingsPhysics& p = *s.physics;
+        w.write_u8(p.debug_enabled);
+        write_f64(w, p.debug_scale);
+        write_f64(w, p.timestep);
+        write_f64(w, p.gravity_x);
+        write_f64(w, p.gravity_y);
+        write_f64(w, p.gravity_z);
+        write_f64(w, p.ground_friction);
+        write_f64(w, p.ground_bounce);
+        write_f64(w, p.force_power);
+        w.write_s32(static_cast<int32_t>(p.physical_sequence_ids.size()));
+        for (uint32_t id : p.physical_sequence_ids) w.write_u32(id);
+        write_f64(w, p.force_exponent);
     }
 
-    // Animation table
-    w.write_u32(static_cast<uint32_t>(s.animations.size()));
-    for (const SettingsAnimation& anim : s.animations) {
-        w.write_u32(anim.event_code);
-        w.write_u32(anim.num_transitions);
-        w.write_u32(anim.unk_field);
-        w.write_u8(anim.unk_byte_1);
-        w.write_u8(anim.unk_byte_2);
-        w.write_u8(anim.unk_byte_3);
-    }
-
-    // Footer — raw bytes preserved as read.
-    w.write_bytes(s.footer_bytes.data(), s.footer_bytes.size());
-
+    w.write_bytes(s.stale_tail.data(), s.stale_tail.size());
     return std::move(w.data());
 }
 
