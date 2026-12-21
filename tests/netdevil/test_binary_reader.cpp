@@ -48,6 +48,19 @@ TEST(BinaryReader, ReadString32) {
     EXPECT_EQ(r.read_string32(), "hi");
 }
 
+TEST(BinaryReader, ReadString32LongAndBadLengths) {
+    // A long string is read whole (no length cap); a length past the end throws
+    // instead of returning an empty string with the bytes left unread.
+    std::vector<uint8_t> d = {0x10, 0x27, 0, 0};   // 10000
+    d.resize(4 + 10001, 'a');
+    d[0] = 0x11;                                    // 10001
+    BinaryReader r(d);
+    EXPECT_EQ(r.read_string32(), std::string(10001, 'a'));
+    std::vector<uint8_t> bad = {0xff, 0xff, 0, 0, 'x'};
+    BinaryReader rb(bad);
+    EXPECT_THROW(rb.read_string32(), std::out_of_range);
+}
+
 TEST(BinaryReader, SeekAndSkip) {
     uint8_t data[] = {0, 1, 2, 3, 4, 5};
     BinaryReader r(data);

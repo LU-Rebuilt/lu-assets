@@ -110,26 +110,9 @@ public:
     // Read length-prefixed string (u32 length prefix)
     std::string read_string32() {
         uint32_t len = read_u32();
-        if (len > 10000) return {}; // Sanity bound
-        check_remaining(len);
+        check_remaining(len);   // a bad length throws; it is never cut or skipped
         std::string result(reinterpret_cast<const char*>(data_.data() + pos_), len);
         pos_ += len;
-        return result;
-    }
-
-    // Read length-prefixed wide string (u32 char count, UTF-16LE), convert to ASCII
-    std::string read_wstring() {
-        uint32_t char_count = read_u32();
-        if (char_count > 10000) return {};
-        check_remaining(char_count * 2);
-        std::string result;
-        result.reserve(char_count);
-        for (uint32_t i = 0; i < char_count; ++i) {
-            uint16_t wc;
-            std::memcpy(&wc, data_.data() + pos_ + i * 2, 2);
-            result += static_cast<char>(wc < 128 ? wc : '?');
-        }
-        pos_ += char_count * 2;
         return result;
     }
 
