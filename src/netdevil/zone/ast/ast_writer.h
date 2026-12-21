@@ -5,8 +5,10 @@
 
 namespace lu::assets {
 
-// Serialize back to the on-disk text format. Byte-identical to the source file for any
-// AstFile produced by ast_parse: emits the preserved verbatim lines.
+// Serialize to the on-disk text: each entry's prefix ("A:", "L:", "#"), text and
+// terminator. Byte-identical to the source for any AstFile ast_parse returned; throws
+// AstError for an entry that would not read back as itself (a line break inside text,
+// an "Other" line that starts like another kind, a missing terminator before the end).
 std::vector<uint8_t> ast_write(const AstFile& f);
 
 } // namespace lu::assets

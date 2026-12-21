@@ -14,12 +14,17 @@ struct ScmError : std::runtime_error {
 };
 
 struct ScmFile {
-    // Every line of the file verbatim (comments, blank lines, original separators,
-    // per-line terminators) — what scm_write emits for byte-identical round-trips.
+    // Every line of the file as stored (a UTF-8 BOM on the first line included), with
+    // its terminator. This is the whole model: scm_write writes exactly these lines, so
+    // editing, adding or removing a line changes the file. scm_commands() picks out the
+    // slash commands.
     std::vector<TextLine> lines;
-
-    // Parsed view derived from `lines` at parse time (blank lines dropped). Rebuilt by
-    // scm_parse; edits meant to reach disk belong in `lines`.
-    std::vector<std::string> commands;
 };
+
+// The slash-command lines: those that start with '/' once a UTF-8 BOM (first line) and
+// leading spaces/tabs are skipped, returned without that prefix. Comment lines ('#'),
+// blank lines and other text are left out. This is a textual split; how the client's
+// macro runner treats non-'/' lines has not been checked against the client.
+std::vector<std::string> scm_commands(const ScmFile& f);
+
 } // namespace lu::assets

@@ -14,12 +14,14 @@ struct ZalError : std::runtime_error {
 };
 
 struct ZalFile {
-    // Every line of the file verbatim (comments, blank lines, original separators,
-    // per-line terminators) — what zal_write emits for byte-identical round-trips.
+    // One line per asset path, as stored (backslashes, lower case in every client file),
+    // with its terminator ("\r\n" in every client file). This is the whole model:
+    // zal_write writes exactly these lines, so editing, adding or removing a line
+    // changes the file. zal_asset_paths() gives the paths with forward slashes.
     std::vector<TextLine> lines;
-
-    // Parsed view derived from `lines` at parse time (blank lines dropped, backslashes normalized). Rebuilt by
-    // zal_parse; edits meant to reach disk belong in `lines`.
-    std::vector<std::string> asset_paths;
 };
+
+// The non-blank lines' paths, backslashes turned into forward slashes.
+std::vector<std::string> zal_asset_paths(const ZalFile& f);
+
 } // namespace lu::assets

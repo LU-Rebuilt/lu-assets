@@ -1,31 +1,59 @@
-# SCM (Script Command Macro) Format
+# SCM (Slash Command Macro) Format
 
 **Extension:** `.scm`
-**Used by:** The LEGO Universe client for GM macros and test scripts
+**Found in:** `res/macros/` (e.g. `100items.scm`, `agachieves.scm`, `perftest_ag.scm`)
 
 ## Overview
 
-SCM files are plain-text lists of slash commands, one per line. Used by game masters and developers for scripted command sequences.
+An SCM file is a plain-text list of chat slash commands, one per line, that a tester or
+GM runs in one go (`/runmacro` appears in the files themselves). The commands are the
+client's and server's debug/GM commands: `/gmadditem`, `/spawn`, `/completemission`,
+`/addmission`, `/pause`, `/setflag`, `/teleport`, `/loadcam`, ...
 
 ## Text Layout
 
 ```
-/gmadditem 3
-/teleport 100 200 300
-/setinventorysize 100
+#Sentinel
+/gmadditem 12020
+/setinvsize 200
+/pause 2
+/completemission 1946
 ```
 
-## Version
+## What the client files contain
 
-No versioning -- plain text format with no header or version field. A single format is used by all LU client macro files.
+Measured over all 361 distinct non-empty `.scm` files in the client history:
 
-## Key Details
+- Every line ends in CRLF; 137 files have no newline after the last line
+- 35,775 lines start with `/` (49 different command names), plus two commands indented
+  by one space and one after a byte-order mark. The commonest:
+  `/gmadditem` (22,063), `/spawn` (4,911), `/completemission` (3,581), `/addmission`
+  (3,158), `/pause` (437), `/setemotelockstate` (333), `/setflag` (259). A few are
+  misspelt in the files (`/completmission`, `/setatrr`, `/setsttr`).
+- 3,687 lines end in spaces or tabs
+- Besides commands: 149 `#` lines (headings like `#Sentinel`, `##Rooting`), 893 blank or
+  whitespace-only lines, and 16 other lines: notes (`These are a sample of Forbidden
+  Valley items`, `Done!`, `Finished`), ten `-` lines (`-Zen Bamboo Model`, `-p10`) and
+  `a/teleport -500 -500`
+- The two indented commands are ` /setinventorysize 1000`; the byte-order mark starts
+  `halloweenmodels.scm` (UTF-8 EF BB BF, then `/gmadditem 11511`)
 
-- Plain text format, one slash command per line
-- No header, no magic number
-- Each line is a complete client slash command
-- Commands are executed sequentially
+How the client's macro runner treats `#`, `-` and other non-`/` lines (skipped, sent as
+chat, or an error), indented commands and the byte-order mark has not been checked in
+the client yet.
+
+## Library model
+
+`scm_parse` keeps every line as stored (`ScmFile::lines`: text and terminator);
+`scm_write` writes exactly those lines, so edits reach the file and an unedited file
+comes back byte for byte. `scm_commands()` returns the lines that start with `/` once a
+leading byte-order mark and spaces/tabs are skipped. `scm_write` throws `ScmError` for a
+line that would not read back as itself.
+
+## Round trip
+
+All 361 distinct non-empty `.scm` files round-trip byte for byte.
 
 ## References
 
-- DarkflameServer (github.com/DarkflameUniverse/DarkflameServer) — slash command handling
+- DarkflameServer (github.com/DarkflameUniverse/DarkflameServer): slash command handling

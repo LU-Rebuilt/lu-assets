@@ -41,6 +41,28 @@ inline std::vector<TextLine> split_lines(std::span<const uint8_t> data) {
     return lines;
 }
 
+// Why join_lines(lines) would not split back into `lines`, or "" if it would: a '\n'
+// inside a line's text, a text ending in '\r' before a "\n" terminator (it would read
+// back as "\r\n"), a terminator other than "\r\n"/"\n" (only the last line may have
+// none), or an empty last line with no terminator (no line at all).
+inline std::string text_lines_problem(const std::vector<TextLine>& lines) {
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const TextLine& l = lines[i];
+        const std::string at = "line " + std::to_string(i + 1) + ": ";
+        if (l.text.find('\n') != std::string::npos) return at + "a '\\n' inside the text";
+        if (!l.text.empty() && l.text.back() == '\r' && l.terminator == "\n") {
+            return at + "text ends in '\\r' before a \"\\n\" terminator";
+        }
+        if (l.terminator != "\r\n" && l.terminator != "\n") {
+            if (!l.terminator.empty() || i + 1 != lines.size()) {
+                return at + "terminator must be \"\\r\\n\" or \"\\n\" (only the last line may have none)";
+            }
+            if (l.text.empty()) return at + "an empty last line with no terminator";
+        }
+    }
+    return "";
+}
+
 inline std::vector<uint8_t> join_lines(const std::vector<TextLine>& lines) {
     std::vector<uint8_t> out;
     for (const TextLine& line : lines) {
