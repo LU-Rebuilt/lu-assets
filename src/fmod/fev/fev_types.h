@@ -208,7 +208,9 @@ struct FevEffectEnvelopePoint {
 //              records; LGCY envelopes hold u32 indices into it (v>=0x410000).
 //       STRR — string table: event-group, event, parameter and sound-definition
 //              names are u32 indices into it (v>=0x410000).
-//       LANG — language list: u32 count + count u32-prefixed names, padded.
+//       LANG — language list: u32 count + count u32-prefixed names, then the u32
+//              index of the project's primary language (Designer's
+//              <primarylanguage>; English, 2, in the 1.11 Dialog project).
 //     }
 //   }
 //
@@ -223,9 +225,14 @@ struct FevRiffData {
     std::vector<uint8_t>  strr_pool;      // raw string pool bytes after the offset table
     std::vector<std::string> strr_strings; // decoded, index-aligned with strr_offsets
 
-    // LANG chunk payload preserved verbatim (count + names + trailing padding).
+    // LANG chunk payload preserved verbatim (count + names + primary index).
     std::vector<uint8_t> lang_bytes;
     uint32_t lang_count = 1;
+    // Decoded from lang_bytes: the language names, in file order, and the index of
+    // the primary one. Every LU RIFF file has either "default" alone or 12 languages
+    // (Danish ... Swedish) with English primary.
+    std::vector<std::string> languages;
+    uint32_t primary_language = 0;
 
     // The EPRP point table, in file order. Envelopes refer to it by index.
     std::vector<FevEffectEnvelopePoint> eprp_points;

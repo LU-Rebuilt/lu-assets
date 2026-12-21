@@ -2,6 +2,7 @@
 #include "fmod/fsb/fsb_reader.h"
 #include "common/binary_reader/binary_reader.h"
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 
@@ -1081,6 +1082,19 @@ FevFile fev_parse_riff(std::span<const uint8_t> data) {
         uint32_t lc;
         std::memcpy(&lc, lang_data.data(), 4);
         fev.riff.lang_count = lc;
+        BinaryReader lr(lang_data);
+        lr.read_u32();
+        for (uint32_t i = 0; i < lc; ++i) {
+            uint32_t len = lr.read_u32();
+            auto bytes = lr.read_bytes(len);
+            std::string name(bytes.begin(), bytes.end());
+            if (!name.empty() && name.back() == '\0') name.pop_back();
+            fev.riff.languages.push_back(std::move(name));
+        }
+        if (lr.remaining() >= 4) fev.riff.primary_language = lr.read_u32();
+        if (lr.remaining() != 0 || fev.riff.primary_language >= std::max<uint32_t>(lc, 1)) {
+            throw FevError("RIFF FEV: LANG chunk is not count + names + primary index");
+        }
     }
 
     FevParseContext ctx;

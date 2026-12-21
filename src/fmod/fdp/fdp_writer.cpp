@@ -1096,9 +1096,13 @@ struct Writer {
         x.tag("build_programmerreport", 0);
         x.tag("build_applytemplate", 0);
         x.tag("currentbank", fev.banks.empty() ? "" : fev.banks[0].name);
-        x.tag("currentlanguage", "default");
-        x.tag("primarylanguage", "default");
-        x.tag("language", "default");
+        const std::vector<std::string> deflang{"default"};
+        const auto& langs = opt.languages.empty() ? deflang : opt.languages;
+        const std::string& primary =
+            langs.at(opt.languages.empty() ? 0 : opt.primary_language);
+        x.tag("currentlanguage", primary);
+        x.tag("primarylanguage", primary);
+        for (const auto& l : langs) x.tag("language", l);
         x.tag("templatefilename", "");
         x.tag("templatefileopen", 1);
         for (const auto& c : fev.root_category.subcategories) category(c, "master/" + c.name);

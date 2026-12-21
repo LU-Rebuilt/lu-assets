@@ -286,3 +286,18 @@ TEST(FdpWrite, ReverbDefinitionKeepsThePcSettings) {
     EXPECT_TRUE(has(fdp, "<_PC_decay_time>4.32</_PC_decay_time>"));
     EXPECT_TRUE(has(fdp, "<_PC_reflect_delay>0.02</_PC_reflect_delay>"));
 }
+
+TEST(FdpWrite, WritesTheProjectLanguages) {
+    std::string def = fdp_write(music_fev());
+    EXPECT_TRUE(has(def, "<primarylanguage>default</primarylanguage>"));
+    EXPECT_TRUE(has(def, "<language>default</language>"));
+
+    FdpWriteOptions opt;
+    opt.languages = {"Danish", "Dutch", "English"};
+    opt.primary_language = 2;
+    std::string fdp = fdp_write(music_fev(), opt);
+    EXPECT_TRUE(has(fdp, "<currentlanguage>English</currentlanguage>"));
+    EXPECT_TRUE(has(fdp, "<primarylanguage>English</primarylanguage>"));
+    EXPECT_TRUE(has(fdp, "<language>Danish</language>\n<language>Dutch</language>\n<language>English</language>"));
+    EXPECT_FALSE(has(fdp, "<language>default</language>"));
+}

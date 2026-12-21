@@ -1429,7 +1429,7 @@ TEST(FEV, WriteRoundTripsSmpmSampleMap) {
 }
 
 // ---------------------------------------------------------------------------
-// RIFF-wrapped FEV (FMOD Designer 4.45)
+// RIFF-wrapped FEV (FMOD Designer 4.36+, version 0x00450000)
 // ---------------------------------------------------------------------------
 //
 // The RIFF variant wraps the FEV structures in a RIFF/LIST/PROJ container with
@@ -1470,7 +1470,8 @@ void put_fev_string(std::vector<uint8_t>& v, const std::string& s) {
 //   between 0x400000 and 0x450000: STRR names, EPRP point indices, per-language
 //   bank checksums, the wavetable bank index, the packed play mode, the 0x440000
 //   position_randomization_min fields and the 0x450000 auto distance filtering.
-std::vector<uint8_t> build_minimal_riff_fev(uint32_t auto_distance_filtering = 0) {
+std::vector<uint8_t> build_minimal_riff_fev(uint32_t auto_distance_filtering = 0,
+                                           std::vector<uint8_t> lang_override = {}) {
     // STRR pool: index 0 = "" , 1 = "Root", 2 = "Waterfall", 3 = "Splash".
     std::vector<std::string> strings = {"", "Root", "Waterfall", "Splash"};
     std::vector<uint8_t> pool;
@@ -1489,6 +1490,8 @@ std::vector<uint8_t> build_minimal_riff_fev(uint32_t auto_distance_filtering = 0
     std::vector<uint8_t> lang;
     put_u32(lang, 1);
     put_fev_string(lang, "default");
+    put_u32(lang, 0);  // primary language index
+    if (!lang_override.empty()) lang = lang_override;
 
     // FMT chunk: the format/version word.
     std::vector<uint8_t> fmt;
@@ -1775,4 +1778,29 @@ TEST(FevSourcePath, AllThreeFormsMeetBelowAudioSource) {
     EXPECT_EQ(fev_source_path("Z:\\lwo\\3_working\\Audio\\Source\\ambience\\ninjago\\b.wav"), "ambience/ninjago/b.wav");
     EXPECT_EQ(fev_source_path("D:\\elsewhere\\c.wav"), "");
     EXPECT_EQ(fev_source_path("../other/c.wav"), "");
+}
+
+// LANG: u32 count, the names, then the index of the primary language. The 1.11
+// Dialog project lists 12 languages with English (2) primary.
+TEST(FevRiff, LangChunkGivesLanguagesAndPrimary) {
+    auto def = fev_parse(build_minimal_riff_fev());
+    ASSERT_EQ(def.riff.languages.size(), 1u);
+    EXPECT_EQ(def.riff.languages[0], "default");
+    EXPECT_EQ(def.riff.primary_language, 0u);
+
+    std::vector<uint8_t> lang;
+    put_u32(lang, 3);
+    put_fev_string(lang, "Danish");
+    put_fev_string(lang, "Dutch");
+    put_fev_string(lang, "English");
+    put_u32(lang, 2);
+    auto data = build_minimal_riff_fev(0, lang);
+    auto fev = fev_parse(data);
+    ASSERT_EQ(fev.riff.languages.size(), 3u);
+    EXPECT_EQ(fev.riff.languages[2], "English");
+    EXPECT_EQ(fev.riff.primary_language, 2u);
+    EXPECT_EQ(fev_write(fev), data);
+
+    lang[lang.size() - 4] = 3;  // primary index past the list
+    EXPECT_THROW(fev_parse(build_minimal_riff_fev(0, lang)), FevError);
 }

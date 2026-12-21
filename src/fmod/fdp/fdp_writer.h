@@ -44,6 +44,12 @@ struct FdpWriteOptions {
     // Per-sample <quality> overrides, by bank name, indexed like bank_samples: -1
     // means the bank's _PC_quality applies (Designer's own default).
     std::map<std::string, std::vector<int>> sample_quality;
+    // The project's languages, in order, and the index of the primary one (also made
+    // the current language). Empty: the single language "default". A RIFF FEV lists
+    // them in its LANG chunk (FevRiffData::languages / primary_language); Designer
+    // writes them back in this order with the primary index after them.
+    std::vector<std::string> languages;
+    uint32_t primary_language = 0;
 };
 
 // What the project could not keep as the FEV has it. Older Designers built some
