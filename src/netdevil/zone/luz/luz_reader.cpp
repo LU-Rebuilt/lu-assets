@@ -214,7 +214,6 @@ LuzFile parse(std::span<const uint8_t> data) {
         uint32_t packed = r.read_u32();  // LWOZoneID: map id low 16 bits, instance id high 16
         boundary.dest_map_id      = static_cast<uint16_t>(packed & 0xFFFF);
         boundary.dest_instance_id = static_cast<uint16_t>(packed >> 16);
-        boundary.dest_clone_id    = 0;
         boundary.dest_scene_id    = r.read_u32();
         boundary.spawn_location   = read_vec3(r);
         luz.boundaries.push_back(boundary);
@@ -267,9 +266,11 @@ LuzFile parse(std::span<const uint8_t> data) {
     }
 
     if (r.remaining() != 0) {
-        // Version 30 editor files: one u8-length string (their zone name) the client never reads.
+        // Files of version 30 and older can end in one u8-length string (an editor zone
+        // name, empty in the version 20 file) that the client never reads: it reads
+        // zone names only after version 30.
         auto rest = r.peek_bytes(r.remaining());
-        if (luz.version == 30 && rest[0] == rest.size() - 1) {
+        if (revision <= 30 && rest[0] == rest.size() - 1) {
             luz.unread_tail.assign(rest.begin(), rest.end());
         } else {
             throw LuzError("LUZ: " + std::to_string(r.remaining()) +

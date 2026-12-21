@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include "netdevil/zone/lvl/lvl_reader.h"
 #include "netdevil/zone/lvl/lvl_writer.h"
+#include "netdevil/zone/lvl/lvl_json.h"
+#include "netdevil/common/ldf/ldf_reader.h"
 
 #include <cstring>
 #include <string>
@@ -158,9 +160,23 @@ TEST(LVL, ConfigIsLosslessUtf16AndSplitLikeTheClient) {
 
 TEST(LVL, EditedConfigIsRebuilt) {
     auto lvl = lvl_parse(build_test_lvl(u"a=1:5"));
-    lvl.objects[0].config[0].raw_value = "6";
+    auto& e = lvl.objects[0].config[0];
+    e.raw_value = "6";
+    e.value = ldf_parse_value(e.type, e.raw_value);
     auto again = lvl_parse(lvl_write(lvl));
     EXPECT_EQ(again.objects[0].config_text, "a=1:6");
+    EXPECT_EQ(std::get<int32_t>(again.objects[0].config[0].value), 6);
+}
+
+TEST(LVL, ConfigEditToOnlyOneOfValueAndTextThrows) {
+    // Editing the typed value but not its text (or the reverse) used to be dropped
+    // silently (the writer used the text); now the writer refuses.
+    auto lvl = lvl_parse(build_test_lvl(u"a=1:5"));
+    lvl.objects[0].config[0].value = int32_t(6);
+    EXPECT_THROW(lvl_write(lvl), std::invalid_argument);
+    lvl = lvl_parse(build_test_lvl(u"a=1:5"));
+    lvl.objects[0].config[0].raw_value = "6";
+    EXPECT_THROW(lvl_write(lvl), std::invalid_argument);
 }
 
 TEST(LVL, OldV36HasNoRevisionAndALightPosition) {
@@ -265,4 +281,104 @@ TEST(LVL, NodeTypeIsKeptRaw) {
     EXPECT_EQ(static_cast<uint32_t>(lvl.objects[0].node_type), 42u);
     EXPECT_EQ(lvl_client_node_type(lvl.objects[0].node_type), LvlNodeType::Building);
     EXPECT_EQ(lvl_write(lvl), b.data);
+}
+
+// ── Re-verification (corpus-driven) ──────────────────────────────────────────
+
+TEST(LVL, JsonRoundTripKeepsOldLayoutFiles) {
+    // The JSON form used to drop every old-layout field (old_format, the header's second
+    // u16, the sounds, truncation and unread tails), so zone2json/json2zone turned an old
+    // file into a different, chunked one.
+    Bytes b;
+    write_old_head(b, 43);
+    b.u32(1);                                     // one object
+    write_v40_object(b, u"x=0:1");
+    b.u32(1);                                     // one sound
+    b.f32(1.0f); b.f32(2.0f); b.f32(3.0f);
+    b.wstr32(u"soundName=0:amb");
+    b.u32(0);                                     // particles
+    auto lvl = lvl_parse(b.data);
+    nlohmann::json j = lvl;
+    auto back = j.get<LvlFile>();
+    EXPECT_TRUE(back.old_format);
+    ASSERT_EQ(back.old_env_blocks.size(), 1u);
+    EXPECT_EQ(lvl_write(back), b.data);
+}
+
+TEST(LVL, JsonRoundTripKeepsTruncationAndFixedNames) {
+    Bytes b;
+    write_old_head(b, 34);
+    b.u32(0);                                     // objects
+    b.u32(1);                                     // one sound with a fixed name
+    b.floats(3);
+    std::vector<uint8_t> name(520, 0);
+    name[0] = 'a'; name[100] = 0x77;
+    b.put(name.data(), name.size());
+    auto data = b.data;
+    nlohmann::json j = lvl_parse(data);
+    EXPECT_EQ(lvl_write(j.get<LvlFile>()), data);
+
+    Bytes t;
+    write_old_head(t, 43);
+    t.u32(5);
+    write_v40_object(t, u"x=0:1");
+    t.u64(777); t.u32(5);
+    nlohmann::json jt = lvl_parse(t.data);
+    EXPECT_EQ(lvl_write(jt.get<LvlFile>()), t.data);
+}
+
+TEST(LVL, ChunkHeaderVersionsAreKept) {
+    auto data = build_test_lvl(u"a=1:5");
+    data[8] = 3;   // FIB header_version
+    data[10] = 4;  // FIB data_version
+    auto lvl = lvl_parse(data);
+    EXPECT_EQ(lvl.fib_chunk.header_version, 3);
+    EXPECT_EQ(lvl.fib_chunk.data_version, 4);
+    EXPECT_EQ(lvl_write(lvl), data);
+}
+
+TEST(LVL, BytesNoChunkCoversThrow) {
+    auto data = build_test_lvl();
+    data[25] = 0x00;  // inside the 12 filler bytes after the FIB header
+    EXPECT_THROW(lvl_parse(data), LvlError);
+
+    // A gap between the FIB and the object chunk.
+    auto gap = build_test_lvl();
+    uint32_t ofs_obj;
+    std::memcpy(&ofs_obj, gap.data() + 32 + 12, 4);
+    gap.insert(gap.begin() + ofs_obj, 16, 0xCD);
+    ofs_obj += 16;
+    std::memcpy(gap.data() + 32 + 12, &ofs_obj, 4);
+    uint32_t data_ofs;
+    std::memcpy(&data_ofs, gap.data() + ofs_obj + 16, 4);
+    data_ofs += 16;
+    std::memcpy(gap.data() + ofs_obj + 16, &data_ofs, 4);
+    EXPECT_THROW(lvl_parse(gap), LvlError);
+}
+
+TEST(LVL, EditsReachTheFile) {
+    auto data = build_test_lvl(u"a=1:5");
+    auto lvl = lvl_parse(data);
+    lvl.objects[0].lot = 4242;
+    lvl.objects[0].position.y = -7.0f;
+    lvl.revision = 8;
+    auto out = lvl_write(lvl);
+    EXPECT_NE(out, data);
+    auto back = lvl_parse(out);
+    EXPECT_EQ(back.objects[0].lot, 4242u);
+    EXPECT_FLOAT_EQ(back.objects[0].position.y, -7.0f);
+    EXPECT_EQ(back.revision, 8u);
+}
+
+TEST(LVL, WriterRefusesSectionsTheLayoutLacks) {
+    LvlFile chunked = lvl_parse(build_test_lvl());
+    chunked.old_env_blocks.resize(1);  // sounds exist only in the old layout
+    EXPECT_THROW(lvl_write(chunked), LvlError);
+
+    Bytes b;
+    write_old_head(b, 4);
+    b.u32(0);  // objects; version 4 has no sound/particle sections
+    LvlFile v4 = lvl_parse(b.data);
+    v4.particles.resize(1);
+    EXPECT_THROW(lvl_write(v4), LvlError);
 }

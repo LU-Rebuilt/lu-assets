@@ -38,13 +38,9 @@ void from_json(const json& j, LdfEntry& e) {
     e.type = static_cast<LdfType>(j.value("type", uint8_t(255)));
     e.raw_value = j.value("raw_value", "");
     e.type_id = j.value("type_id", e.type == LdfType::Unknown ? 255 : static_cast<int32_t>(e.type));
-    std::string line = e.key + "=" + std::to_string(static_cast<int>(e.type)) + ":" + e.raw_value;
-    auto entries = ldf_parse(line);
-    if (!entries.empty()) {
-        e.value = entries[0].value;
-    } else {
-        e.value = e.raw_value;
-    }
+    // The value raw_value stands for (a value text with '\r', ',' or '\n' in it is kept
+    // whole, as the reader keeps it).
+    e.value = e.type_id == -1 ? LdfValue(std::string()) : ldf_parse_value(e.type, e.raw_value);
 }
 
 json ldf_config_to_json(const LdfConfig& config) {

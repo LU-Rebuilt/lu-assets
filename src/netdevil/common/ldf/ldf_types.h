@@ -61,8 +61,13 @@ using LdfValue = std::variant<
 struct LdfEntry {
     std::string key;
     LdfType     type  = LdfType::Unknown;
-    LdfValue    value;              // Parsed value, type matches `type`
-    std::string raw_value;         // Original value string (before parsing)
+    // `value` is the typed value (type matches `type`); raw_value is the value text as
+    // the file spelled it, which is what writers emit (so "1.50" stays "1.50"). The two
+    // must agree when written: to edit, set both, e.g. raw_value = "6" and
+    // value = ldf_parse_value(type, raw_value) (the JSON loader does this). Writers throw
+    // rather than drop an edit made to only one of them (see ldf_value_text).
+    LdfValue    value;
+    std::string raw_value;
     // The type number exactly as the text gave it (the client's _wtoi of the part
     // before ':'), kept so an id with no LdfType (2, 6, 10, ...) survives a write.
     // -1 = the entry had no ':' at all: the client then stores the key with no type

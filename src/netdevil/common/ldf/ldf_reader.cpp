@@ -35,7 +35,7 @@ LdfType type_from_id(uint8_t id) {
     }
 }
 
-LdfValue parse_value(LdfType type, std::string_view raw) {
+LdfValue parse_value_impl(LdfType type, std::string_view raw) {
     switch (type) {
     case LdfType::WString:
     case LdfType::Utf8:
@@ -85,6 +85,10 @@ LdfValue parse_value(LdfType type, std::string_view raw) {
 
 } // anonymous namespace
 
+LdfValue ldf_parse_value(LdfType type, std::string_view raw) {
+    return parse_value_impl(type, raw);
+}
+
 std::vector<LdfEntry> ldf_parse(std::string_view text) {
     std::vector<LdfEntry> result;
 
@@ -117,7 +121,7 @@ std::vector<LdfEntry> ldf_parse(std::string_view text) {
         e.type      = ltype;
         e.type_id   = type_id;
         e.raw_value = std::string(value_str);
-        e.value     = parse_value(ltype, value_str);
+        e.value     = parse_value_impl(ltype, value_str);
         result.push_back(std::move(e));
     }
 
@@ -169,7 +173,7 @@ std::vector<LdfEntry> ldf_parse_name_value(std::string_view text) {
                          ? type_from_id(static_cast<uint8_t>(e.type_id))
                          : LdfType::Unknown;
             e.raw_value = std::string(rest.substr(colon + 1));
-            e.value = parse_value(e.type, e.raw_value);
+            e.value = parse_value_impl(e.type, e.raw_value);
         }
         result.push_back(std::move(e));
     }

@@ -13,16 +13,17 @@ namespace lu::assets {
 
 // LUZ (Zone) file parser — complete format including transition data and path chunks.
 //
-// All shipped runtime files are version 41. The format is:
+// The client history has versions 20, 30 and 33 to 41 (1.10.64 ships 36 to 41; see
+// README.md for counts). The format is:
 //   version u32  →  [file_revision u32]  →  world_id u32  →  spawn_pos/rot
 //   →  scene_count  →  scenes[]  →  boundaries[]
 //   →  raw_path string  →  [zone_name / zone_description strings, version > 30]
 //   →  transition_data (version >= 32)
 //   →  path_chunk_size u32 + path_chunk (version >= 35)
 //
-// version == 30 exception: a few editor map files carry a zone name at exactly version
-// 30, which the client never reads (it reads names only after 30). Those bytes are kept
-// as LuzFile::unread_tail, not as the zone name.
+// Version <= 30 exception: a few editor map files of version 30 (and one of version 20)
+// end in a zone name string, which the client never reads (it reads names only after
+// 30). Those bytes are kept as LuzFile::unread_tail, not as the zone name.
 //
 // RE sources (legouniverse.exe):
 //   ReadLUZFile          @ 010438a0
@@ -59,9 +60,13 @@ struct Quat {
 struct LuzScene {
     std::string filename;  // Relative path to .lvl file (backslashes normalized to /)
     uint32_t id = 0;
-    uint32_t type = 0;     // layerId: 0=General, 1=Audio
+    // layerId. In the client files: 0 for ordinary scenes, 1 for scenes named
+    // "Audio"/"Sound", 2 for Nexus Tower's "FXs" scenes (*_fxs.lvl). How the client
+    // treats each value has not been checked in the client.
+    uint32_t type = 0;
     std::string name;
-    // Revision 33 only: editor bounding sphere (removed in 34+, never in shipped files).
+    // Version 33 only: 16 bytes the client skips, thought to be an editor bounding sphere
+    // (the radius is +inf in all 9 version-33 files of the client history).
     // Identified via community RE'd SceneData::m_point + Ghidra RE of all 3 client builds.
     Vec3 scene_position = {0, 0, 0};
     float scene_radius = 0.0f;
@@ -72,14 +77,14 @@ struct LuzScene {
 
 // ── Boundaries ────────────────────────────────────────────────────────────────
 
-// Zone boundary line for transitions between zones.
-// Verified from Ghidra RE: ReadZoneBoundaryLines @ 01018490
+// Zone boundary line for transitions between zones (40 bytes on disk).
+// ReadZoneBoundaryLines @ 01018490: normal, point, a u32 zone id (map id in the low 16
+// bits, instance id in the high 16), u32 scene id, spawn location. There is no clone id.
 struct LuzBoundary {
     Vec3 normal;
     Vec3 point;
     uint16_t dest_map_id = 0;
     uint16_t dest_instance_id = 0;
-    uint32_t dest_clone_id = 0;
     uint32_t dest_scene_id = 0;
     Vec3 spawn_location;
 };
@@ -267,9 +272,9 @@ struct LuzFile {
     uint32_t path_chunk_version = 0;         // version >= 35: path chunk version (rejected if >= 2)
     std::vector<LuzPath>       paths;        // version >= 35
 
-    // Bytes after the last field the client reads. Only one shape is accepted: a version
-    // 30 editor file ending in one u8-length string (its zone name, which the client does
-    // not read at version 30). Any other leftover bytes make luz_parse throw.
+    // Bytes after the last field the client reads. Only one shape is accepted: a file of
+    // version 30 or older ending in one u8-length string (an editor zone name, which the
+    // client does not read before version 31). Any other leftover bytes make luz_parse throw.
     std::vector<uint8_t> unread_tail;
 };
 } // namespace lu::assets

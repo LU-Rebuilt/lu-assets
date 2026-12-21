@@ -582,3 +582,83 @@ TEST(LUZ, ScenesBeforeVersion30AreSceneTableIds) {
     EXPECT_TRUE(luz.scenes[1].filename.empty());
     EXPECT_EQ(luz_write(luz), b.data);
 }
+
+// ── Re-verification (corpus-driven) ──────────────────────────────────────────
+
+TEST(LUZ, Version20TrailingEmptyStringIsUnreadData) {
+    // The one version-20 file in the client history (a pre-release build's res/.luz):
+    // 20 bytes, ending in an empty u8-length string after the terrain name. The client
+    // reads zone names only after version 30, so it is unread data, as at version 30.
+    LuzBuilder b;
+    b.u32(20);
+    b.u32(53);         // world id
+    b.u8(1);           // one scene: a SceneTable id
+    b.u32(53);
+    b.u8(0);           // boundaries
+    b.str8(".raw");
+    b.u8(0);           // the unread empty string
+    auto luz = luz_parse(b.data);
+    EXPECT_EQ(luz.version, 20u);
+    EXPECT_EQ(luz.raw_path, ".raw");
+    EXPECT_FALSE(luz.has_zone_name);
+    EXPECT_EQ(luz.unread_tail, std::vector<uint8_t>{0});
+    EXPECT_EQ(luz_write(luz), b.data);
+}
+
+TEST(LUZ, EditsReachTheFile) {
+    auto data = build_v41_luz_with_paths();
+    auto luz = luz_parse(data);
+    ASSERT_FALSE(luz.paths.empty());
+    ASSERT_FALSE(luz.paths[0].waypoints.empty());
+    luz.world_id += 1;
+    luz.zone_name = "Edited Zone";
+    luz.paths[0].name = "renamed";
+    luz.paths[0].waypoints[0].position.x += 10.0f;
+    auto out = luz_write(luz);
+    EXPECT_NE(out, data);
+    auto back = luz_parse(out);
+    EXPECT_EQ(back.world_id, luz.world_id);
+    EXPECT_EQ(back.zone_name, "Edited Zone");
+    EXPECT_EQ(back.paths[0].name, "renamed");
+    EXPECT_FLOAT_EQ(back.paths[0].waypoints[0].position.x, luz.paths[0].waypoints[0].position.x);
+}
+
+TEST(LUZ, WriterRefusesWhatItCannotStore) {
+    // Before version 37 the scene count is one byte.
+    LuzFile small;
+    small.version = 36;
+    small.scenes.resize(256);
+    EXPECT_THROW(luz_write(small), LuzError);
+
+    // The boundary count is one byte in every version.
+    LuzFile v41 = luz_parse(build_v41_luz_with_paths());
+    LuzFile many = v41;
+    many.boundaries.resize(256);
+    EXPECT_THROW(luz_write(many), LuzError);
+
+    // A version 39+ transition has exactly 2 points.
+    LuzFile bad_trans = v41;
+    bad_trans.transitions.resize(1);
+    bad_trans.transitions[0].points.resize(5);
+    EXPECT_THROW(luz_write(bad_trans), LuzError);
+
+    // More than 99 config entries on a waypoint: the client (and luz_parse) reject it.
+    LuzFile big_cfg = v41;
+    ASSERT_FALSE(big_cfg.paths.empty());
+    LuzPath& p = big_cfg.paths[0];
+    p.path_type = LuzPathType::NPC;
+    p.waypoints.resize(1);
+    p.waypoints[0].config.assign(100, {"k", "0:v"});
+    EXPECT_THROW(luz_write(big_cfg), LuzError);
+
+    // Paths in a version with no path section would be dropped.
+    LuzFile old;
+    old.version = 34;
+    old.paths.resize(1);
+    EXPECT_THROW(luz_write(old), LuzError);
+
+    // A string with an 8-bit length longer than 255 bytes.
+    LuzFile long_name = v41;
+    long_name.raw_path.assign(256, 'x');
+    EXPECT_THROW(luz_write(long_name), std::length_error);
+}

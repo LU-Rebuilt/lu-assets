@@ -10,11 +10,11 @@ Proprietary formats created by NetDevil for the LEGO Universe client.
 | [database/fdb/](database/fdb/) | FDB (.fdb) | Flat database — CDClient game data (converts to SQLite) |
 | [common/ldf/](common/ldf/) | LDF | Key-value config format (text and binary variants) |
 | [zone/luz/](zone/luz/) | LUZ (.luz) | Zone files — scenes, paths, transitions, spawn points |
-| [zone/lvl/](zone/lvl/) | LVL (.lvl) | Scene/level files — chunked format with objects and environment |
+| [zone/lvl/](zone/lvl/) | LVL (.lvl) | Scene/level files — objects, environment, particles (old flat and chunked layouts) |
 | [zone/terrain/](zone/terrain/) | Terrain (.raw) | Heightmap terrain with texture layers and decorations |
 | [zone/lutriggers/](zone/lutriggers/) | LU Triggers (.lutriggers) | XML trigger event/command definitions |
 | [zone/aud/](zone/aud/) | AUD (.aud) | XML audio configuration per scene |
 | [audio/ndaudio/](audio/ndaudio/) | NDAudio (.dat) | NDAudioMixer.dat (mixer programs, per-category volume/filter/reverb) and NDAudioMetaEvents.dat (meta event sets → FMOD event GUIDs) |
 | [zone/zal/](zone/zal/) | ZAL (.zal) | Zone asset lists (plain text) |
-| [zone/ast/](zone/ast/) | AST (.ast) | Asset lists with "A:" prefix (plain text) |
-| [macros/scm/](macros/scm/) | SCM (.scm) | Script command macros (plain text) |
+| [zone/ast/](zone/ast/) | AST (.ast) | Extra files ("A:") and objects ("L:") a zone needs (plain text) |
+| [macros/scm/](macros/scm/) | SCM (.scm) | Slash-command macros (plain text) |

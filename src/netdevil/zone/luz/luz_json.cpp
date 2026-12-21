@@ -96,7 +96,6 @@ void to_json(json& j, const LuzBoundary& b) {
         {"point", b.point},
         {"dest_map_id", b.dest_map_id},
         {"dest_instance_id", b.dest_instance_id},
-        {"dest_clone_id", b.dest_clone_id},
         {"dest_scene_id", b.dest_scene_id},
         {"spawn_location", b.spawn_location},
     };
@@ -106,7 +105,6 @@ void from_json(const json& j, LuzBoundary& b) {
     j.at("point").get_to(b.point);
     j.at("dest_map_id").get_to(b.dest_map_id);
     j.at("dest_instance_id").get_to(b.dest_instance_id);
-    b.dest_clone_id = j.value("dest_clone_id", 0u);
     j.at("dest_scene_id").get_to(b.dest_scene_id);
     j.at("spawn_location").get_to(b.spawn_location);
 }

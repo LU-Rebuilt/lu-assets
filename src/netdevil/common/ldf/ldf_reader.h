@@ -35,6 +35,10 @@ std::vector<LdfEntry> ldf_parse(std::string_view text);
 // one of a key, since it stores them in a map).
 std::vector<LdfEntry> ldf_parse_name_value(std::string_view utf8_text);
 
+// The typed value of a text value, as ldf_parse / ldf_parse_name_value give it in
+// LdfEntry::value (a number that does not parse is 0; a string type keeps the text).
+LdfValue ldf_parse_value(LdfType type, std::string_view raw);
+
 // Convert a LdfEntry's value back to its text representation ("type:value").
 // Useful for round-trip checks or debug output.
 std::string ldf_entry_to_string(const LdfEntry& e, bool include_key = true);

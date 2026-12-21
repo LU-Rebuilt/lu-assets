@@ -239,6 +239,11 @@ struct LvlEnvBlock {
     std::vector<uint8_t> old_name_buffer;
 };
 
+struct LvlChunkVersion {
+    uint16_t header_version = 1;
+    uint16_t data_version = 1;
+};
+
 struct LvlFile {
     uint32_t version  = 0;          // From fib chunk (chunk 1000)
     uint32_t revision = 0;          // Build revision from fib chunk (old format: version >= 37)
@@ -274,8 +279,17 @@ struct LvlFile {
     uint32_t particles_declared_count = 0;
     std::vector<uint8_t> particles_unread_tail;
 
+    // CHNK header_version / data_version of each chunk, as stored and written back. In
+    // every known file all are 1, except the environment chunk's data version: 1 in
+    // version 44 files, 2 from version 45. lvl_write always lays a chunk out as the editor
+    // does (20-byte header, 12 bytes of 0xCD, payload, 0xCD padding to 16 bytes).
+    LvlChunkVersion    fib_chunk;
+    LvlChunkVersion    objects_chunk;
+    LvlChunkVersion    particles_chunk;
+
     LvlEnvironmentData environment;  // From chunk 2000 (may be empty/default)
     bool               has_environment = false;
+    uint16_t           env_header_version = 1;  // CHNK header_version for chunk 2000
     uint16_t           env_data_version = 1;    // CHNK data_version for chunk 2000
 
     std::vector<LvlObject>   objects;    // From chunk 2001

@@ -3,6 +3,7 @@
 #include "common/binary_writer/binary_writer.h"
 
 #include <algorithm>
+#include <string>
 
 namespace lu::assets {
 
@@ -20,8 +21,21 @@ static void write_quat_wxyz(BinaryWriter& w, const Quat& q) {
 }
 
 // Mirrors LevelPath::FromBuffer (see luz_reader.cpp / LuzPath).
+static void write_waypoint_config(BinaryWriter& w, const LuzPath& path, const LdfConfig& config) {
+    if (config.size() > 99) {
+        throw LuzError("luz_write: path '" + path.name + "' has a waypoint with " +
+                       std::to_string(config.size()) + " config entries; the client reads at most 99");
+    }
+    ldf_write_binary(w, config);
+}
+
 static void write_path(BinaryWriter& w, const LuzPath& path) {
     const uint32_t v = path.path_version;
+    if (v >= 19) throw LuzError("luz_write: path version " + std::to_string(v) + " (the client reads 0 to 18)");
+    if (path.waypoints.size() >= 10000) {
+        throw LuzError("luz_write: path '" + path.name + "' has " + std::to_string(path.waypoints.size()) +
+                       " waypoints; the client rejects 10000 or more");
+    }
     w.write_u32(v);
     w.write_wstr8_utf8(path.name);
     if (v < 3) {
@@ -88,7 +102,7 @@ static void write_path(BinaryWriter& w, const LuzPath& path) {
                 w.write_wstr8_utf8(wp.arrive_audio_guid);
             }
         }
-        if (v < 3 || path.path_type == LuzPathType::NPC) ldf_write_binary(w, wp.config);
+        if (v < 3 || path.path_type == LuzPathType::NPC) write_waypoint_config(w, path, wp.config);
         switch (path.path_type) {
         case LuzPathType::Camera:
             write_quat_wxyz(w, wp.rotation);
@@ -109,11 +123,11 @@ static void write_path(BinaryWriter& w, const LuzPath& path) {
         case LuzPathType::Rail:
             write_quat_wxyz(w, wp.rotation);
             if (v > 16) w.write_f32(wp.rail_speed);
-            ldf_write_binary(w, wp.config);
+            write_waypoint_config(w, path, wp.config);
             break;
         case LuzPathType::Spawner:
             write_quat_wxyz(w, wp.rotation);
-            ldf_write_binary(w, wp.config);
+            write_waypoint_config(w, path, wp.config);
             break;
         default:
             break;
@@ -141,6 +155,10 @@ std::vector<uint8_t> luz_write(const LuzFile& luz) {
     }
 
     if (revision < 37) {
+        if (luz.scenes.size() > 0xFF) {
+            throw LuzError("luz_write: " + std::to_string(luz.scenes.size()) +
+                           " scenes; before version 37 the count is one byte");
+        }
         w.write_u8(static_cast<uint8_t>(luz.scenes.size()));
     } else {
         w.write_u32(static_cast<uint32_t>(luz.scenes.size()));
@@ -173,6 +191,10 @@ std::vector<uint8_t> luz_write(const LuzFile& luz) {
             w.write_u8(scene.color_g);
         }
     }
+    if (luz.boundaries.size() > 0xFF) {
+        throw LuzError("luz_write: " + std::to_string(luz.boundaries.size()) +
+                       " boundaries; the count is one byte");
+    }
     w.write_u8(static_cast<uint8_t>(luz.boundaries.size()));
     for (auto& b : luz.boundaries) {
         write_vec3(w, b.normal);
@@ -190,9 +212,23 @@ std::vector<uint8_t> luz_write(const LuzFile& luz) {
         w.write_string8(luz.zone_description);
     }
 
+    // Sections the version has no room for: refuse rather than drop them.
+    if (revision < 32 && !luz.transitions.empty()) {
+        throw LuzError("luz_write: version " + std::to_string(luz.version) + " has no transition section");
+    }
+    if (revision < 35 && !luz.paths.empty()) {
+        throw LuzError("luz_write: version " + std::to_string(luz.version) + " has no path section");
+    }
+
     if (revision >= 32) {
+        const size_t points = (revision < 34 || revision >= 39) ? 2 : 5;
         w.write_u32(static_cast<uint32_t>(luz.transitions.size()));
         for (auto& trans : luz.transitions) {
+            if (trans.points.size() != points) {
+                throw LuzError("luz_write: a transition has " + std::to_string(trans.points.size()) +
+                               " points; version " + std::to_string(luz.version) + " stores " +
+                               std::to_string(points));
+            }
             if (revision < 40) {
                 w.write_string8(trans.name);
                 w.write_f32(trans.width);
@@ -209,6 +245,14 @@ std::vector<uint8_t> luz_write(const LuzFile& luz) {
         size_t chunk_size_pos = w.pos();
         w.write_u32(0);
 
+        if (luz.path_chunk_version >= 2) {
+            throw LuzError("luz_write: path chunk version " + std::to_string(luz.path_chunk_version) +
+                           " (the client reads 0 and 1)");
+        }
+        if (luz.paths.size() >= 10000) {
+            throw LuzError("luz_write: " + std::to_string(luz.paths.size()) +
+                           " paths; the client rejects 10000 or more");
+        }
         size_t chunk_start = w.pos();
         w.write_u32(luz.path_chunk_version);
         w.write_u32(static_cast<uint32_t>(luz.paths.size()));
