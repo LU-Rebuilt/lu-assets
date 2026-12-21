@@ -660,7 +660,7 @@ std::vector<uint8_t> fev_write_fev1(const FevFile& fev) {
 }
 
 // ---------------------------------------------------------------------------
-// RIFF (FMOD Designer 4.44) writer
+// RIFF (FMOD Designer 4.36+, version 0x00450000) writer
 // ---------------------------------------------------------------------------
 
 // Emit a RIFF/LIST chunk header word-aligning the payload: id(4), size(4),

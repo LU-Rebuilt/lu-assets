@@ -10,7 +10,7 @@ FEV files are the FMOD Designer event project binary format. They contain a comp
 Two container formats exist, both round-tripped byte-for-byte by `fev_parse()`/`fev_write()`:
 
 - **FEV1** (magic `"FEV1"`): flat binary, inline strings, version `0x00400000`. All 42 files in the shipped client's `audio/` tree are this variant.
-- **RIFF-wrapped** (magic `"RIFF"`, form `"FEV "`): a RIFF chunk container, FMT version `0x00450000` (FMOD Designer 4.44). Used by a leaked pre-release client dump (31 real files). See "RIFF-wrapped FEV" below.
+- **RIFF-wrapped** (magic `"RIFF"`, form `"FEV "`): a RIFF chunk container, FMT version `0x00450000`, written by FMOD Designer 4.36 and later. The 1.11 files come from FMOD 4.36.04. Used by a leaked pre-release client dump (31 real files). See "RIFF-wrapped FEV" below.
 
 `fev_parse()` dispatches on the leading magic and sets `FevFile::is_riff`; `fev_write()` re-emits the same container the file came from. Both directions are byte-perfect for their own origin: 42/42 FEV1 + 31/31 RIFF verified against real files, plus the 11 FEV1 files that also ship in the pre-release dump.
 
@@ -105,7 +105,7 @@ Type  ID    Description
 
 ## RIFF-wrapped FEV (version 0x00450000)
 
-FMOD Designer 4.44 writes FEV version `0x00450000` as a RIFF container. It is **not** a different format: the FMOD 4.44 runtime reads FEV1 bodies and RIFF `LGCY` chunks with one loader (EventSystemI, `fmod_eventplayer.exe` 4.44.64 @ `004f7290`) that gates fields on the version. The two containers differ only in where the header lives and in the fields that loader gates between 1.10.64's `0x00400000` and `0x00450000`.
+FMOD Designer 4.36 and later write FEV version `0x00450000` as a RIFF container (1.11 used FMOD 4.36.04; Designer 4.44.64 writes the same version). It is **not** a different format: the FMOD 4.44 runtime reads FEV1 bodies and RIFF `LGCY` chunks with one loader (EventSystemI, `fmod_eventplayer.exe` 4.44.64 @ `004f7290`) that gates fields on the version. The two containers differ only in where the header lives and in the fields that loader gates between 1.10.64's `0x00400000` and `0x00450000`.
 
 ### Container
 

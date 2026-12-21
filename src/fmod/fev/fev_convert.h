@@ -26,12 +26,12 @@ struct FevDowngradeReport {
     std::vector<std::string> notes;
 };
 
-// Convert a FevFile read from a newer FEV (Designer 4.44's RIFF container, version
+// Convert a FevFile read from a newer FEV (the RIFF container of Designer 4.36+, version
 // 0x00410000-0x00450000) to version 0x00400000, to be written as FEV1 by fev_write.
 //
 // The two versions are one grammar (see FevParseContext in fev_reader.cpp), so the
 // conversion is exact except for what 0x00400000 has no field for:
-//   - sound-definition play modes Designer 4.44 added (packed words with no older
+//   - sound-definition play modes newer Designers added (packed words with no older
 //     FevPlayMode; fev_play_mode_from_v41 returns false),
 //   - position_randomization_min on events and sound-definition configs,
 //   - auto_distance_filtering on events (and its centre frequency),

@@ -15,7 +15,8 @@ namespace {
 // FEV1 and the RIFF container's LGCY chunk share one version-gated grammar: the
 // FMOD 4.44 runtime reads both with the same loader (EventSystemI @ 004f7290 in
 // fmod_eventplayer.exe 4.44.64), gating fields on the version. Between 1.10.64's
-// version 0x00400000 and Designer 4.44's 0x00450000 the gates are:
+// version 0x00400000 and the 0x00450000 of Designer 4.36+ (1.11 used FMOD 4.36.04) the
+// gates are:
 //   0x410000  names of event groups, events, parameters and sound definitions
 //             become u32 STRR indices; envelope points become u32 EPRP indices;
 //             a wavetable's bank is a u32 index, not a name; banks gain a language
@@ -1304,7 +1305,7 @@ FevFile fev_parse(std::span<const uint8_t> data) {
     std::memcpy(&magic, data.data(), 4);
 
     if (magic == RIFF_MAGIC) {
-        // RIFF-based FEV (FMOD Designer 4.44, version 0x00450000)
+        // RIFF-based FEV (FMOD Designer 4.36+, version 0x00450000)
         if (data.size() < 12) throw FevError("RIFF FEV: file too small");
         uint32_t form_type;
         std::memcpy(&form_type, data.data() + 8, 4);

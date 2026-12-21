@@ -190,7 +190,8 @@ struct FevEffectEnvelopePoint {
 // RIFF-wrapped FEV container (see FevFile::riff)
 // ---------------------------------------------------------------------------
 //
-// FMOD Designer 4.44 writes FEV version 0x00450000 as a RIFF container:
+// FMOD Designer 4.36 and later write FEV version 0x00450000 as a RIFF container (the
+// 1.11 files come from FMOD 4.36.04; Designer 4.44.64 writes the same version):
 //
 //   RIFF "FEV " {
 //     FMT   — u32 version (0x00450000)
@@ -611,7 +612,7 @@ inline uint32_t fev_play_mode_to_v41(FevPlayMode m) {
 }
 
 // The inverse. Returns false for a packed word no older FevPlayMode maps to (the
-// option combinations Designer 4.44 added: 1, 2, 6, 7, 10, 13-15).
+// option combinations newer Designers added: 1, 2, 6, 7, 10, 13-15).
 inline bool fev_play_mode_from_v41(uint32_t packed, FevPlayMode& out) {
     switch (packed) {
     case 9:  out = FevPlayMode::SEQUENTIAL; return true;
@@ -1044,7 +1045,7 @@ struct FevMusicData {
 
 struct FevFile {
     // FEV1: the header version word. RIFF: the FMT version word. 1.10.64's files are
-    // 0x00400000; Designer 4.44's RIFF files 0x00450000.
+    // 0x00400000; the RIFF files of Designer 4.36+ 0x00450000.
     uint32_t version = 0;
 
     // FEV header bytes 8–15: pre-computed name-pool allocation hints (version >=
