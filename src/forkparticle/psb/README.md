@@ -43,7 +43,7 @@ MediaFX's exporter writes 0x00, 0x04 and 0x0c as constants (`FUN_00417570`: `inf
 | 0x00 | u32 | header_size | Always 80. A constant of the exporter |
 | 0x04 | u32 | data_size | Always 420 (0x1a4), the info's size. The reader uses it to reject files that are not emitters |
 | 0x08 | u32 | particle_id | MediaFX's emitter serial: a session counter (`DAT_005a1570`), incremented for each emitter MediaFX creates or imports. The exporter never sets it. It is not the emitter's index in its effect: it matches the file name's trailing number in only 343 of 11,366 1.10.64 files |
-| 0x0C | u32 | section_offset | Format version. 112 in 13,588 files, 116 in 19, 111 in 4. The layout is the same in all of them. MediaFX's importer (`FUN_0041d820`) refuses anything but 112 with "PSB format not up to date." |
+| 0x0C | u32 | section_offset | Format version. 112 in 13,588 files: every file of every LEGO-made client and of the njhub2 leak. 116 (19 files) and 111 (4) occur only in the fan-made Superior Universe and Fire Temple 1.11 patches, so they come from other Fork editor builds; the layout is the same in all of them. MediaFX's importer (`FUN_0041d820`) refuses anything but 112 with "PSB format not up to date." |
 
 ### Color Block (0x10-0x4F, 64 bytes)
 
