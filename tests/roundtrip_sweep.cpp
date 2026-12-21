@@ -186,6 +186,39 @@ void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatSta
     }
 }
 
+// DDS: header parse + write must give the file back, and the file must hold all the
+// surface data its header describes. A file cut short is a damaged copy that writes
+// back fine (the payload is carried as-is): QUIRK, with the missing byte count.
+void check_dds(const fs::path& path, const RoundTripFunc& round_trip, FormatStats& stats) {
+    auto data = read_file(path);
+    if (data.empty()) return;
+    if (!has_magic(data, {"DDS "})) {
+        check_file(path, round_trip, stats, {"DDS "}); // counts the SKIP
+        return;
+    }
+    lu::assets::DdsFile dds;
+    try {
+        dds = lu::assets::dds_parse_header(data);
+    } catch (const std::exception&) {
+        check_file(path, round_trip, stats, {"DDS "}); // counts the PARSE
+        return;
+    }
+    if (!dds.truncated()) {
+        check_file(path, round_trip, stats, {"DDS "});
+        return;
+    }
+    if (round_trip(data) != data) {
+        check_file(path, round_trip, stats, {"DDS "}); // counts the DIFF
+        return;
+    }
+    stats.known_quirk++;
+    if (stats.messages.size() < g_max_messages) {
+        stats.messages.push_back("QUIRK " + path.string() + ": file ends " +
+                                 std::to_string(dds.surface_size - dds.file_data_size) +
+                                 " bytes before the surface data its header describes");
+    }
+}
+
 std::string lower_ext(const fs::path& p) {
     std::string e = p.extension().string();
     std::transform(e.begin(), e.end(), e.begin(),
@@ -684,6 +717,10 @@ int main(int argc, char* argv[]) {
             for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             if (name.rfind("ndaudio", 0) != 0) return false;
             check_file(path, ndaudio_rt, stats[".ndaudio"], {});
+            return true;
+        }
+        if (ext == ".dds") {
+            check_dds(path, dds_rt, stats[".dds"]);
             return true;
         }
         auto it = handlers.find(ext);

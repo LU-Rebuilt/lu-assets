@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "microsoft/dds/dds_reader.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -157,4 +158,75 @@ TEST(DDS, RoundTripPreservesReservedWords) {
     auto dds = dds_parse_header(data);
     std::span<const uint8_t> payload(data.data() + 128, data.size() - 128);
     EXPECT_EQ(dds_write(dds, payload), data);
+}
+
+// ---- Surface size and truncation ----
+
+TEST(DDS, SurfaceSizeDxt5WithMips) {
+    // 256x128 DXT5, 9 levels down to 1x1: blocks clamp at 1x1 per level.
+    auto data = build_dds(256, 128, 9, DDPF_FOURCC, FOURCC_DXT5);
+    auto dds = dds_parse_header(data);
+    uint64_t expect = 0;
+    for (uint32_t w = 256, h = 128, m = 0; m < 9; ++m, w = std::max(1u, w / 2), h = std::max(1u, h / 2))
+        expect += std::max(1u, (w + 3) / 4) * std::max(1u, (h + 3) / 4) * 16ull;
+    EXPECT_EQ(dds.surface_size, expect);
+    EXPECT_EQ(dds.file_data_size, 0u);
+    EXPECT_TRUE(dds.truncated());
+}
+
+TEST(DDS, SurfaceSizeUncompressed) {
+    auto data = build_dds(4, 2, 1, DDPF_RGB, 0, 24);
+    data.insert(data.end(), 4 * 2 * 3, 0x11);
+    auto dds = dds_parse_header(data);
+    EXPECT_EQ(dds.surface_size, 24u);
+    EXPECT_EQ(dds.file_data_size, 24u);
+    EXPECT_FALSE(dds.truncated());
+}
+
+TEST(DDS, SurfaceSizeCubeMapAndVolume) {
+    auto cube = build_dds(8, 8, 1, DDPF_FOURCC, FOURCC_DXT1);
+    uint32_t caps2 = DDSCAPS2_CUBEMAP | DDSCAPS2_CUBEMAP_ALLFACES;
+    std::memcpy(cube.data() + 112, &caps2, 4);
+    auto c = dds_parse_header(cube);
+    EXPECT_EQ(c.faces, 6u);
+    EXPECT_EQ(c.surface_size, 6u * 4 * 8);
+
+    auto vol = build_dds(4, 4, 1, DDPF_RGB, 0, 32);
+    uint32_t depth = 3, vcaps2 = DDSCAPS2_VOLUME;
+    std::memcpy(vol.data() + 24, &depth, 4);
+    std::memcpy(vol.data() + 112, &vcaps2, 4);
+    auto v = dds_parse_header(vol);
+    EXPECT_EQ(v.depth, 3u);
+    EXPECT_EQ(v.surface_size, 4u * 4 * 4 * 3);
+}
+
+TEST(DDS, UnknownFourCcIsNotSized) {
+    auto data = build_dds(64, 64, 1, DDPF_FOURCC, 0x31495441); // "ATI1"
+    auto dds = dds_parse_header(data);
+    EXPECT_EQ(dds.surface_size, 0u);
+    EXPECT_FALSE(dds.truncated());
+}
+
+TEST(DDS, Dx10HeaderMissingThrows) {
+    auto data = build_dds(128, 128, 1, DDPF_FOURCC, FOURCC_DX10);
+    data.insert(data.end(), 10, 0); // only half of the 20-byte DX10 header
+    EXPECT_THROW(dds_parse_header(data), DdsError);
+}
+
+// dds_write builds the 128-byte preamble from the struct: header edits are written.
+TEST(DDS, HeaderEditsReachTheOutput) {
+    auto data = build_dds(64, 64, 1, DDPF_FOURCC, FOURCC_DXT1);
+    data.insert(data.end(), 16 * 16 * 8, 0x5a);
+    auto dds = dds_parse_header(data);
+    dds.header.width = 32;
+    dds.header.mip_map_count = 2;
+    dds.header.reserved1[9] = 0x5454564e;
+    std::span<const uint8_t> payload(data.data() + 128, data.size() - 128);
+    auto out = dds_write(dds, payload);
+    ASSERT_EQ(out.size(), data.size());
+    auto again = dds_parse_header(out);
+    EXPECT_EQ(again.width, 32u);
+    EXPECT_EQ(again.mip_count, 2u);
+    EXPECT_EQ(again.header.reserved1[9], 0x5454564eu);
+    EXPECT_TRUE(std::equal(out.begin() + 128, out.end(), data.begin() + 128));
 }
