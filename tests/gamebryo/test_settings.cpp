@@ -10,302 +10,286 @@ using namespace lu::assets;
 
 namespace {
 
-// Builds a well-formed .settings binary matching the observed client format.
-struct SettingsBuilder {
+// Writes bytes the way .NET's BinaryWriter does (the Animation Tool's writer).
+struct NetWriter {
     std::vector<uint8_t> data;
 
     void u8(uint8_t v) { data.push_back(v); }
-
-    void u32(uint32_t v) {
-        uint8_t buf[4];
-        std::memcpy(buf, &v, 4);
-        data.insert(data.end(), buf, buf + 4);
+    void i32(int32_t v) { raw(&v, 4); }
+    void i64(int64_t v) { raw(&v, 8); }
+    void f64(double v) { raw(&v, 8); }
+    void raw(const void* p, size_t n) {
+        auto b = static_cast<const uint8_t*>(p);
+        data.insert(data.end(), b, b + n);
     }
-
-    // u8-length-prefixed string (as used for version, section markers, names)
-    void str8(const std::string& s) {
-        u8(static_cast<uint8_t>(s.size()));
-        data.insert(data.end(), s.begin(), s.end());
+    void str(const std::string& s) {
+        uint32_t n = static_cast<uint32_t>(s.size());
+        while (n >= 0x80) { u8(static_cast<uint8_t>(n | 0x80)); n >>= 7; }
+        u8(static_cast<uint8_t>(n));
+        raw(s.data(), s.size());
     }
-
-    // Write the header fields between version and "Sequences" marker.
-    void header(uint32_t flags = 1, uint32_t filename_len = 0,
-                uint32_t c = 0, uint8_t d = 0,
-                uint32_t e = 0xFFFFFFFF, uint8_t f = 0,
-                uint32_t section_type_seq = 1) {
-        u32(flags);           // header_flags
-        u32(filename_len);    // model_filename_len
-        u32(c);               // unk_c
-        u8(d);                // unk_d
-        u32(e);               // unk_e
-        u8(f);                // unk_f
-        u32(section_type_seq);// section_type_sequences
+    void header(const std::string& version = "2.3.0", int32_t up = 1, double bg_height = 0.0,
+                uint32_t idle = 0xFFFFFFFF) {
+        str(version);
+        i32(up);
+        str("");
+        f64(bg_height);
+        i32(static_cast<int32_t>(idle));
+        str("");
     }
-
-    void sequences_marker() { str8("Sequences"); }
-    void groups_marker()    { str8("Sequence Groups"); }
-
-    // Write a sequence entry (type 3 = animation, type 2 = group name).
-    void sequence(const std::string& name, uint32_t entry_type = 3, uint32_t entry_id = 0) {
-        u32(entry_type);
-        str8(name);
-        u32(entry_id);
+    void folder(int32_t type, const std::string& name, int32_t children) {
+        i32(type); str(name); i32(children);
     }
-
-    // Write an animation table entry (15 bytes).
-    void animation(uint32_t event_code, uint32_t num_trans = 0, uint32_t unk = 0,
-                   uint8_t b1 = 0, uint8_t b2 = 0, uint8_t b3 = 0) {
-        u32(event_code);
-        u32(num_trans);
-        u32(unk);
-        u8(b1);
-        u8(b2);
-        u8(b3);
+    void leaf(int32_t type, const std::string& name, uint32_t id) {
+        i32(type); str(name); i32(static_cast<int32_t>(id));
+    }
+    void binding(uint32_t id, uint8_t sync = 0, int64_t key = 0, const std::string& k = "",
+                 const std::string& m = "") {
+        i32(static_cast<int32_t>(id)); u8(sync); i64(key); str(k); str(m);
+    }
+    void physics(double gravity_z = -9.8) {
+        u8(0);
+        f64(1.0); f64(0.01); f64(0.0); f64(0.0); f64(gravity_z); f64(0.3); f64(0.3); f64(1.0);
+        i32(0);
+        f64(1.0);
     }
 };
 
-// Full well-formed file: version + header + 0 sequences + 0 groups + animation table + footer.
-std::vector<uint8_t> build_empty_sequences(const std::string& version = "2.3.0") {
-    SettingsBuilder b;
-    b.str8(version);
-    b.header();
-    b.sequences_marker();
-    b.u32(0);          // declared_sequence_count = 0
-    b.u32(4);          // section_type_groups = 4
-    b.groups_marker();
-    b.u32(0);          // group_count = 0
-    b.u32(0);          // animation_count = 0
-    // 4-byte footer (all zeros)
-    for (int i = 0; i < 4; ++i) b.u8(0);
-    return b.data;
+// Shape of a typical LU file (amb_cat.settings): two sequences directly under the
+// root, one folder with one sequence, one binding per sequence, no groups.
+std::vector<uint8_t> typical(bool with_physics) {
+    NetWriter w;
+    w.header();
+    w.folder(1, "Sequences", 3);
+    w.leaf(3, "amb_cat_e_stretch", 0);
+    w.folder(2, "Movement", 1);
+    w.leaf(3, "amb_cat_m_walk", 2);
+    w.leaf(3, "amb_cat_m_run", 4);
+    w.folder(4, "Sequence Groups", 0);
+    w.i32(3);
+    w.binding(2);
+    w.binding(0);
+    w.binding(4);
+    w.i32(0); // group bindings
+    if (with_physics) w.physics();
+    return w.data;
 }
 
-// Full well-formed file with one animation sequence.
-std::vector<uint8_t> build_one_sequence() {
-    SettingsBuilder b;
-    b.str8("2.3.0");
-    b.header();
-    b.sequences_marker();
-    b.u32(1);                                  // declared_sequence_count = 1
-    b.sequence("test-obj_idle", 3, 0);         // entry_type=3, entry_id=0
-    b.u32(4);                                  // section_type_groups
-    b.groups_marker();
-    b.u32(0);                                  // group_count
-    b.u32(1);                                  // animation_count = 1
-    b.animation(0);                            // event_code=0, 15 bytes
-    // 4-byte footer
-    for (int i = 0; i < 4; ++i) b.u8(0);
-    return b.data;
-}
+} // namespace
 
-} // anonymous namespace
-
-TEST(Settings, ParseVersion) {
-    auto data = build_empty_sequences("2.3.0");
-    auto s = settings_parse(data);
+TEST(Settings, ParsesTypicalFile) {
+    auto data = typical(true);
+    SettingsFile s = settings_parse(data);
     EXPECT_EQ(s.version, "2.3.0");
+    EXPECT_EQ(s.up_axis, 1);
+    EXPECT_EQ(s.idle_sequence_id, 0xFFFFFFFFu);
+    EXPECT_TRUE(s.background_filename.empty());
+    EXPECT_TRUE(s.image_subfolder.empty());
+
+    ASSERT_EQ(s.sequences.type, 1);
+    EXPECT_EQ(s.sequences.text, "Sequences");
+    ASSERT_EQ(s.sequences.children.size(), 3u);
+    EXPECT_EQ(s.sequences.children[0].text, "amb_cat_e_stretch");
+    EXPECT_EQ(s.sequences.children[0].id, 0u);
+    const SettingsNode& folder = s.sequences.children[1];
+    EXPECT_EQ(folder.type, 2);
+    EXPECT_EQ(folder.text, "Movement");
+    ASSERT_EQ(folder.children.size(), 1u);
+    EXPECT_EQ(folder.children[0].id, 2u);
+    EXPECT_EQ(s.sequences.children[2].id, 4u);
+    EXPECT_EQ(s.sequence_groups.type, 4);
+    EXPECT_TRUE(s.sequence_groups.children.empty());
+
+    ASSERT_EQ(s.input_bindings.size(), 3u);
+    EXPECT_EQ(s.input_bindings[0].sequence_id, 2u);
+    EXPECT_TRUE(s.group_input_bindings.empty());
+
+    ASSERT_TRUE(s.physics.has_value());
+    EXPECT_DOUBLE_EQ(s.physics->timestep, 0.01);
+    EXPECT_DOUBLE_EQ(s.physics->gravity_z, -9.8);
+    EXPECT_TRUE(s.stale_tail.empty());
+    EXPECT_EQ(settings_write(s), data);
 }
 
-TEST(Settings, ParseHeader) {
-    auto data = build_empty_sequences();
-    auto s = settings_parse(data);
-    EXPECT_EQ(s.header_flags, 1u);
-    EXPECT_EQ(s.model_filename_len, 0u);
-    EXPECT_EQ(s.unk_c, 0u);
-    EXPECT_EQ(s.unk_d, 0u);
-    EXPECT_EQ(s.unk_e, 0xFFFFFFFFu);
-    EXPECT_EQ(s.unk_f, 0u);
-    EXPECT_EQ(s.section_type_sequences, 1u);
+TEST(Settings, NoPhysicsBlock) {
+    auto data = typical(false);
+    SettingsFile s = settings_parse(data);
+    EXPECT_FALSE(s.physics.has_value());
+    EXPECT_TRUE(s.stale_tail.empty());
+    EXPECT_EQ(settings_write(s), data);
 }
 
-TEST(Settings, ParseZeroSequences) {
-    auto data = build_empty_sequences();
-    auto s = settings_parse(data);
-    EXPECT_EQ(s.sequences.size(), 0u);
-    EXPECT_EQ(s.section_type_groups, 4u);
-    EXPECT_EQ(s.group_count, 0u);
-    EXPECT_EQ(s.animations.size(), 0u);
+// A save shorter than the file on disk leaves the old file's end behind; too few
+// bytes for a physics block means they are all stale.
+TEST(Settings, ShortStaleTailIsKeptRaw) {
+    auto data = typical(false);
+    const uint8_t old_end[] = {0x33, 0x33, 0xd3, 0x3f, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f};
+    data.insert(data.end(), std::begin(old_end), std::end(old_end));
+    SettingsFile s = settings_parse(data);
+    EXPECT_FALSE(s.physics.has_value());
+    EXPECT_EQ(s.stale_tail, std::vector<uint8_t>(std::begin(old_end), std::end(old_end)));
+    EXPECT_EQ(settings_write(s), data);
+
+    s.stale_tail.clear();
+    EXPECT_EQ(settings_write(s), typical(false));
 }
 
-TEST(Settings, ParseOneSequence) {
-    auto data = build_one_sequence();
-    auto s = settings_parse(data);
-
-    ASSERT_EQ(s.sequences.size(), 1u);
-    EXPECT_EQ(s.sequences[0].name, "test-obj_idle");
-    EXPECT_EQ(s.sequences[0].entry_type, 3u);
-    EXPECT_EQ(s.sequences[0].entry_id, 0u);
-
-    // Animation table should have 1 entry
-    ASSERT_EQ(s.animations.size(), 1u);
-    EXPECT_EQ(s.animations[0].event_code, 0u);
-    EXPECT_EQ(s.animations[0].num_transitions, 0u);
+TEST(Settings, StaleTailAfterPhysics) {
+    auto data = typical(true);
+    data.push_back(0x2a);
+    data.push_back(0x00);
+    SettingsFile s = settings_parse(data);
+    ASSERT_TRUE(s.physics.has_value());
+    EXPECT_EQ(s.stale_tail, (std::vector<uint8_t>{0x2a, 0x00}));
+    EXPECT_EQ(settings_write(s), data);
 }
 
-TEST(Settings, ParseMultipleSequences) {
-    SettingsBuilder b;
-    b.str8("2.3.0");
-    b.header();
-    b.sequences_marker();
-    b.u32(3); // declared_sequence_count = 3
-    b.sequence("idle",   3, 0);  // entry_type=3, entry_id=0
-    b.sequence("walk",   3, 1);  // entry_type=3, entry_id=1
-    b.sequence("attack", 3, 2);  // entry_type=3, entry_id=2
-    b.u32(4);
-    b.groups_marker();
-    b.u32(0);
-    b.u32(3); // animation_count = 3
-    b.animation(0);
-    b.animation(1);
-    b.animation(2);
-    for (int i = 0; i < 4; ++i) b.u8(0);
-
-    auto s = settings_parse(b.data);
-    ASSERT_EQ(s.sequences.size(), 3u);
-    EXPECT_EQ(s.sequences[0].name, "idle");
-    EXPECT_EQ(s.sequences[0].entry_type, 3u);
-    EXPECT_EQ(s.sequences[0].entry_id, 0u);
-    EXPECT_EQ(s.sequences[1].name, "walk");
-    EXPECT_EQ(s.sequences[1].entry_id, 1u);
-    EXPECT_EQ(s.sequences[2].name, "attack");
-    EXPECT_EQ(s.sequences[2].entry_id, 2u);
-
-    ASSERT_EQ(s.animations.size(), 3u);
+TEST(Settings, GroupNodesAndGroupBindings) {
+    NetWriter w;
+    w.header("2.3.0", 1, 0.0, 91);
+    w.folder(1, "Sequences", 1);
+    w.leaf(3, "mf_lookat", 91);
+    w.folder(4, "Sequence Groups", 1);
+    w.leaf(6, "Lookat_01", 0);
+    w.i32(1);
+    w.binding(91);
+    w.i32(1);          // one group
+    w.i32(0);          // group id 0
+    w.i32(1);
+    w.binding(91, 1, 0x41, "A", "Shift");
+    auto data = w.data;
+    SettingsFile s = settings_parse(data);
+    EXPECT_EQ(s.idle_sequence_id, 91u);
+    ASSERT_EQ(s.sequence_groups.children.size(), 1u);
+    EXPECT_EQ(s.sequence_groups.children[0].type, 6);
+    EXPECT_EQ(s.sequence_groups.children[0].text, "Lookat_01");
+    ASSERT_EQ(s.group_input_bindings.size(), 1u);
+    ASSERT_EQ(s.group_input_bindings[0].bindings.size(), 1u);
+    const auto& b = s.group_input_bindings[0].bindings[0];
+    EXPECT_EQ(b.sync, 1);
+    EXPECT_EQ(b.key_code, 0x41);
+    EXPECT_EQ(b.key_text, "A");
+    EXPECT_EQ(b.modifier_text, "Shift");
+    EXPECT_EQ(settings_write(s), data);
 }
 
-TEST(Settings, ParseGroupEntries) {
-    // Test with type=2 group entries and type=3 animation entries,
-    // simulating the mf_darkling.settings structure where declared_count
-    // undercounts the actual entries.
-    SettingsBuilder b;
-    b.str8("2.3.0");
-    b.header();
-    b.sequences_marker();
-    b.u32(2); // declared_count = 2 (undercount - actual is 4)
-    b.sequence("Combat", 2, 2);          // group with 2 animations
-    b.sequence("slash-attack", 3, 100);  // animation entry_id=100
-    b.sequence("slash-spin", 3, 101);    // animation entry_id=101
-    b.sequence("idle", 3, 0);            // extra entry beyond declared count
-    b.u32(4);
-    b.groups_marker();
-    b.u32(0);
-    b.u32(3); // animation_count = 3 (type-3 entries only)
-    b.animation(100);
-    b.animation(101);
-    b.animation(0);
-    for (int i = 0; i < 4; ++i) b.u8(0);
-
-    auto s = settings_parse(b.data);
-    // Parser should read ALL 4 entries despite declared_count=2
-    ASSERT_EQ(s.sequences.size(), 4u);
-    EXPECT_EQ(s.sequences[0].name, "Combat");
-    EXPECT_EQ(s.sequences[0].entry_type, 2u);
-    EXPECT_EQ(s.sequences[0].entry_id, 2u);   // group has 2 animations
-    EXPECT_EQ(s.sequences[1].entry_type, 3u);
-    EXPECT_EQ(s.sequences[1].entry_id, 100u);
-    EXPECT_EQ(s.sequences[3].name, "idle");
-    EXPECT_EQ(s.sequences[3].entry_id, 0u);
-
-    ASSERT_EQ(s.animations.size(), 3u);
-    EXPECT_EQ(s.animations[0].event_code, 100u);
-}
-
-TEST(Settings, ParseNonzeroGroupCount) {
-    // The one known real case (mf_main_low_hardware/software.settings): a populated
-    // "Sequence Groups" entry between group_count and the animation table. Layout is
-    // [entry_count][name_len][name][unk_trailing], no per-member payload — the
-    // animation table starts immediately after via animation_count resync.
-    SettingsBuilder b;
-    b.str8("2.3.0");
-    b.header();
-    b.sequences_marker();
-    b.u32(1);
-    b.sequence("idle", 3, 0);
-    b.u32(4);
-    b.groups_marker();
-    b.u32(1);              // group_count = 1
-    b.u32(6);               // group entry_count = 6
-    b.str8("Lookat_01");    // group name
-    b.u32(0);               // group unk_trailing
-    b.u32(1);               // animation_count = 1
-    b.animation(0);
-    for (int i = 0; i < 4; ++i) b.u8(0);
-
-    auto s = settings_parse(b.data);
-    EXPECT_EQ(s.group_count, 1u);
-    ASSERT_EQ(s.group_entries.size(), 1u);
-    EXPECT_EQ(s.group_entries[0].entry_count, 6u);
-    EXPECT_EQ(s.group_entries[0].name, "Lookat_01");
-    EXPECT_EQ(s.group_entries[0].unk_trailing, 0u);
-    ASSERT_EQ(s.animations.size(), 1u);
-    EXPECT_EQ(s.animations[0].event_code, 0u);
-}
-
-TEST(Settings, RoundTripNonzeroGroupCount) {
-    SettingsBuilder b;
-    b.str8("2.3.0");
-    b.header();
-    b.sequences_marker();
-    b.u32(1);
-    b.sequence("idle", 3, 0);
-    b.u32(4);
-    b.groups_marker();
-    b.u32(1);
-    b.u32(6);
-    b.str8("Lookat_01");
-    b.u32(0);
-    b.u32(1);
-    b.animation(0);
-    for (int i = 0; i < 4; ++i) b.u8(0);
-
-    auto s = settings_parse(b.data);
-    auto out = settings_write(s);
-    EXPECT_EQ(out, b.data);
-}
-
-TEST(Settings, FooterBytesStored) {
-    auto data = build_empty_sequences();
-    auto s = settings_parse(data);
-    EXPECT_EQ(s.footer_bytes.size(), 4u);
-}
-
-TEST(Settings, EmptyDataThrows) {
-    std::vector<uint8_t> empty;
-    EXPECT_THROW(settings_parse(empty), SettingsError);
-}
-
-TEST(Settings, TruncatedAfterVersionThrows) {
-    SettingsBuilder b;
-    b.str8("2.3.0");
-    b.u32(1); // only partial header
-    EXPECT_THROW(settings_parse(b.data), SettingsError);
-}
-
-TEST(Settings, WrongSequencesMarkerThrows) {
-    SettingsBuilder b;
-    b.str8("2.3.0");
-    b.header();
-    b.str8("BADMARKER"); // wrong section name
-    EXPECT_THROW(settings_parse(b.data), SettingsError);
-}
-
-// ---- Round-trip (settings_write) ----
-
-TEST(Settings, RoundTripByteIdentical) {
-    auto data = build_one_sequence();
-    auto s = settings_parse(data);
+// Strings use .NET's 7-bit length prefix: 128+ bytes take two length bytes.
+TEST(Settings, LongNameUsesTwoByteLength) {
+    std::string name(200, 'x');
+    NetWriter w;
+    w.header();
+    w.folder(1, "Sequences", 1);
+    w.leaf(3, name, 7);
+    w.folder(4, "Sequence Groups", 0);
+    w.i32(0);
+    w.i32(0);
+    auto data = w.data;
+    SettingsFile s = settings_parse(data);
+    EXPECT_EQ(s.sequences.children[0].text, name);
     auto out = settings_write(s);
     EXPECT_EQ(out, data);
 }
 
-TEST(Settings, RoundTripPreservesDeclaredCount) {
-    // The declared count is unreliable in real files (it can undercount); the writer
-    // must emit the original value, not sequences.size().
-    auto data = build_one_sequence();
-    auto s = settings_parse(data);
-    s.sequences.push_back(s.sequences.back()); // diverge real count from declared
+TEST(Settings, EditsReachTheOutput) {
+    SettingsFile s = settings_parse(typical(true));
+    s.sequences.children[1].children[0].id = 99;
+    s.sequences.children[1].text = "Locomotion";
+    s.physics->gravity_z = -20.0;
+    s.input_bindings[0].key_text = "W";
+    SettingsNode extra;
+    extra.type = 3;
+    extra.text = "amb_cat_new";
+    extra.id = 5;
+    s.sequences.children.push_back(extra);
+
     auto out = settings_write(s);
-    auto reparsed = settings_parse(out);
-    EXPECT_EQ(reparsed.declared_sequence_count, s.declared_sequence_count);
-    EXPECT_EQ(reparsed.sequences.size(), 2u);
+    EXPECT_NE(out, typical(true));
+    SettingsFile again = settings_parse(out);
+    EXPECT_EQ(again.sequences.children.size(), 4u);
+    EXPECT_EQ(again.sequences.children[1].text, "Locomotion");
+    EXPECT_EQ(again.sequences.children[1].children[0].id, 99u);
+    EXPECT_EQ(again.sequences.children[3].text, "amb_cat_new");
+    EXPECT_DOUBLE_EQ(again.physics->gravity_z, -20.0);
+    EXPECT_EQ(again.input_bindings[0].key_text, "W");
+}
+
+TEST(Settings, DefaultFileWritesAndReads) {
+    SettingsFile s;
+    s.physics = SettingsPhysics{};
+    auto out = settings_write(s);
+    SettingsFile again = settings_parse(out);
+    EXPECT_EQ(again.version, "2.3.0");
+    ASSERT_TRUE(again.physics.has_value());
+    EXPECT_DOUBLE_EQ(again.physics->gravity_z, -9.8);
+    EXPECT_EQ(settings_write(again), out);
+}
+
+TEST(Settings, Version222Accepted) {
+    NetWriter w;
+    w.header("2.2.2");
+    w.folder(1, "Sequences", 0);
+    w.folder(4, "Sequence Groups", 0);
+    w.i32(0);
+    w.i32(0);
+    EXPECT_EQ(settings_parse(w.data).version, "2.2.2");
+}
+
+TEST(Settings, OlderVersionRejected) {
+    NetWriter w;
+    w.header("2.2.1");
+    EXPECT_THROW(settings_parse(w.data), SettingsError);
+    SettingsFile s;
+    s.version = "2.1";
+    EXPECT_THROW(settings_write(s), SettingsError);
+    s.version = "not a version";
+    EXPECT_THROW(settings_write(s), SettingsError);
+}
+
+TEST(Settings, EmptyDataThrows) {
+    EXPECT_THROW(settings_parse(std::vector<uint8_t>{}), SettingsError);
+}
+
+TEST(Settings, TruncatedFileThrows) {
+    auto data = typical(false);
+    for (size_t cut : {size_t(3), size_t(10), size_t(30), data.size() - 1}) {
+        std::vector<uint8_t> part(data.begin(), data.begin() + cut);
+        EXPECT_THROW(settings_parse(part), SettingsError) << "cut at " << cut;
+    }
+}
+
+TEST(Settings, WrongRootTypeThrows) {
+    NetWriter w;
+    w.header();
+    w.folder(4, "Sequence Groups", 0);
+    w.folder(1, "Sequences", 0);
+    w.i32(0);
+    w.i32(0);
+    EXPECT_THROW(settings_parse(w.data), SettingsError);
+}
+
+TEST(Settings, ChildCountBeyondFileThrows) {
+    NetWriter w;
+    w.header();
+    w.folder(1, "Sequences", 1000000);
+    EXPECT_THROW(settings_parse(w.data), SettingsError);
+}
+
+TEST(Settings, UnknownNodeTypeThrows) {
+    NetWriter w;
+    w.header();
+    w.folder(1, "Sequences", 1);
+    w.leaf(42, "bad", 0);
+    w.folder(4, "Sequence Groups", 0);
+    w.i32(0);
+    w.i32(0);
+    EXPECT_THROW(settings_parse(w.data), SettingsError);
+}
+
+TEST(Settings, WriterRejectsChildrenOnLeaf) {
+    SettingsFile s;
+    SettingsNode leaf;
+    leaf.type = 3;
+    leaf.children.push_back(SettingsNode{});
+    s.sequences.children.push_back(leaf);
+    EXPECT_THROW(settings_write(s), SettingsError);
 }

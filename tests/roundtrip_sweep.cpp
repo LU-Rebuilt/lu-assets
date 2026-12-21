@@ -193,11 +193,12 @@ std::string lower_ext(const fs::path& p) {
     return e;
 }
 
-// .settings has no text header, but every known file starts with its version string as
-// u8(5) + "2.3.0" — distinctive enough to identify entries inside PK archives, which
-// index by path CRC and carry no filenames.
+// .settings has no magic, but every known file starts with its version string as
+// u8(5) + "2.3.0" or "2.2.2" — distinctive enough to identify entries inside PK
+// archives, which index by path CRC and carry no filenames.
 bool sniff_settings(const std::vector<uint8_t>& d) {
-    return d.size() >= 6 && d[0] == 5 && memcmp(d.data() + 1, "2.3.0", 5) == 0;
+    return d.size() >= 6 && d[0] == 5 &&
+           (memcmp(d.data() + 1, "2.3.0", 5) == 0 || memcmp(d.data() + 1, "2.2.2", 5) == 0);
 }
 
 // Standalone .sd0 files: decompress then recompress and compare against the original
@@ -603,7 +604,7 @@ int main(int argc, char* argv[]) {
         {".kf", {&nif_rt, {"Gamebryo File Format", "NetImmerse File Format"}}},
         {".etk", {&nif_rt, {"Gamebryo File Format", "NetImmerse File Format"}}},
         {".kfm", {&kfm_rt, {";Gamebryo KFM File Version"}}},
-        {".settings", {&settings_rt, {}}}, // binary NiKFMTool format has no text magic
+        {".settings", {&settings_rt, {}}}, // Animation Tool project file; no magic
         {".luz", {&luz_rt, {}}},
         {".lvl", {&lvl_rt, {}}},
         {".ast", {&ast_rt, {}}},
