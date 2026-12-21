@@ -176,12 +176,39 @@ std::vector<BrickConnector> brick_connectors(std::span<const uint8_t> xml) {
     auto group=doc.root()?doc.root()->child("Connectivity"):nullptr;
     if(!group) return out;
     for(auto c:group->elements()) {
-        if(c->name!="Axel" && c->name!="Custom2DField") continue;
+        using F=ConnectorFamily;
+        BrickConnector site;
+        if(c->name=="Axel") site.family=F::Axel;
+        else if(c->name=="Hinge") site.family=F::Hinge;
+        else if(c->name=="Fixed") site.family=F::Fixed;
+        else if(c->name=="Ball") site.family=F::Ball;
+        else if(c->name=="Slider") site.family=F::Slider;
+        else if(c->name=="Gear") site.family=F::Gear;
+        else if(c->name=="Rail") site.family=F::Rail;
+        else if(c->name!="Custom2DField") continue;
         auto transform=frame(*c);
         int type=std::stoi(c->attr_value("type").value_or("-1"));
-        auto p=transform.t,axis=transform.b;
-        if(c->name=="Axel") {
-            if(type==6 || type==7) out.push_back({type,p,axis,number(*c,"length")});
+        if(type<0) throw std::runtime_error("invalid connector type");
+        site.type=type;
+        site.position=transform.t;
+        // The gear's circular face lies in XY (e.g. 3647 and 3648).
+        site.axis=site.family==F::Gear?transform.c:transform.b;
+        site.tangent=transform.a;
+        if(site.family!=F::Field) {
+            site.length=number(*c,"length");
+            site.radius=number(*c,"radius");
+            site.teeth=std::stoi(c->attr_value("toothCount").value_or("0"));
+            site.axes=std::stoi(c->attr_value("axes").value_or("0"));
+            site.oriented=number(*c,"oriented")!=0;
+            site.grabbing=number(*c,"grabbing")!=0;
+            site.require_grabbing=number(*c,"requireGrabbing")!=0;
+            site.start_capped=number(*c,"startCapped")!=0;
+            site.end_capped=number(*c,"endCapped")!=0;
+            if((site.family==F::Axel || site.family==F::Slider || (site.family==F::Rail && type==0)) && site.length<=0)
+                throw std::runtime_error("invalid connector length");
+            if(site.family==F::Gear && (site.radius<=0 || site.teeth<=0))
+                throw std::runtime_error("invalid gear");
+            out.push_back(site);
             continue;
         }
         // The client stores the stud and receiver fields on a half-stud grid.
@@ -194,10 +221,14 @@ std::vector<BrickConnector> brick_connectors(std::span<const uint8_t> xml) {
         for(int i=0;std::getline(cells,cell,',');++i) {
             int code;
             if(!(std::istringstream(cell)>>code)) continue;
-            bool stud=type==23 && code>=0 && code<=3;
-            bool receiver=type==22 && (code==5 || code==7 || code==9 || code==15 || code==17);
-            if(stud || receiver)
-                out.push_back({type,transform.point({.4f*(i%width),0,.4f*(i/width)}),axis,0});
+            bool stud=type==23 && code>=0 && code<=4;
+            // Code 16 is the side socket for a stud in a Technic hole (e.g. 6541).
+            bool receiver=type==22 && code>=5 && code<=17;
+            if(stud || receiver) {
+                site.cell=code;
+                site.position=transform.point({.4f*(i%width),0,.4f*(i/width)});
+                out.push_back(site);
+            }
         }
     }
     return out;

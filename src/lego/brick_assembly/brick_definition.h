@@ -27,11 +27,20 @@ struct BrickCollider {
     float radius{};
 };
 
-// Axles and half-stud attachment sites used by the LU client.
+enum class ConnectorFamily { Field, Axel, Hinge, Fixed, Ball, Slider, Gear, Rail };
+
+// Sites use the connector's Y axis (Z for gears) and X tangent. Fields retain
+// the individual cell code separately from the field polarity (22 or 23).
 struct BrickConnector {
-    int type;
-    BrickVector position, axis;
-    float length;
+    int type{};
+    BrickVector position{}, axis{0,1,0};
+    float length{};
+    ConnectorFamily family{ConnectorFamily::Field};
+    BrickVector tangent{1,0,0};
+    int cell{-1};
+    float radius{};
+    int teeth{}, axes{};
+    bool oriented{}, grabbing{}, require_grabbing{}, start_capped{}, end_capped{};
 };
 
 std::vector<uint8_t> brick_definition(std::span<const uint8_t> archive, int design, size_t max_bytes);

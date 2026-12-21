@@ -16,7 +16,7 @@ Part of the [LU-Rebuilt](https://github.com/LU-Rebuilt) project.
 | **NetDevil Common** | LDF (key-value config) |
 | **Gamebryo Engine** | NIF/KF meshes & animation, KFM animation manager, .settings |
 | **Havok Physics** | HKX binary & XML packfiles (rigid bodies, shapes, scene data) |
-| **LEGO** | LXFML brick models, .g geometry, brick assembly & colors |
+| **LEGO** | LXFML brick models, .g geometry, brick assembly, colors and [connectivity](src/lego/brick_assembly/connectivity.md) |
 | **Microsoft** | DDS textures, TGA images |
 | **FMOD Audio** | FEV events, FSB sound banks |
 | **ForkParticle** | PSB particle systems |

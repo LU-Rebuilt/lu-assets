@@ -1,4 +1,5 @@
 add_executable(test_lego
+    test_connectivity.cpp
     test_lxfml.cpp
     test_brick_geometry.cpp
     test_brick_colors.cpp
