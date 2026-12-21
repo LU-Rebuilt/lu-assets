@@ -138,7 +138,8 @@ near/far/frustum floats (since 20.3.0.7), NiControllerSequence accum flags
 ## Corpus results
 
 `tests/gamebryo/nif_corpus_check` runs over every distinct .nif and .kf in
-LU's client history, 15,352 files. For every file except the eight below:
+LU's client history. The 15,352 files that are NIFs and intact all pass every
+check (last re-run 2026-12-21):
 
 - `nif_parse` succeeds;
 - every block decodes exactly and re-encodes byte-identical;
@@ -159,8 +160,8 @@ LU's client history, 15,352 files. For every file except the eight below:
   - a DDS texture;
   - an empty file.
 - Two NIFs are damaged:
-  - One copy of env_nim_ns_nimbus-plaza-battle-glom.nif is 92 bytes shorter than its block table says. An intact copy of the same file exists.
-  - test_castle_exterior_07.nif from a test build has one NiTriShapeData that turns to garbage partway through, and 24 stray bytes at the end.
+  - The 1.9.76 copy of env_nim_ns_nimbus-plaza-battle-glom.nif is 92 bytes shorter than its block table says. Its header is the same as the intact 1.10.64 copy's; its data departs from that copy inside block 316 (NiTriShapeData), and 100 bytes are missing by the footer.
+  - test_castle_exterior_07.nif (Happy Thanksgiving test build) has a block 83 (NiTriShapeData) whose arrays do not match its 2201 vertices. The vertex array is 2,048 bytes short (24,364 bytes, not a whole number of vertices) and the colour array is 2,048 bytes (128 colours) long. The normals, UVs, triangles and match groups after them are intact, and the block ends where the block table says. Its 24-byte footer is normal: five roots, the scene root and four NiCameras.
 
 ## Animation keys (`nif_anim.h`)
 
