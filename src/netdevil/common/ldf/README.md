@@ -66,6 +66,10 @@ No versioning -- both text and binary LDF use a single format with no version fi
 - Text LDF strings are encoded as UTF-16LE in the source file, decoded losslessly to UTF-8
 - Binary LDF stores raw string pairs without type ID encoding
 - The format is used in LVL chunk 2001 (object config), LUZ path waypoints, and network replication
+- `LdfEntry` holds both the value text as the file spelled it (`raw_value`, which writers
+  emit) and the typed `value`. To edit an entry set both (`value = ldf_parse_value(type,
+  raw_value)`); `ldf_write_text` throws `std::invalid_argument` for an entry whose two
+  disagree, rather than write one and silently drop an edit to the other
 
 ## References
 

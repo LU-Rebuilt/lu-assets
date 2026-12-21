@@ -143,3 +143,35 @@ TEST(LDF, NameValueStopsAtNul) {
     auto e = ldf_parse_name_value(std::string_view("a=0:x\0b=0:y", 11));
     ASSERT_EQ(e.size(), 1u);
 }
+
+// ── Edits must not be dropped ────────────────────────────────────────────────
+
+#include "netdevil/common/ldf/ldf_json.h"
+
+TEST(LDF, ValueTextIsTheRawTextWhileBothAgree) {
+    auto e = ldf_parse_name_value("a=3:1.50")[0];
+    EXPECT_EQ(ldf_value_text(e), "1.50");  // original spelling kept
+    e.raw_value = "2";
+    e.value = ldf_parse_value(e.type, e.raw_value);
+    EXPECT_EQ(ldf_write_text({e}), "a=3:2\n");
+}
+
+TEST(LDF, EditingOnlyOneOfValueAndRawValueThrows) {
+    auto e = ldf_parse_name_value("a=1:5")[0];
+    e.value = int32_t(6);  // raw_value still "5": used to be written as 5
+    EXPECT_THROW(ldf_write_text({e}), std::invalid_argument);
+    auto f = ldf_parse_name_value("a=1:5")[0];
+    f.raw_value = "6";     // value still 5
+    EXPECT_THROW(ldf_write_text({f}), std::invalid_argument);
+}
+
+TEST(LDF, JsonKeepsAValueWithACarriageReturn) {
+    // The client keeps a '\r' in the value; the JSON loader used to re-parse the entry
+    // with the line parser, which strips it, leaving value and raw_value apart.
+    auto e = ldf_parse_name_value("a=0:x\r")[0];
+    nlohmann::json j = e;
+    auto back = j.get<LdfEntry>();
+    EXPECT_EQ(back.raw_value, "x\r");
+    EXPECT_EQ(std::get<std::string>(back.value), "x\r");
+    EXPECT_EQ(ldf_write_text({back}), "a=0:x\r\n");
+}

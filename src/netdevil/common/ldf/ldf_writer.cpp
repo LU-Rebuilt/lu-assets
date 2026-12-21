@@ -1,8 +1,38 @@
 #include "netdevil/common/ldf/ldf_writer.h"
+#include "netdevil/common/ldf/ldf_reader.h"
+
+#include <cstring>
+#include <stdexcept>
+#include <variant>
 
 #include <string>
 
 namespace lu::assets {
+
+namespace {
+
+// Same typed value, comparing floating point by bit pattern (so NaN equals itself and
+// -0 differs from 0: either would change the text).
+bool same_value(const LdfValue& a, const LdfValue& b) {
+    if (a.index() != b.index()) return false;
+    if (auto* fa = std::get_if<float>(&a)) {
+        float fb = std::get<float>(b);
+        return std::memcmp(fa, &fb, sizeof fb) == 0;
+    }
+    if (auto* da = std::get_if<double>(&a)) {
+        double db = std::get<double>(b);
+        return std::memcmp(da, &db, sizeof db) == 0;
+    }
+    return a == b;
+}
+
+} // anonymous namespace
+
+std::string ldf_value_text(const LdfEntry& e) {
+    if (e.type_id == -1 || same_value(ldf_parse_value(e.type, e.raw_value), e.value)) return e.raw_value;
+    throw std::invalid_argument("LDF: entry '" + e.key + "' has raw_value \"" + e.raw_value +
+                                "\" but a different value; set both (value = ldf_parse_value(type, raw_value))");
+}
 
 std::string ldf_write_text(const std::vector<LdfEntry>& entries) {
     std::string text;
@@ -20,7 +50,7 @@ std::string ldf_write_text(const std::vector<LdfEntry>& entries) {
             text += std::to_string(e.type_id);
         }
         text += ':';
-        text += e.raw_value;
+        text += ldf_value_text(e);
         text += '\n';
     }
     return text;

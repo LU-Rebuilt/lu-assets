@@ -23,6 +23,7 @@ public:
     void write_bool(bool v)    { write_u8(v ? 1 : 0); }
 
     void write_string8(std::string_view s) {
+        if (s.size() > 0xFF) throw std::length_error("write_string8: string longer than 255 bytes");
         write_u8(static_cast<uint8_t>(s.size()));
         buf_.insert(buf_.end(), s.begin(), s.end());
     }
@@ -33,6 +34,7 @@ public:
     }
 
     void write_wstr8(std::string_view s) {
+        if (s.size() > 0xFF) throw std::length_error("write_wstr8: string longer than 255 characters");
         write_u8(static_cast<uint8_t>(s.size()));
         for (char c : s) write_u16(static_cast<uint16_t>(static_cast<uint8_t>(c)));
     }
