@@ -65,8 +65,8 @@ TEST(BrickGeometry, ParseTriangleNormalsOnly) {
     EXPECT_EQ(geom.options, 0x02u);
     EXPECT_FALSE(geom.has_uvs);
     EXPECT_TRUE(geom.has_normals);
-    EXPECT_FALSE(geom.has_skin_indices);
-    EXPECT_FALSE(geom.has_skin_weights);
+    EXPECT_FALSE(geom.has_round_edge_data);
+    EXPECT_FALSE(geom.has_average_normals);
 
     ASSERT_EQ(geom.vertices.size(), 3u);
     EXPECT_FLOAT_EQ(geom.vertices[0].position.x, 0.0f);
@@ -142,14 +142,13 @@ TEST(BrickGeometry, EmptyDataThrows) {
     EXPECT_THROW(brick_geometry_parse(empty), std::out_of_range);
 }
 
-TEST(BrickGeometry, SkinIndicesOptionBitFlag) {
-    // Build a triangle with the 0x10 skin-index block: weight_group_indices +
-    // index_count-sized index_mapping.
+TEST(BrickGeometry, RoundEdgeDataOptionBitFlag) {
+    // A triangle with the 0x10 round-edge block: data words + one value per index.
     GFileBuilder b;
     b.u32(BRICK_GEOM_MAGIC);
     b.u32(3);      // vertex_count
     b.u32(3);      // index_count
-    b.u32(0x12);   // normals (0x02) + skin indices (0x10)
+    b.u32(0x12);   // normals (0x02) + round-edge data (0x10)
 
     b.f32(0.0f); b.f32(0.0f); b.f32(0.0f);
     b.f32(1.0f); b.f32(0.0f); b.f32(0.0f);
@@ -159,18 +158,18 @@ TEST(BrickGeometry, SkinIndicesOptionBitFlag) {
     b.f32(0.0f); b.f32(0.0f); b.f32(1.0f);
     b.u32(0); b.u32(1); b.u32(2);
 
-    b.u32(2);          // weight_group_indices count
-    b.u32(5); b.u32(7); // weight_group_indices values
-    b.u32(0); b.u32(1); b.u32(0); // index_mapping (3 entries, one per triangle index)
+    b.u32(2);          // data word count
+    b.u32(5); b.u32(7); // data words
+    b.u32(0); b.u32(1); b.u32(0); // per-index values (3 entries, one per triangle index)
 
     auto geom = brick_geometry_parse(b.data);
-    EXPECT_TRUE(geom.has_skin_indices);
-    EXPECT_FALSE(geom.has_skin_weights);
-    ASSERT_EQ(geom.skin_indices.weight_group_indices.size(), 2u);
-    EXPECT_EQ(geom.skin_indices.weight_group_indices[0], 5u);
-    EXPECT_EQ(geom.skin_indices.weight_group_indices[1], 7u);
-    ASSERT_EQ(geom.skin_indices.index_mapping.size(), 3u);
-    EXPECT_EQ(geom.skin_indices.index_mapping[1], 1u);
+    EXPECT_TRUE(geom.has_round_edge_data);
+    EXPECT_FALSE(geom.has_average_normals);
+    ASSERT_EQ(geom.round_edge_data.data.size(), 2u);
+    EXPECT_EQ(geom.round_edge_data.data[0], 5u);
+    EXPECT_EQ(geom.round_edge_data.data[1], 7u);
+    ASSERT_EQ(geom.round_edge_data.indices.size(), 3u);
+    EXPECT_EQ(geom.round_edge_data.indices[1], 1u);
 }
 
 TEST(BrickGeometry, RoundTripByteIdenticalNoOptionalBlocks) {
@@ -185,7 +184,7 @@ TEST(BrickGeometry, RoundTripByteIdenticalWithUVsAndNormals) {
     EXPECT_EQ(brick_geometry_write(geom), data);
 }
 
-TEST(BrickGeometry, RoundTripByteIdenticalWithSkinIndices) {
+TEST(BrickGeometry, RoundTripByteIdenticalWithRoundEdgeData) {
     GFileBuilder b;
     b.u32(BRICK_GEOM_MAGIC);
     b.u32(3);
@@ -206,23 +205,114 @@ TEST(BrickGeometry, RoundTripByteIdenticalWithSkinIndices) {
     EXPECT_EQ(brick_geometry_write(geom), b.data);
 }
 
-TEST(BrickGeometry, RoundTripByteIdenticalWithTagBlock) {
+TEST(BrickGeometry, RoundTripByteIdenticalWithConnectivityFaces) {
     GFileBuilder b;
     b.u32(BRICK_GEOM_MAGIC);
     b.u32(1);
     b.u32(0);
-    b.u32(0x08); // tag block only
+    b.u32(0x08); // connectivity-dependent faces only
     b.f32(0.0f); b.f32(0.0f); b.f32(0.0f); // 1 vertex position, no normals/uvs
     // no indices (index_count=0)
-    b.u32(3);          // tag
-    b.u32(4);          // payload size
+    b.u32(3);          // face count
+    b.u32(4);          // stream size
     b.data.push_back(1); b.data.push_back(2); b.data.push_back(3); b.data.push_back(4);
 
     auto geom = brick_geometry_parse(b.data);
-    EXPECT_TRUE(geom.has_tag);
-    EXPECT_EQ(geom.tag, 3u);
-    ASSERT_EQ(geom.tag_data.size(), 4u);
+    EXPECT_TRUE(geom.has_connectivity_faces);
+    EXPECT_EQ(geom.connectivity_face_count, 3u);
+    ASSERT_EQ(geom.connectivity_faces.size(), 4u);
     EXPECT_EQ(brick_geometry_write(geom), b.data);
+}
+
+// 0x04: weights stream [u32 n][n x (u32 bone, f32 weight)] per vertex, located by the
+// per-vertex byte offsets that follow it (LEGO::SkinGeometry, legouniverse.exe 1.10.64).
+TEST(BrickGeometry, WeightsDecodePerVertex) {
+    GFileBuilder b;
+    b.u32(BRICK_GEOM_MAGIC);
+    b.u32(2);
+    b.u32(0);
+    b.u32(0x04);
+    b.f32(0.0f); b.f32(0.0f); b.f32(0.0f);
+    b.f32(1.0f); b.f32(0.0f); b.f32(0.0f);
+    b.u32(32);                                  // stream size
+    b.u32(1); b.u32(0); b.f32(1.0f);            // vertex 0 at offset 0: bone 0, 1.0
+    b.u32(2); b.u32(1); b.f32(0.75f); b.u32(2); b.f32(0.25f); // vertex 1 at offset 12
+    b.u32(0); b.u32(12);                        // per-vertex offsets
+
+    auto geom = brick_geometry_parse(b.data);
+    ASSERT_TRUE(geom.has_weights);
+    auto w0 = geom.vertex_weights(0);
+    ASSERT_EQ(w0.size(), 1u);
+    EXPECT_EQ(w0[0].bone, 0u);
+    EXPECT_FLOAT_EQ(w0[0].weight, 1.0f);
+    auto w1 = geom.vertex_weights(1);
+    ASSERT_EQ(w1.size(), 2u);
+    EXPECT_EQ(w1[0].bone, 1u);
+    EXPECT_FLOAT_EQ(w1[0].weight, 0.75f);
+    EXPECT_EQ(w1[1].bone, 2u);
+    EXPECT_FLOAT_EQ(w1[1].weight, 0.25f);
+    EXPECT_EQ(brick_geometry_write(geom), b.data);
+
+    geom.weights_lookup[1] = 28;  // n=... read past the 32-byte stream
+    EXPECT_THROW(geom.vertex_weights(1), BrickGeometryError);
+}
+
+// Pre-BG01 (0.179.12 COP brick database): three (vertex, index) count pairs, options,
+// then the shared arrays. Two sections here: 3 vertices / 3 indices, and 1 / 3.
+std::vector<uint8_t> build_pre_bg01(uint32_t options) {
+    GFileBuilder b;
+    b.u32(3); b.u32(3); b.u32(0); b.u32(0); b.u32(1); b.u32(3); b.u32(options);
+    for (int v = 0; v < 4; ++v) { b.f32(float(v)); b.f32(0.0f); b.f32(0.0f); }
+    for (int v = 0; v < 4; ++v) { b.f32(0.0f); b.f32(1.0f); b.f32(0.0f); }
+    if (options & 1) for (int v = 0; v < 4; ++v) { b.f32(0.5f); b.f32(float(v)); }
+    b.u32(0); b.u32(1); b.u32(2); b.u32(1); b.u32(3); b.u32(2);
+    return b.data;
+}
+
+TEST(BrickGeometry, PreBg01SectionedRoundTrips) {
+    for (uint32_t options : {2u, 3u}) {
+        auto data = build_pre_bg01(options);
+        auto geom = brick_geometry_parse(data);
+        EXPECT_EQ(geom.format, BrickGeometryFormat::PRE_BG01);
+        ASSERT_EQ(geom.vertices.size(), 4u);
+        ASSERT_EQ(geom.indices.size(), 6u);
+        EXPECT_EQ(geom.section_counts[2][0], 1u);
+        EXPECT_EQ(geom.section_counts[2][1], 3u);
+        EXPECT_FLOAT_EQ(geom.vertices[3].position.x, 3.0f);
+        EXPECT_FLOAT_EQ(geom.vertices[3].normal.y, 1.0f);
+        EXPECT_EQ(geom.has_uvs, options == 3);
+        EXPECT_EQ(brick_geometry_write(geom), data);
+    }
+}
+
+TEST(BrickGeometry, PreBg01PlainRoundTrips) {
+    GFileBuilder b;
+    b.u32(3); b.u32(3); b.u32(2);
+    for (int v = 0; v < 3; ++v) { b.f32(float(v)); b.f32(0.0f); b.f32(0.0f); }
+    for (int v = 0; v < 3; ++v) { b.f32(0.0f); b.f32(0.0f); b.f32(1.0f); }
+    b.u32(0); b.u32(1); b.u32(2);
+    auto geom = brick_geometry_parse(b.data);
+    EXPECT_EQ(geom.format, BrickGeometryFormat::PRE_BG01_PLAIN);
+    EXPECT_EQ(geom.vertices.size(), 3u);
+    EXPECT_EQ(brick_geometry_write(geom), b.data);
+}
+
+TEST(BrickGeometry, PreBg01WithWrongSizeThrows) {
+    auto data = build_pre_bg01(2);
+    data.push_back(0);
+    EXPECT_THROW(brick_geometry_parse(data), BrickGeometryError);
+}
+
+TEST(BrickGeometry, TrailingBytesThrow) {
+    auto data = build_triangle_g(0x02);
+    data.push_back(0);
+    EXPECT_THROW(brick_geometry_parse(data), BrickGeometryError);
+}
+
+TEST(BrickGeometry, PreBg01SectionMismatchRefusesToWrite) {
+    auto geom = brick_geometry_parse(build_pre_bg01(2));
+    geom.indices.push_back(0);
+    EXPECT_THROW(brick_geometry_write(geom), BrickGeometryError);
 }
 
 TEST(BrickGeometryFromMesh, ComputesFlatTriangleNormal) {

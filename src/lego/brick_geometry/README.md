@@ -1,11 +1,11 @@
 # Brick Geometry (.g) Format
 
-**Extension:** `.g`, `.g1`, `.g2`
+**Extension:** `.g`, `.g1`–`.g6` (`.g0`–`.g4` in the pre-BG01 database)
 **Used by:** LEGO Universe client for brick primitive meshes at multiple LOD levels
 
 ## Overview
 
-Each `.g` file contains the geometry for a single LEGO brick primitive — vertex positions, optional normals/UVs, triangle indices, and a handful of optional trailing blocks (skin weights, extra vertex data, an opaque tag). The client stores geometry files across 3 LOD levels in `res/brickprimitives/lod0/`, `lod1/`, and `lod2/`.
+Each `.g` file contains the geometry for a single LEGO brick primitive — vertex positions, optional normals/UVs, triangle indices, and optional trailing blocks: skinning weights, connectivity-dependent faces, packed round-edge data and packed average normals. The client stores geometry files across 3 LOD levels in `res/brickprimitives/lod0/`, `lod1/`, and `lod2/`.
 
 File naming: `<designID>.g` (LOD 0), `<designID>.g1` (LOD 1), `<designID>.g2` (LOD 2).
 
@@ -17,53 +17,85 @@ Offset  Size            Type        Field
 0x00    4               u32         magic — 0x42473031 ("BG01")
 0x04    4               u32         vertex_count
 0x08    4               u32         index_count (triangles = index_count / 3)
-0x0C    4               u32         options — independent bitflags (each gates its own
-                                        block; NOT combined like (options & 3) == 3):
-                                        0x01 has UVs, 0x02 has normals, 0x04 has an extra
-                                        vertex-data block, 0x08 has a trailing opaque tag
-                                        block, 0x10 has a skin-weight-index block, 0x20
-                                        has a skin-weight (Vec3) block
+0x0C    4               u32         options — independent bit flags, each gating its
+                                        own block: 0x01 UVs, 0x02 normals, 0x04 skinning
+                                        weights, 0x08 connectivity-dependent faces, 0x10
+                                        packed round-edge data, 0x20 packed average normals
 0x10    vertex_count*12 f32[3]      vertex positions (x, y, z) — always present
 +       vertex_count*12 f32[3]      vertex normals (nx, ny, nz) — only if 0x02
 +       vertex_count*8  f32[2]      texture coordinates (u, v) — only if 0x01
 +       index_count*4   u32         triangle indices (groups of 3) — always present
-+       variable        —           skin-weight-index block — only if 0x10 (see below)
-+       variable        —           skin-weight block — only if 0x20 (see below)
-+       variable        —           extra vertex-data block — only if 0x04 (see below)
-+       variable        —           opaque tag block — only if 0x08 (see below)
++       variable        —           round-edge data — only if 0x10
++       variable        —           average normals — only if 0x20
++       variable        —           weights — only if 0x04
++       variable        —           connectivity-dependent faces — only if 0x08
 ```
 
-**Skin-weight-index block (0x10):**
+The block names are the ones the client's `BrickGeometry` struct uses (Ghidra, `legouniverse.exe` 1.10.64, `LEGO::BrickGeometry::ParseGeometryArrays` at `0x00982cf0`).
+
+| options | files (distinct, client history) |
+|---|---|
+| 0x0A | 26,972 |
+| 0x0B | 1,150 |
+| 0x0E | 43 |
+| 0x3A | 9 |
+| 0x0F | 9 |
+| 0x3B | 3 |
+
+**Round-edge data (0x10), `round_edge_data`:**
 ```
-u32       count
-count*u32 weight_group_indices
-index_count*u32 index_mapping   -- keyed by triangle-index position, not vertex index
+u32             count
+count*u32       data      -- float RGBA texels, count/4 of them
+index_count*u32 indices   -- one per triangle index
+```
+`RoundEdgeDataTextureCreator::CreatePackedRoundEdgeDataTexture` (`0x009ef240`) uploads `data` as a float texture; each triangle corner's value says where in it to read. It feeds the shader's rounded-edge look. The client reads 0x10 and 0x20 only when it wants packed data and skips them otherwise.
+
+**Average normals (0x20), `average_normals`:**
+```
+u32             count
+count*f32[3]    normals
+index_count*u32 indices   -- one per triangle index
 ```
 
-**Skin-weight block (0x20):**
+**Weights (0x04), `weights` + `weights_lookup`:**
 ```
-u32       count
-count*f32[3] weights (Vec3-valued, not simple indices)
-index_count*u32 index_mapping
+u32              size
+size bytes       weights stream
+vertex_count*u32 per-vertex byte offset into the stream
+```
+At each vertex's offset the stream holds `u32 n` and then `n` pairs of `(u32 bone, f32 weight)`. `LEGO::SkinGeometry` (`0x0094d010`) places the vertex at the sum over the pairs of `weight * (bone matrix applied to the vertex)`, and blends the normal the same way with the rotation only. `BrickGeometry::vertex_weights(v)` decodes one vertex's pairs. In the 1.4.49 hose `64230.g`, each vertex has 4 pairs.
+
+**Connectivity-dependent faces (0x08):**
+```
+u32         face count
+u32         stream size
+size bytes  stream
+```
+Faces shown or hidden by what is attached to the brick. The stream is kept as bytes; its record layout is not decoded yet.
+
+## Versions
+
+The client format is BG01, identified by its magic (bytes `31 30 47 42`, "10GB" as text).
+
+### Pre-BG01 (0.179.12 COP brick database)
+
+The 0.179.12 alpha ships a brick database in `COP/Assets/db.zip`, dated 2009. It holds `Primitives/*.g` and `.g0`–`.g4` files (1,038 distinct files) from before BG01. No LU executable reads them: that client's BrickDatabase loads only the `Primitives/*.xml` next to them (Ghidra: `LEGO_MMOG_alpha.exe`, BrickDatabase load at `0x010ba170`). The client has no `.g` path string.
+
+There is no magic. 1,036 files use a sectioned header:
+
+```
+Offset  Size  Type    Field
+0x00    24    u32[6]  (vertex_count, index_count) for each of 3 sections; section 1 is 0/0 in every file
+0x18    4     u32     options: 0x02 normals, 0x01 UVs (the BG01 meanings); only 2 and 3 occur
+0x1C    ...           positions, normals and UVs (if 0x01) of all sections' vertices, one array each
++       ...           u32 indices of all sections, one array
 ```
 
-**Extra vertex-data block (0x04):**
-```
-u32       size
-size bytes extra_data (opaque)
-vertex_count*u32 remap
-```
+The vertex arrays hold every section's vertices in order, and so does the index array. The indices refer to that shared vertex array. A section's indices are not limited to its own vertices: in 64 files the first section's indices reach into the third section's vertices. No reader exists that would say what the sections mean, so the reader keeps the counts (`section_counts`) and the writer writes them back. The writer refuses counts that do not add up to the mesh.
 
-**Opaque tag block (0x08):**
-```
-u32       tag
-u32       size
-size bytes payload (opaque)
-```
+The two knob templates, `StandardKnob.g` and `TechnicKnob.g`, use a 3-word header (`vertex_count`, `index_count`, `options`) followed by the same arrays.
 
-## Version
-
-No versioning — single format, identified by magic `0x42473031`.
+The reader picks a pre-BG01 layout only when the header's counts account for every byte of the file. Otherwise it throws.
 
 ## Key Details
 
@@ -73,20 +105,18 @@ No versioning — single format, identified by magic `0x42473031`.
 - Option bits are independent, not combined — `0x02` (normals) is set in effectively
   every real file; `0x01` (UVs) is set in only a small minority, contrary to older
   documentation which conflated the two under a single `(options & 3) == 3` check
-- Verified via Ghidra RE of `legouniverse.exe` (`LEGO::BrickGeometry::vfunc3` at
-  `0x00982cf0`, and its symmetric writer/allocator siblings) plus byte-exact
-  verification against all 5934 real `.g`/`.g1`/`.g2` files under `res/brickprimitives/`
-- The 0x10/0x20 skin-weight blocks' `index_mapping` arrays are sized to `index_count`
-  (one entry per triangle index), not `vertex_count` — there is no direct per-vertex
-  bone-index array in the on-disk format. The exact runtime consumption semantics
-  (how `weight_group_indices`/`weights` map to bone transforms) could not be confirmed
-  against a Ghidra-reachable consumer function; `brick_assembly.cpp` implements a
-  best-supported reading of the 0x10 block only (single bone per vertex via the
-  triangle-index-keyed mapping) and does not apply the 0x20 block's Vec3 weights
+- Verified via Ghidra RE of `legouniverse.exe` 1.10.64 (`ParseGeometryArrays` at
+  `0x00982cf0`, `SkinGeometry` at `0x0094d010`, `CreatePackedRoundEdgeDataTexture` at
+  `0x009ef240`)
+- `brick_assembly.cpp` blends flexible parts' vertices from the 0x04 weights over the
+  LXFML bone transforms. Earlier versions treated the 0x10 round-edge data as bone
+  indices, which was wrong
 - Positions are in local brick space — assembly applies LXFML transforms
 - LOD 0 = highest detail, LOD 2 = simplified
-- `brick_geometry_write()` round-trips byte-identically against every real file checked
-  (11784/11784 across two client trees)
+- `brick_geometry_write()` round-trips byte-identically every distinct `.g`/`.g0`–`.g6` file in
+  the client history corpus: 28,186 BG01 and 1,038 pre-BG01
+- The reader throws on BG01 option bits above 0x20 and on bytes left after the last block.
+  The writer throws when a per-index or per-vertex array has the wrong length
 
 ## References
 

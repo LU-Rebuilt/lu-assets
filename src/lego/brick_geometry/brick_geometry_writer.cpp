@@ -2,6 +2,7 @@
 #include "common/binary_writer/binary_writer.h"
 
 #include <cmath>
+#include <string>
 
 namespace lu::assets {
 
@@ -26,10 +27,34 @@ Vec3 normalized(const Vec3& v) {
 std::vector<uint8_t> brick_geometry_write(const BrickGeometry& geom) {
     BinaryWriter w;
 
-    w.write_u32(BRICK_GEOM_MAGIC);
-    w.write_u32(static_cast<uint32_t>(geom.vertices.size()));
-    w.write_u32(static_cast<uint32_t>(geom.indices.size()));
-    w.write_u32(geom.options);
+    const auto nv = static_cast<uint32_t>(geom.vertices.size());
+    const auto ni = static_cast<uint32_t>(geom.indices.size());
+    if (geom.format == BrickGeometryFormat::PRE_BG01) {
+        uint64_t v = 0, i = 0;
+        for (const auto& s : geom.section_counts) { v += s[0]; i += s[1]; }
+        if (v != nv || i != ni) {
+            throw BrickGeometryError("BrickGeometry: section counts add up to " + std::to_string(v) +
+                                     " vertices / " + std::to_string(i) + " indices, the mesh has " +
+                                     std::to_string(nv) + " / " + std::to_string(ni));
+        }
+        for (const auto& s : geom.section_counts) { w.write_u32(s[0]); w.write_u32(s[1]); }
+        w.write_u32(geom.options);
+    } else if (geom.format == BrickGeometryFormat::PRE_BG01_PLAIN) {
+        w.write_u32(nv);
+        w.write_u32(ni);
+        w.write_u32(geom.options);
+    } else {
+        w.write_u32(BRICK_GEOM_MAGIC);
+        w.write_u32(nv);
+        w.write_u32(ni);
+        w.write_u32(geom.options);
+    }
+    if (geom.format != BrickGeometryFormat::BG01 &&
+        (geom.has_weights || geom.has_connectivity_faces || geom.has_round_edge_data ||
+         geom.has_average_normals ||
+         (geom.options & ~3u))) {
+        throw BrickGeometryError("BrickGeometry: the pre-BG01 format has only positions, normals and UVs");
+    }
 
     for (const auto& v : geom.vertices) {
         w.write_f32(v.position.x);
@@ -53,40 +78,46 @@ std::vector<uint8_t> brick_geometry_write(const BrickGeometry& geom) {
         w.write_u32(idx);
     }
 
-    if (geom.has_skin_indices) {
-        w.write_u32(static_cast<uint32_t>(geom.skin_indices.weight_group_indices.size()));
-        for (uint32_t idx : geom.skin_indices.weight_group_indices) {
-            w.write_u32(idx);
+    const auto per_index = [&](const std::vector<uint32_t>& v, const char* block) {
+        if (v.size() != ni) {
+            throw BrickGeometryError(std::string("BrickGeometry: the ") + block + " block has " +
+                                     std::to_string(v.size()) + " per-index values for " +
+                                     std::to_string(ni) + " indices");
         }
-        for (uint32_t idx : geom.skin_indices.index_mapping) {
-            w.write_u32(idx);
-        }
+        for (uint32_t x : v) w.write_u32(x);
+    };
+
+    if (geom.has_round_edge_data) {
+        w.write_u32(static_cast<uint32_t>(geom.round_edge_data.data.size()));
+        for (uint32_t x : geom.round_edge_data.data) w.write_u32(x);
+        per_index(geom.round_edge_data.indices, "round-edge");
     }
 
-    if (geom.has_skin_weights) {
-        w.write_u32(static_cast<uint32_t>(geom.skin_weights.weights.size()));
-        for (const auto& v : geom.skin_weights.weights) {
-            w.write_f32(v.x);
-            w.write_f32(v.y);
-            w.write_f32(v.z);
+    if (geom.has_average_normals) {
+        w.write_u32(static_cast<uint32_t>(geom.average_normals.normals.size()));
+        for (const auto& n : geom.average_normals.normals) {
+            w.write_f32(n.x);
+            w.write_f32(n.y);
+            w.write_f32(n.z);
         }
-        for (uint32_t idx : geom.skin_weights.index_mapping) {
-            w.write_u32(idx);
-        }
+        per_index(geom.average_normals.indices, "average-normal");
     }
 
-    if (geom.has_extra) {
-        w.write_u32(static_cast<uint32_t>(geom.extra_data.size()));
-        w.write_bytes(geom.extra_data.data(), geom.extra_data.size());
-        for (uint32_t idx : geom.extra_remap) {
-            w.write_u32(idx);
+    if (geom.has_weights) {
+        if (geom.weights_lookup.size() != nv) {
+            throw BrickGeometryError("BrickGeometry: the weights block has " +
+                                     std::to_string(geom.weights_lookup.size()) +
+                                     " per-vertex offsets for " + std::to_string(nv) + " vertices");
         }
+        w.write_u32(static_cast<uint32_t>(geom.weights.size()));
+        w.write_bytes(geom.weights.data(), geom.weights.size());
+        for (uint32_t o : geom.weights_lookup) w.write_u32(o);
     }
 
-    if (geom.has_tag) {
-        w.write_u32(geom.tag);
-        w.write_u32(static_cast<uint32_t>(geom.tag_data.size()));
-        w.write_bytes(geom.tag_data.data(), geom.tag_data.size());
+    if (geom.has_connectivity_faces) {
+        w.write_u32(geom.connectivity_face_count);
+        w.write_u32(static_cast<uint32_t>(geom.connectivity_faces.size()));
+        w.write_bytes(geom.connectivity_faces.data(), geom.connectivity_faces.size());
     }
 
     return std::move(w.data());

@@ -57,58 +57,48 @@ void assemble_part(const LxfmlPart& part,
         }
         if (geom.vertices.empty()) break;
 
-        // Per-vertex bone selection for multi-bone parts, derived from the real on-disk
-        // skin-index block (options & 0x10) rather than the old (wrong) assumption of a
-        // simple per-vertex bone-index array. Ghidra RE (LEGO::BrickGeometry::vfunc3,
-        // legouniverse.exe 1.10.64) confirmed the block shape — weight_group_indices[]
-        // (one entry per weight group) + index_mapping[] (one entry per TRIANGLE INDEX,
-        // not per vertex) — but no consumer function could be found to confirm exactly
-        // how weight_group_indices maps to a bone/transform slot. Best-supported reading
-        // from the data shapes alone: for triangle-index position i, index_mapping[i]
-        // selects into weight_group_indices to give the bone index for vertex
-        // indices[i]. Builds a per-vertex bone-index table from that before the main
-        // vertex loop; falls back to the first bone when unavailable (no skin-index
-        // block, or a vertex never referenced by any triangle index).
-        //
-        // The 0x20 skin-weight block (Vec3-valued, likely multi-bone blend weights per
-        // the standard BlendWeights/BlendIndices shader pattern seen elsewhere in the
-        // client) is deliberately NOT applied here — blending math would be guesswork
-        // without a confirmed consumer, so parts using it currently render with only
-        // the single bone from the 0x10 block (or the first bone, if 0x10 is absent).
-        std::vector<int> vertex_bone(geom.vertices.size(), 0);
-        if (geom.has_skin_indices && part.bones.size() > 1 &&
-            geom.skin_indices.index_mapping.size() == geom.indices.size()) {
-            const auto& groups = geom.skin_indices.weight_group_indices;
-            for (size_t ii = 0; ii < geom.indices.size(); ++ii) {
-                uint32_t group = geom.skin_indices.index_mapping[ii];
-                if (group >= groups.size()) continue;
-                uint32_t vidx = geom.indices[ii];
-                if (vidx >= vertex_bone.size()) continue;
-                uint32_t bone = groups[group];
-                if (bone < part.bones.size()) {
-                    vertex_bone[vidx] = static_cast<int>(bone);
-                }
-            }
-        }
+        // Flexible parts carry per-vertex bone weights in the 0x04 block. The client
+        // (LEGO::SkinGeometry, legouniverse.exe 1.10.64 @ 0x0094d010) places each vertex
+        // at the sum over its entries of weight * (bone matrix applied to the vertex), and
+        // blends normals the same way with the rotation only. Here the bone matrix is the
+        // LXFML bone transform. The client also folds a second per-bone matrix into each
+        // bone's before blending, which this does not model; for rigid parts (one bone,
+        // or no weights) the result is the first bone's transform, as before.
+        const bool skinned = geom.has_weights && part.bones.size() > 1;
 
         uint32_t base_vertex = static_cast<uint32_t>(out.vertices.size() / 3);
 
         for (size_t vi = 0; vi < geom.vertices.size(); ++vi) {
-            float px = geom.vertices[vi].position.x;
-            float py = geom.vertices[vi].position.y;
-            float pz = geom.vertices[vi].position.z;
-            float nx = geom.vertices[vi].normal.x;
-            float ny = geom.vertices[vi].normal.y;
-            float nz = geom.vertices[vi].normal.z;
+            const auto& src = geom.vertices[vi];
+            float px = src.position.x, py = src.position.y, pz = src.position.z;
+            float nx = src.normal.x, ny = src.normal.y, nz = src.normal.z;
 
-            int bone_idx = vertex_bone[vi];
+            std::vector<BrickVertexWeight> weights;
+            if (skinned) {
+                try {
+                    weights = geom.vertex_weights(vi);
+                } catch (const BrickGeometryError&) {
+                    weights.clear();
+                }
+            }
 
-            // Apply pre-flex bone transform (for multi-bone parts, position
-            // each vertex according to its bone). Then apply the first bone
-            // as the global placement transform.
-            if (bone_idx != 0 && bone_idx < static_cast<int>(part.bones.size())) {
-                apply_transform(part.bones[bone_idx].transform, px, py, pz);
-                apply_rotation(part.bones[bone_idx].transform, nx, ny, nz);
+            float bx = 0, by = 0, bz = 0, bnx = 0, bny = 0, bnz = 0, total = 0;
+            for (const auto& w : weights) {
+                if (w.bone >= part.bones.size()) continue;
+                float x = src.position.x, y = src.position.y, z = src.position.z;
+                float ox = src.normal.x, oy = src.normal.y, oz = src.normal.z;
+                apply_transform(part.bones[w.bone].transform, x, y, z);
+                apply_rotation(part.bones[w.bone].transform, ox, oy, oz);
+                bx += w.weight * x; by += w.weight * y; bz += w.weight * z;
+                bnx += w.weight * ox; bny += w.weight * oy; bnz += w.weight * oz;
+                total += w.weight;
+            }
+
+            if (total > 0) {
+                px = bx; py = by; pz = bz;
+                float len = std::sqrt(bnx * bnx + bny * bny + bnz * bnz);
+                if (len > 1e-8f) { bnx /= len; bny /= len; bnz /= len; }
+                nx = bnx; ny = bny; nz = bnz;
             } else if (!part.bones.empty()) {
                 apply_transform(part.bones[0].transform, px, py, pz);
                 apply_rotation(part.bones[0].transform, nx, ny, nz);
