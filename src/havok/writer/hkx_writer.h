@@ -19,6 +19,9 @@ struct WriteOptions {
 
 class HkxWriter {
 public:
+    // In-memory packfile. Empty on failure, with details in GetError().
+    std::vector<uint8_t> Encode(const ParseResult& result, const WriteOptions& options = {});
+
     // Write a ParseResult back to an HKX binary packfile
     bool Write(const std::filesystem::path& outputPath,
                const ParseResult& result,

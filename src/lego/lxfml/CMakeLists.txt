@@ -3,3 +3,4 @@ target_sources(lu_assets PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/lxfml_writer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/lxfml_convert.cpp
 )
+target_sources(lu_assets PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lxf_archive.cpp)
