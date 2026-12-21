@@ -195,3 +195,37 @@ TEST(KFM, NewFileWritesLuHeader) {
     auto bytes = kfm_write(kfm);
     EXPECT_EQ(kfm_parse(bytes).header_line, ";Gamebryo KFM File Version 2.2.0.0b\n");
 }
+
+// Every edited field must come out in the written file (kfm_write builds the file
+// from the struct; nothing is copied from the source bytes).
+TEST(KFM, EditsReachTheOutput) {
+    auto data = build_kfm(".\\models\\minifig\\body.nif");
+    auto kfm = kfm_parse(data);
+    kfm.model_root = "Root2";
+    kfm.default_non_sync_transition_duration = 0.75f;
+    kfm.sequences[0].id = 200;
+    kfm.sequences[0].kf_filename = ".\\anims\\run.kf";
+    // Blend -> DefaultNonSync drops the extended payload from the file.
+    kfm.sequences[0].transitions[0].stored_type = 5;
+    // DefaultSync -> Chain adds one.
+    auto& t = kfm.sequences[0].transitions[1];
+    t.stored_type = 3;
+    t.duration = 1.5f;
+    t.chain_sequences.push_back({104, 0.4f});
+    kfm.sequence_groups[0].sequence_infos[0].weight = 0.5f;
+
+    auto out = kfm_write(kfm);
+    EXPECT_NE(out, data);
+    auto again = kfm_parse(out);
+    EXPECT_EQ(again.model_root, "Root2");
+    EXPECT_FLOAT_EQ(again.default_non_sync_transition_duration, 0.75f);
+    EXPECT_EQ(again.sequences[0].id, 200u);
+    EXPECT_EQ(again.sequences[0].kf_filename, ".\\anims\\run.kf");
+    EXPECT_EQ(again.sequences[0].transitions[0].stored_type, 5u);
+    EXPECT_TRUE(again.sequences[0].transitions[0].blend_pairs.empty());
+    ASSERT_EQ(again.sequences[0].transitions[1].chain_sequences.size(), 1u);
+    EXPECT_EQ(again.sequences[0].transitions[1].chain_sequences[0].sequence_id, 104u);
+    EXPECT_FLOAT_EQ(again.sequences[0].transitions[1].duration, 1.5f);
+    EXPECT_FLOAT_EQ(again.sequence_groups[0].sequence_infos[0].weight, 0.5f);
+    EXPECT_EQ(kfm_write(again), out);
+}

@@ -62,12 +62,11 @@ sync transition, and 5 the file's default non-sync transition.
 
 ## Corpus results
 
-`tests/gamebryo/kfm_corpus_check` runs over all 950 distinct .kfm blobs in LU's client
-history:
-
-- 949 parse and write back byte-identical, with 36,807 sequences, 17,084,210
-  transitions and 3 sequence groups;
-- one is rejected: lup_ld_toytractor.kfm is a CHNK chunk file, not a KFM.
+`tests/gamebryo/kfm_corpus_check` runs over all 949 distinct .kfm files in LU's client
+history: all 949 parse and write back byte-identical, with 36,807 sequences, 17,084,210
+transitions and 3 sequence groups. (An earlier copy of the history database also held
+lup_ld_toytractor.kfm, a CHNK chunk file and not a KFM, which kfm_parse rejects; the
+current database no longer has it.)
 
 Transition types in use:
 
