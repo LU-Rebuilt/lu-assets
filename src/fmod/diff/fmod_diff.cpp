@@ -65,6 +65,12 @@ struct Builder {
         n.fields.push_back({name, text(v), false});
         return *this;
     }
+    // A reference: shown by name, compared by ID, as a .fev's segments and themes are named
+    // after their files and cues.
+    Builder& ref(const char* name, const std::string& v, const std::string& ids) {
+        n.fields.push_back({name, v, false, false, ids.empty() ? "none" : ids});
+        return *this;
+    }
     Builder& add(FmodNode child) {
         n.children.push_back(std::move(child));
         return *this;
@@ -266,10 +272,15 @@ void music(FmodNode& root, const FevFile& fev) {
         return it == names.end() ? std::to_string(id) : it->second;
     };
     auto theme_name = [&](uint32_t id) { return with_id(name_of(themes, id), id); };
-    auto condition = [&](const std::vector<FdpMusicCondition>& list) {
+    auto condition = [&](const std::vector<FdpMusicCondition>& list, std::string* ids) {
         std::string s;
         for (const auto& c : list) {
             if (!s.empty()) s += " and ";
+            if (ids)
+                for (uint32_t v : {uint32_t(c.is_parameter), uint32_t(c.cprm.negated), uint32_t(c.cprm.condition_type),
+                                   c.cprm.param_id, c.cprm.value_1, c.cprm.value_2,
+                                   uint32_t(c.cms.condition_type), c.cms.theme_id, c.cms.cue_id})
+                    *ids += " " + text(v);
             if (c.is_parameter) {
                 s += (c.cprm.negated ? "not " : "") + name_of(params, c.cprm.param_id) + " " +
                      choice(c.cprm.condition_type, {"=", ">", ">=", "<", "<=", "between", "between (inclusive)"}) +
@@ -295,21 +306,25 @@ void music(FmodNode& root, const FevFile& fev) {
          .f("transition", choice(h.default_transition, {"never", "queued", "crossfade"}))
          .f("sync", choice(h.quantization, {"free", "on bar", "on beat"}))
          .f("timeout", h.transition_timeout).f("crossfade (ms)", h.crossfade_duration);
-        std::string starts, ends;
+        std::string starts, ends, start_ids, end_ids;
         for (size_t i = 0; i < h.start_sequence_ids.size(); ++i) {
             starts += (i ? "; " : "") + name_of(segments, h.start_sequence_ids[i]);
+            start_ids += "; " + text(h.start_sequence_ids[i]);
             if (i < t.start_conditions.size() && !t.start_conditions[i].empty())
-                starts += " if " + condition(t.start_conditions[i]);
+                starts += " if " + condition(t.start_conditions[i], &start_ids);
         }
-        for (uint32_t id : h.end_sequence_ids) ends += (ends.empty() ? "" : "; ") + name_of(segments, id);
-        b.add(q.f("start segments", starts).f("end segments", ends).n);
+        for (uint32_t id : h.end_sequence_ids) {
+            ends += (ends.empty() ? "" : "; ") + name_of(segments, id);
+            end_ids += " " + text(id);
+        }
+        b.add(q.ref("start segments", starts, start_ids).ref("end segments", ends, end_ids).n);
     }
     for (const auto& s : m.segments) {
         const auto& h = s.sgmd;
         Builder q("segment", segments[h.segment_id], text(h.segment_id));
         q.f("length (seconds)", h.length_seconds).f("tempo (BPM)", h.beats_per_minute)
          .f("time signature", text(h.time_signature_beats) + "/" + text(h.time_signature_beat_value))
-         .f("theme", theme_name(h.theme_id)).f("timeline", h.timeline_id).f("step sequence", h.step_sequence)
+         .ref("theme", theme_name(h.theme_id), text(h.theme_id)).f("timeline", h.timeline_id).f("step sequence", h.step_sequence)
          .f("play mode", choice(s.play_mode, {"sequential", "random", "random, no repeat", "shuffled"}));
         for (size_t i = 0; i < s.samples.size(); ++i) {
             Builder w("file", i < s.files.size() ? s.files[i] : "file " + std::to_string(i + 1));
@@ -325,8 +340,11 @@ void music(FmodNode& root, const FevFile& fev) {
         const uint32_t id = l.lnkd.link_id;
         Builder q("link", name_of(segments, from[id]) + " -> " + name_of(segments, l.lnkd.end_segment_id) +
                               ", link " + text(id), text(id));
-        q.f("from", name_of(segments, from[id])).f("to", name_of(segments, l.lnkd.end_segment_id))
-         .f("order", rank[id]).f("condition", condition(l.condition))
+        std::string condition_ids;
+        const std::string shown = condition(l.condition, &condition_ids);
+        q.ref("from", name_of(segments, from[id]), text(from[id]))
+         .ref("to", name_of(segments, l.lnkd.end_segment_id), text(l.lnkd.end_segment_id))
+         .f("order", rank[id]).ref("condition", shown, condition_ids)
          .f("own transition", l.lnkd.has_transition_behavior)
          .f("on beat", (l.lnkd.transition_flags & FEV_MUSIC_TRANSITION_ON_BEAT) != 0)
          .f("on bar", (l.lnkd.transition_flags & FEV_MUSIC_TRANSITION_ON_BAR) != 0)
@@ -337,7 +355,7 @@ void music(FmodNode& root, const FevFile& fev) {
     for (const auto& s : m.scenes) {
         Builder q("scene", text(s.scene_id));
         for (const auto& c : s.cue_instances)
-            q.add(Builder("cue", name_of(cues, c.cue_id), text(c.cue_id)).f("plays theme", theme_name(c.condition_id)).n);
+            q.add(Builder("cue", name_of(cues, c.cue_id), text(c.cue_id)).ref("plays theme", theme_name(c.condition_id), text(c.condition_id)).n);
         b.add(q.n);
     }
     root.children.push_back(std::move(b.n));
