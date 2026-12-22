@@ -10,6 +10,8 @@ add_executable(test_netdevil
     test_lutriggers.cpp
     test_aud.cpp
     test_ndaudio.cpp
+    test_seq.cpp
+    test_evc.cpp
     test_zal.cpp
     test_ast.cpp
     test_scm.cpp

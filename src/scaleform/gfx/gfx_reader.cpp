@@ -53,7 +53,7 @@ struct BitReader {
 // ---------------------------------------------------------------------------
 
 static std::vector<uint8_t> inflate_stream(const uint8_t* src, size_t src_len,
-                                           size_t hint_size) {
+                                           size_t hint_size, size_t& used) {
     std::vector<uint8_t> out;
     out.reserve(hint_size > 0 ? hint_size : 65536);
 
@@ -77,6 +77,7 @@ static std::vector<uint8_t> inflate_stream(const uint8_t* src, size_t src_len,
         size_t have = sizeof(buf) - strm.avail_out;
         out.insert(out.end(), buf, buf + have);
     } while (ret != Z_STREAM_END && strm.avail_in > 0);
+    used = src_len - strm.avail_in;
 
     inflateEnd(&strm);
     return out;
@@ -87,7 +88,7 @@ static std::vector<uint8_t> inflate_stream(const uint8_t* src, size_t src_len,
 // ---------------------------------------------------------------------------
 
 static std::vector<GfxTag> parse_tags(const uint8_t* swf, size_t swf_size,
-                                      size_t tags_start) {
+                                      size_t tags_start, size_t& tags_end) {
     std::vector<GfxTag> tags;
     size_t pos = tags_start;
 
@@ -113,6 +114,7 @@ static std::vector<GfxTag> parse_tags(const uint8_t* swf, size_t swf_size,
 
         GfxTag t;
         t.type = tag_type;
+        t.long_form = (record_hdr & 0x3F) == 0x3F && tag_len < 0x3F;
         t.data.assign(swf + pos, swf + pos + tag_len);
         tags.push_back(std::move(t));
 
@@ -121,6 +123,7 @@ static std::vector<GfxTag> parse_tags(const uint8_t* swf, size_t swf_size,
         if (tag_type == 0) break; // End tag
     }
 
+    tags_end = pos;
     return tags;
 }
 
@@ -145,6 +148,7 @@ GfxFile gfx_parse(std::span<const uint8_t> data) {
         throw GfxError(std::string("GFX: invalid magic '") +
                        char(m0) + char(m1) + char(m2) + "'");
 
+    gfx.is_scaleform  = is_gfx;
     gfx.is_compressed = (m0 == 'C');
     gfx.swf_version   = raw[3];
     std::memcpy(&gfx.file_length_field, raw + 4, 4);
@@ -160,7 +164,12 @@ GfxFile gfx_parse(std::span<const uint8_t> data) {
         gfx.swf_data[0] = (m1 == 'F') ? 'G' : 'F';
 
         size_t hint = gfx.file_length_field > 8 ? gfx.file_length_field - 8 : 0;
-        auto payload = inflate_stream(raw + 8, data.size() - 8, hint);
+        size_t used = 0;
+        auto payload = inflate_stream(raw + 8, data.size() - 8, hint, used);
+        gfx.after_stream.assign(data.begin() + 8 + used, data.end());
+        // The top two bits of the second zlib header byte name the level range used.
+        static const int levels[] = {1, 5, 6, 9};
+        if (data.size() > 9) gfx.compression_level = levels[raw[9] >> 6];
         gfx.swf_data.insert(gfx.swf_data.end(), payload.begin(), payload.end());
     }
 
@@ -174,6 +183,7 @@ GfxFile gfx_parse(std::span<const uint8_t> data) {
     // Bit-aligned: [5-bit Nbits][4 × Nbits signed twip values]
     BitReader br(swf, swf_size, 8);
     int nbits = static_cast<int>(br.read_ubits(5));
+    gfx.rect_bits = static_cast<uint8_t>(nbits);
     gfx.frame_size.x_min = br.read_sbits(nbits);
     gfx.frame_size.x_max = br.read_sbits(nbits);
     gfx.frame_size.y_min = br.read_sbits(nbits);
@@ -187,7 +197,9 @@ GfxFile gfx_parse(std::span<const uint8_t> data) {
     std::memcpy(&gfx.frame_count, swf + after_rect + 2, 2);
 
     // --- Tags ---
-    gfx.tags = parse_tags(swf, swf_size, after_rect + 4);
+    size_t tags_end = 0;
+    gfx.tags = parse_tags(swf, swf_size, after_rect + 4, tags_end);
+    gfx.trailing.assign(swf + tags_end, swf + swf_size);
 
     return gfx;
 }

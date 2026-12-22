@@ -10,8 +10,8 @@ An AST file is a plain-text list of extra things a zone needs: files (`A:` lines
 object templates (`L:` lines, LOTs). The `A:` paths of a zone's `.ast` appear in that
 zone's [`.zal`](../zal/README.md), lower-cased and without the leading `res\`, and the
 1.7.45 file name `additional_files_for_zal.ast` says the same: these lists feed the
-zone asset lists. How the 1.10.64 client itself uses `.ast` files (if at all) has not
-been checked in the client yet.
+zone asset lists. The 1.10.64 client does not read `.ast` files: its exe has no ".ast"
+string.
 
 ## Text Layout
 

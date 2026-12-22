@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "lego/brick_geometry/brick_geometry_reader.h"
 #include "lego/brick_geometry/brick_geometry_writer.h"
+#include "lego/brick_geometry/brick_connectivity.h"
 
 #include <cstring>
 #include <vector>
@@ -381,4 +382,50 @@ TEST(BrickGeometryFromMesh, WriteThenParseRoundTrips) {
     }
     // Second write must be byte-identical to the first (deterministic serialization).
     EXPECT_EQ(brick_geometry_write(reparsed), data);
+}
+
+// ---- Connectivity-dependent faces (0x08) ----
+
+TEST(BrickConnectivity, EncodeThenDecode) {
+    for (uint32_t options : {0x02u, 0x03u}) {
+        BrickGeometry g;
+        g.options = options;
+        g.has_normals = true;
+        g.has_uvs = options & 1;
+        BrickFacePart main;
+        main.vertex_count = 3;
+        main.index_count = 3;
+        BrickFacePart under;
+        under.kind = BrickPartKind::Underside;
+        under.first_vertex = 3;
+        under.groups = {{{1, {{8, 1, 0, 1}}}, {1, {{6, 1, 0, 1}, {4, 2, 0, 1}}}}, {}};
+        under.has_replacement = true;
+        under.replacement.vertices.resize(3);
+        under.replacement.vertices[1].position.x = 1.5f;
+        if (g.has_uvs) under.replacement.vertices[2].v = 0.25f;
+        under.replacement.indices = {0, 1, 2};
+        under.replacement.tail = {0, 0, 0, 0, 0, 0};
+        brick_set_connectivity_faces(g, {main, under});
+        EXPECT_EQ(g.connectivity_face_count, 2u);
+        EXPECT_EQ(g.options, options | 0x08);
+        auto parts = brick_connectivity_faces(g);
+        ASSERT_EQ(parts.size(), 2u);
+        EXPECT_EQ(parts[0].kind, BrickPartKind::Main);
+        EXPECT_FALSE(parts[0].has_replacement);
+        ASSERT_EQ(parts[1].groups.size(), 2u);
+        ASSERT_EQ(parts[1].groups[0].size(), 2u);
+        EXPECT_EQ(parts[1].groups[0][1].points[1].point, 4u);
+        EXPECT_EQ(parts[1].replacement.vertices[1].position.x, 1.5f);
+        EXPECT_EQ(parts[1].replacement.vertices[2].v, g.has_uvs ? 0.25f : 0.0f);
+        EXPECT_EQ(parts[1].replacement.tail.size(), 6u);
+        auto bytes = g.connectivity_faces;
+        brick_set_connectivity_faces(g, parts);
+        EXPECT_EQ(g.connectivity_faces, bytes);
+
+        g.connectivity_faces.pop_back();
+        EXPECT_THROW(brick_connectivity_faces(g), BrickGeometryError);
+        g.connectivity_faces = bytes;
+        g.connectivity_face_count = 3;
+        EXPECT_THROW(brick_connectivity_faces(g), BrickGeometryError);
+    }
 }

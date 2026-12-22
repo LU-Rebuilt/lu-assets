@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "scaleform/gfx/gfx_reader.h"
+#include "scaleform/gfx/gfx_writer.h"
 
 #include <cstring>
 #include <vector>
@@ -202,4 +203,52 @@ TEST(Gfx, FrameCountPreserved) {
     auto f = gfx_parse(gfx);
     EXPECT_EQ(f.frame_count, 5u);
     EXPECT_EQ(f.frame_rate, 12 * 256u);
+}
+
+// ---------------------------------------------------------------------------
+// Writer
+// ---------------------------------------------------------------------------
+
+TEST(Gfx, WriteRoundTripsWithTrailingBytesAndLongForm) {
+    auto gfx = make_gfx(8, 30*256, 1, {{9, {1, 2, 3}}, {39, std::vector<uint8_t>(100, 7)}});
+    gfx.insert(gfx.end(), {0xAA, 0xBB, 0xCC});  // leftovers after the End tag
+    auto f = gfx_parse(gfx);
+    EXPECT_EQ(f.trailing.size(), 3u);
+    EXPECT_EQ(gfx_write(f), gfx);
+
+    f.tags[0].long_form = true;
+    auto bytes = gfx_write(f);
+    EXPECT_EQ(bytes.size(), gfx.size() + 4);
+    auto back = gfx_parse(bytes);
+    EXPECT_TRUE(back.tags[0].long_form);
+    EXPECT_EQ(back.file_length_field, bytes.size() - 3);
+    EXPECT_EQ(gfx_write(back), bytes);
+}
+
+TEST(Gfx, WriteCompressedRoundTrips) {
+    auto f = gfx_parse(make_gfx(8, 30*256, 1, {{12, std::vector<uint8_t>(5000, 3)}}));
+    f.is_compressed = true;
+    for (int level : {6, 9}) {
+        f.compression_level = level;
+        auto bytes = gfx_write(f);
+        EXPECT_EQ(bytes[0], 'C');
+        EXPECT_LT(bytes.size(), 1000u);
+        auto back = gfx_parse(bytes);
+        EXPECT_EQ(back.compression_level, level);
+        EXPECT_EQ(back.tags[0].data.size(), 5000u);
+        EXPECT_EQ(gfx_write(back), bytes);
+    }
+}
+
+TEST(Gfx, WriteKeepsMagicAndGrowsFrameSize) {
+    auto gfx = make_gfx(10, 30*256, 1);
+    gfx[0] = 'F'; gfx[1] = 'W'; gfx[2] = 'S';
+    auto f = gfx_parse(gfx);
+    EXPECT_EQ(gfx_write(f), gfx);
+    f.frame_size.x_max = 20480;
+    f.frame_size.y_min = -5000;
+    auto back = gfx_parse(gfx_write(f));
+    EXPECT_FALSE(back.is_scaleform);
+    EXPECT_EQ(back.frame_size.x_max, 20480);
+    EXPECT_EQ(back.frame_size.y_min, -5000);
 }

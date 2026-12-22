@@ -17,8 +17,8 @@ namespace lu::assets {
 //   [0] u8[3]  magic    — "GFX" (uncompressed) or "CFX" (zlib-compressed)
 //                         Also accept standard SWF: "FWS" / "CWS"
 //   [3] u8     version  — SWF version (10 for LU client files)
-//   [4] u32    file_len — uncompressed file length (LE). NOTE: may not match
-//                         actual decompressed size; approximate in some SWF files.
+//   [4] u32    file_len — uncompressed length (LE) up to and including the End tag; the
+//                         leftover bytes many files have after it are not counted.
 //
 //   If CFX/CWS: bytes [8..] are a zlib-compressed stream.
 //
@@ -70,6 +70,8 @@ struct GfxError : std::runtime_error {
 struct GfxTag {
     uint16_t type = 0;            // SWF tag type (0 = End, see above)
     std::vector<uint8_t> data;    // Raw tag payload bytes
+    bool long_form = false;       // Length stored as a u32 although it is under 63 bytes;
+                                  // payloads of 63 bytes and more always use the u32
 };
 
 // Parsed SWF frame bounding box (in TWIPS; 1 TWIP = 1/20 px).
@@ -82,19 +84,32 @@ struct GfxRect {
 
 struct GfxFile {
     // Header
+    bool     is_scaleform        = true;  // "GFX"/"CFX"; false: Flash's own "FWS"/"CWS"
     bool     is_compressed       = false;
+    int      compression_level   = 9;     // zlib level the stream's header names (9 or 6 in
+                                          // the client's files); used by gfx_write
     uint8_t  swf_version         = 0;
-    uint32_t file_length_field   = 0;  // raw value from header (may be approximate)
+    uint32_t file_length_field   = 0;     // as read: 8 + the size of the body up to and
+                                          // including the End tag. gfx_write computes it.
 
     // SWF body
     GfxRect  frame_size;
+    uint8_t  rect_bits   = 0;  // bits per frame_size value; gfx_write uses more if needed
     uint16_t frame_rate  = 0;  // 8.8 fixed-point; fps = frame_rate / 256
     uint16_t frame_count = 0;
 
     // All tag records including the terminal End tag
     std::vector<GfxTag> tags;
 
-    // Full decompressed SWF bytes (no gaps)
+    // Bytes after the End tag, inside the compressed stream. Leftovers of the exporter's
+    // buffer in nearly every client file; no player reads past the End tag.
+    std::vector<uint8_t> trailing;
+
+    // Bytes after the end of the zlib stream (none in any client file).
+    std::vector<uint8_t> after_stream;
+
+    // Full decompressed SWF bytes as read, for looking things up by offset. gfx_write does
+    // not use it: edit the fields and tags above.
     std::vector<uint8_t> swf_data;
 };
 } // namespace lu::assets

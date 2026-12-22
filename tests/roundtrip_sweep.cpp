@@ -12,7 +12,7 @@
 // every distinct file of the client history database through it.
 //
 // Formats: .nif/.kf/.etk (shared NIF container), .kfm, .settings, .luz, .lvl, .ast, .zal,
-// .scm, .aud, NDAudio*.dat (or ".ndaudio" in --list), .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
+// .scm, .aud, .evc, .seq, .fcb, .gfx, NDAudio*.dat (or ".ndaudio" in --list), .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
 // (brick geometry), .hkx (binary packfile AND tagged binary — XML HKX is skipped, not
 // round-tripped: zero real client files use it), .fsb (FMOD sound bank, full
 // decrypt+parse+write+encrypt path), .fev (FMOD event project, FEV1 and RIFF variants), and
@@ -46,6 +46,15 @@
 #include "netdevil/zone/aud/aud_writer.h"
 #include "netdevil/audio/ndaudio/ndaudio_reader.h"
 #include "netdevil/audio/ndaudio/ndaudio_writer.h"
+#include "netdevil/audio/seq/seq_reader.h"
+#include "netdevil/audio/seq/seq_writer.h"
+#include "netdevil/zone/evc/evc_reader.h"
+#include "netdevil/zone/evc/evc_writer.h"
+#include "forkparticle/fcb/fcb_reader.h"
+#include "forkparticle/fcb/fcb_writer.h"
+#include "lego/brick_geometry/brick_connectivity.h"
+#include "scaleform/gfx/gfx_reader.h"
+#include "scaleform/gfx/gfx_writer.h"
 #include "netdevil/zone/lutriggers/lutriggers_reader.h"
 #include "netdevil/zone/lutriggers/lutriggers_writer.h"
 #include "netdevil/macros/scm/scm_reader.h"
@@ -653,6 +662,18 @@ int main(int argc, char* argv[]) {
             return lu::assets::ndmetaevents_write(lu::assets::ndmetaevents_parse(d));
         }
     };
+    const RoundTripFunc seq_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::seq_write(lu::assets::seq_parse(d));
+    };
+    const RoundTripFunc evc_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::evc_write(lu::assets::evc_parse(d));
+    };
+    const RoundTripFunc fcb_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::fcb_write(lu::assets::fcb_parse(d));
+    };
+    const RoundTripFunc gfx_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::gfx_write(lu::assets::gfx_parse(d));
+    };
     const RoundTripFunc lutriggers_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::lutriggers_write(lu::assets::lutriggers_parse(d));
     };
@@ -677,7 +698,12 @@ int main(int argc, char* argv[]) {
         return std::vector<uint8_t>(out.begin(), out.end());
     };
     const RoundTripFunc brick_geom_rt = [](const std::vector<uint8_t>& d) {
-        return lu::assets::brick_geometry_write(lu::assets::brick_geometry_parse(d));
+        auto g = lu::assets::brick_geometry_parse(d);
+        // The connectivity faces are kept as bytes; decoding and encoding them must give
+        // the same bytes too.
+        if (g.has_connectivity_faces)
+            lu::assets::brick_set_connectivity_faces(g, lu::assets::brick_connectivity_faces(g));
+        return lu::assets::brick_geometry_write(g);
     };
     const RoundTripFunc fev_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::fev_write(lu::assets::fev_parse(d));
@@ -700,6 +726,10 @@ int main(int argc, char* argv[]) {
         {".zal", {&zal_rt, {}}},
         {".scm", {&scm_rt, {}}},
         {".aud", {&aud_rt, {}}},
+        {".evc", {&evc_rt, {}}},
+        {".seq", {&seq_rt, {}}},
+        {".fcb", {&fcb_rt, {}}},
+        {".gfx", {&gfx_rt, {}}},
         // NDAudio tables; ".dat" files are only checked when named NDAudio*.dat
         // (see dispatch), ".ndaudio" is for --list callers that know the format.
         {".ndaudio", {&ndaudio_rt, {}}},
@@ -744,7 +774,7 @@ int main(int argc, char* argv[]) {
             check_xml_dom(path, stats[".xml"]);
             return true;
         }
-        if (ext == ".lxfml" || ext == ".lutriggers" || ext == ".aud")
+        if (ext == ".lxfml" || ext == ".lutriggers" || ext == ".aud" || ext == ".evc")
             check_xml_dom(path, stats[ext + "(xml)"]);
         if (ext == ".lxfml") {
             check_lxfml(path, stats[".lxfml"]);

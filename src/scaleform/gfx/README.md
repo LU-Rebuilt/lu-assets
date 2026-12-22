@@ -17,7 +17,7 @@ Offset  Size  Type      Field
 0x00    3     u8[3]     magic — "GFX" (uncompressed) or "CFX" (zlib-compressed)
                         Also accepts "FWS" / "CWS" (standard SWF)
 0x03    1     u8        version — SWF version (10 for LU client files)
-0x04    4     u32       file_length — uncompressed file length (LE, approximate)
+0x04    4     u32       file_length — 8 + body size up to and including the End tag
 ```
 
 If magic is "CFX" or "CWS": bytes 8 onward are a zlib-compressed stream.
@@ -76,7 +76,20 @@ GFX files contain a SWF version byte at offset 0x03. All LU client GFX files use
 - RECT frame_size uses variable-length bit packing (5-bit count + 4 signed fields)
 - Tags with short_len == 63 use a following u32 for the actual length
 - Scaleform extension tags (type >= 1000) are proprietary; payloads stored as raw bytes
-- file_length field may not exactly match actual decompressed size
+- file_length does not count bytes after the End tag. 2,917 of the 2,969 distinct files have
+  some (up to about 4 KB): leftovers of the exporter's buffer, which no player reads
+- The tag length may be stored as a u32 even when it is short; `GfxTag::long_form` keeps that
+
+## Writing
+
+`gfx_write` builds the file from the header fields, the tags and the trailing bytes, and
+computes `file_length`. Tag payloads are bytes, so changing what is inside a tag means
+encoding that tag yourself. Compressed files use the zlib level named in the stream's
+header; the client files use 9 (2,918) and 6 (50).
+
+## Round trip
+
+All 2,969 distinct `.gfx` files round-trip byte for byte, compression included.
 
 ## References
 

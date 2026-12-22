@@ -7,6 +7,7 @@ Reverse-engineered from legouniverse.exe, the ForkParticle MediaFX editor (media
 | Directory | Format | Description |
 |-----------|--------|-------------|
 | [psb/](psb/) | PSB (.psb) | Binary emitter definitions — colors, scale, rotation, velocity, emission, textures, animation |
+| [fcb/](fcb/) | FCB (.fcb) | Point forces exported from the particle editor; not read by the client |
 | [effect/](effect/) | Effect (.txt) | Plain-text effect definitions referencing one or more PSB emitters with transforms and flags |
 
 ## RE Sources

@@ -119,8 +119,11 @@ Over the 514 distinct readable `.luz` files:
 - No file has a boundary line: the boundary count is 0 everywhere, so the 40-byte
   boundary layout above comes from the client code only, never from data
 - Scene types (layer): 0 for 2,524 scenes, 1 for 530 (all named `Audio`/`Sound`), 2 for
-  61 (Nexus Tower's `FXs` scenes, `*_fxs.lvl`). What the client does with each value
-  has not been checked in the client.
+  61 (Nexus Tower's `FXs` scenes, `*_fxs.lvl`). The client keeps scenes in a map from
+  scene id to layer to scene (`ReadScenes`, `0x01043400`), so the layer tells apart scenes
+  that share an id. The scene loader (`0x0105d4d1`) treats every layer the same way: it
+  looks for a `.lutriggers` and an `.aud` named like the scene's `.lvl`. We found no code
+  that gives layer 1 or 2 a meaning of its own, but did not follow every use.
 - The three skipped bytes per scene look like an RGB colour (255,255,255 in 2,499
   scenes, 189,189,189 in 379, 0,0,0 in 76, ...)
 - Version 33's skipped scene radius is +inf in all 9 files

@@ -8,8 +8,18 @@
 A ZAL file is a plain-text list of every file a zone uses: one path per line. Paths are
 relative to the client's `res` folder (`forkp\...`, `animations\...`, `mesh\...`,
 `textures\...`, `audio\...`, `physics\...`, `maps\...`, `brickmodels\...`).
-Whether and when the 1.10.64 client itself reads these lists has not been checked in the
-client yet; they are shipped with every client in the history.
+They are shipped with every client in the history.
+
+## How the client uses it
+
+The 1.10.64 client reads the list when it downloads a zone's files. It turns the zone's path
+into the list's path (`0x01038620`) and fetches the list, then splits it at each CRLF
+(`0x01038740`). In each path it replaces `\vo\default\` with the folder of the current
+language, unless that is the default one.
+
+Without a list, it finds the files by parsing the zone itself. The log then says "ZONE ASSET
+LIST download failed! Attempting to download what we can the old, dynamic way." or "Failed to
+download zone asset list (...), trying manual parsing method...".
 
 ## Text Layout
 

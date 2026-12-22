@@ -293,7 +293,7 @@ LU maps `blend_mode` (0x10C) to one of five render batches (`sub_01092380`). `Pa
 | 5 | (not offered) | 0 | SRCALPHA / INVSRCALPHA | 1 |
 | 6 | (not offered) | 2 | SRCALPHA / ONE: additive, weighted by alpha | 6,176 |
 
-Any other value goes to batch 0. Batch 4 has the same NiAlphaProperty as batch 0. It differs only in two per-batch tables that ParticleSubmitBuffer fills in its constructor (0x43 instead of 0x42 at +0x18; +0x24 is 2 for batch 3 and 0x10 for the rest). The code that reads those tables has not been traced, so LU may draw "Subtractive" as plain alpha blending.
+Any other value goes to batch 0. Batch 4 has the same NiAlphaProperty as batch 0. It differs only in two per-batch tables that ParticleSubmitBuffer fills in its constructor (0x43 instead of 0x42 at +0x18; +0x24 is 2 for batch 3 and 0x10 for the rest). We looked for code that reads those tables and found none in the particle code, so LU most likely draws "Subtractive" as plain alpha blending. Only 3 files use it.
 
 ## Effect .txt files
 

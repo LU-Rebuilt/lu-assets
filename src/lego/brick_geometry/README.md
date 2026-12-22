@@ -71,7 +71,34 @@ u32         face count
 u32         stream size
 size bytes  stream
 ```
-Faces shown or hidden by what is attached to the brick. The stream is kept as bytes; its record layout is not decoded yet.
+The stream splits the mesh into parts, so that a part covered by a connected brick can be left out or drawn as a simpler mesh. `face count` is the number of parts. They follow each other without gaps and together cover all vertices and indices of the file. `brick_connectivity_faces` decodes them:
+```
+per part:
+  u32  size of the part record, this field included
+  u32  kind: 1 stud, 2 main body, 4 underside, 8 tube
+  u32  first vertex, u32 vertex count
+  u32  first index,  u32 index count
+  u32  offset of the replacement mesh from the record's start, 0 = none
+  u32  group count (0 to 2)
+  per group:
+    u32  size of the group, this field included
+    u32  connector count
+    per connector:
+      u32  size (12 + 16 * points)
+      u32  connector: index among the children of <Connectivity> in the brick's XML
+      u32  point count
+      per point: u32 point, u32 value (1 or 2), u32 0, u32 flag (0 or 1)
+  replacement mesh, if any:
+    u32  vertex count, u32 index count
+    f32x3 positions, f32x3 normals, f32x2 UVs (only if the file has UVs), one array each
+    u32  indices
+    then nothing, or two zero words per index
+```
+`point` is an index into the comma-separated values of the connector's `Custom2DField`.
+
+This comes from the files, not from the client's code. All 28,186 BG01 files decode to the last byte. In a full LOD 0 brick database, all 8,931 references name a `Custom2DField` and a point inside it. The kinds are named after what they point at: kind 1 always refers to a stud field (type 23), kind 8 always to an underside field (type 22) and nearly always with two groups. Most files' replacement meshes (20,042 of 20,257) belong to kind 4.
+
+Not known: what `value` and `flag` tell the client, and how it combines several groups. For studs they are always 2 and 0. For undersides the flag is always 1.
 
 ## Versions
 

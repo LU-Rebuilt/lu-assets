@@ -32,13 +32,20 @@ AUD files are single-element XML documents that define the audio environment for
 | groupName         | string | FMOD event group name                             |
 | programName       | string | FMOD program/project name                         |
 | musicParamValue   | f32    | Default value for the music parameter             |
-| boredomTime       | f32    | Boredom timer; every corpus file has -1 (use not checked in the client) |
+| boredomTime       | f32    | Boredom timer; every corpus file has -1 (see below) |
 
 ## How the client reads it
 
 `SceneLoader::LoadSceneAudio` (0x0102ee0e, legouniverse.exe) parses the file with TinyXML,
 takes the first `<SceneAudioAttributes>` element, and reads the six strings and then
 the two floats in the order of the table above.
+
+The client does not take the file's name from the zone. For each scene it loads, it swaps the
+extension of the scene's `.lvl` for `.aud` (`0x01080b20`), whatever the scene's layer is.
+
+`boredomTime` is stored at +0x94 of the scene's audio settings, after `musicParamValue` at
++0x90. We found no code that reads it from there. The `ActivateNDAudioMusicCue` game message
+has an `m_BoredomTime` of its own, but we have not shown that the two are connected.
 
 ## Reading and writing in lu-assets
 
@@ -56,9 +63,9 @@ No versioning -- single-element XML format with no version attribute. A single f
 
 - Standard XML format (not binary)
 - Each `.aud` file corresponds to one scene in the zone
-- Referenced by the scene's audio layer in the LUZ file
+- Found by the name of the scene's `.lvl`; the LUZ file does not mention it
 - GUIDs reference FMOD events defined in `.fev` files
-- boredomTime is -1 in every corpus file; what the client does with it has not been checked
+- boredomTime is -1 in every corpus file
 
 ## References
 

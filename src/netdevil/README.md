@@ -14,6 +14,8 @@ Proprietary formats created by NetDevil for the LEGO Universe client.
 | [zone/terrain/](zone/terrain/) | Terrain (.raw) | Heightmap terrain with texture layers and decorations |
 | [zone/lutriggers/](zone/lutriggers/) | LU Triggers (.lutriggers) | XML trigger event/command definitions |
 | [zone/aud/](zone/aud/) | AUD (.aud) | XML audio configuration per scene |
+| [zone/evc/](zone/evc/) | EVC (.evc) | XML light, fog and sky settings per scene |
+| [audio/seq/](audio/seq/) | SEQ (.seq) | Sound sequences of an early client |
 | [audio/ndaudio/](audio/ndaudio/) | NDAudio (.dat) | NDAudioMixer.dat (mixer programs, per-category volume/filter/reverb) and NDAudioMetaEvents.dat (meta event sets → FMOD event GUIDs) |
 | [zone/zal/](zone/zal/) | ZAL (.zal) | Zone asset lists (plain text) |
 | [zone/ast/](zone/ast/) | AST (.ast) | Extra files ("A:") and objects ("L:") a zone needs (plain text) |

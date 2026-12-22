@@ -38,9 +38,10 @@ Measured over all 361 distinct non-empty `.scm` files in the client history:
 - The two indented commands are ` /setinventorysize 1000`; the byte-order mark starts
   `halloweenmodels.scm` (UTF-8 EF BB BF, then `/gmadditem 11511`)
 
-How the client's macro runner treats `#`, `-` and other non-`/` lines (skipped, sent as
-chat, or an error), indented commands and the byte-order mark has not been checked in
-the client yet.
+The 1.10.64 client does not run these files. It only knows the extension, in its table of
+resource types (`0x0184d840`), and has no "macro" string and no command names. `/runmacro` is
+a server command, so how `#`, `-` and other lines are treated was up to the server, which we
+do not have. DarkflameServer has its own version (`RunMacro` in `DEVGMCommands.cpp`).
 
 ## Library model
 

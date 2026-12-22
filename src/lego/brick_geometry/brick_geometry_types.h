@@ -53,8 +53,9 @@ namespace lu::assets {
 // gives that vertex's bones and blend weights. LEGO::SkinGeometry (0x0094d010) blends a
 // vertex as the sum over its entries of weight * (bone matrix applied to the vertex).
 //
-// The 0x08 stream is kept as bytes. Its records describe faces that are shown or hidden
-// depending on what is connected to the brick; their inner layout is not decoded yet.
+// The 0x08 stream splits the mesh into parts (body, each stud, each tube, ...) and says
+// which connection points decide whether a part is needed. It is kept as bytes here;
+// brick_connectivity_faces (brick_connectivity.h) decodes it.
 
 // The brick database in the 0.179.12 alpha's COP/Assets/db.zip (dated 2009) holds .g,
 // .g0-.g4 files from before BG01. No LU executable reads them: that client's

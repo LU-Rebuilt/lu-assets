@@ -9,5 +9,6 @@ Formats that define game world zones and their content:
 | [terrain/](terrain/) | Terrain (.raw) | Heightmap terrain with texture/color/blend maps |
 | [lutriggers/](lutriggers/) | Triggers (.lutriggers) | XML trigger event/command definitions |
 | [aud/](aud/) | AUD (.aud) | XML audio configuration per scene |
+| [evc/](evc/) | EVC (.evc) | XML light, fog and sky settings per scene |
 | [zal/](zal/) | ZAL (.zal) | Zone asset lists (plain text) |
 | [ast/](ast/) | AST (.ast) | Extra files ("A:") and objects ("L:") a zone needs (plain text) |
