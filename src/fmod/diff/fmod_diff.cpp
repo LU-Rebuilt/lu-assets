@@ -538,10 +538,32 @@ void compare(const FmodNode& a, const FmodNode& b, const std::string& path, std:
         }
         return v;
     };
-    const auto ka = keys(a), kb = keys(b);
+    const auto ka = keys(a);
+    auto kb = keys(b);
     std::map<Key, size_t> in_a, in_b;
     for (size_t i = 0; i < ka.size(); ++i) in_a[ka[i]] = i;
     for (size_t i = 0; i < kb.size(); ++i) in_b[kb[i]] = i;
+
+    // What is left over may only have changed between upper and lower case.
+    auto lower = [](Key k) {
+        for (char& c : k.first.second)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        return k;
+    };
+    std::map<Key, size_t> left_in_b;
+    for (size_t i = 0; i < kb.size(); ++i)
+        if (!in_a.count(kb[i])) left_in_b.emplace(lower(kb[i]), i);
+    std::set<size_t> recased;
+    for (const Key& k : ka) {
+        if (in_b.count(k)) continue;
+        const auto it = left_in_b.find(lower(k));
+        if (it == left_in_b.end()) continue;
+        in_b.erase(kb[it->second]);
+        kb[it->second] = k;
+        in_b[k] = it->second;
+        recased.insert(it->second);
+        left_in_b.erase(it);
+    }
     auto child_path = [&](const FmodNode& c) {
         return (path.empty() ? "" : path + " / ") + c.kind + " " + c.name;
     };
@@ -549,7 +571,12 @@ void compare(const FmodNode& a, const FmodNode& b, const std::string& path, std:
         const FmodNode& c = a.children[i];
         const auto it = in_b.find(ka[i]);
         if (it == in_b.end()) out.push_back({Type::Removed, child_path(c), "", "", "", c.editor_only});
-        else compare(c, b.children[it->second], child_path(c), out);
+        else {
+            const FmodNode& d = b.children[it->second];
+            if (recased.count(it->second))
+                out.push_back({Type::Changed, child_path(c), "spelling", c.name, d.name, c.editor_only, c.kind});
+            compare(c, d, child_path(c), out);
+        }
     }
     for (size_t i = 0; i < kb.size(); ++i)
         if (!in_a.count(kb[i])) out.push_back({Type::Added, child_path(b.children[i]), "", "", "", b.children[i].editor_only});

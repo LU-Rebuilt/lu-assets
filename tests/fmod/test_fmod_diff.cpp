@@ -92,6 +92,18 @@ TEST(FmodDiff, ComparesAcrossFmodVersions) {
     EXPECT_EQ(d[1].after, "shuffle");
 }
 
+TEST(FmodDiff, MatchesNamesThatOnlyChangedCase) {
+    auto b = small_fev();
+    b.sound_definitions[0].name = "/HIT";
+    b.sound_definition_configs[0].spawn_time_max = 20;
+    const auto d = fmod_diff(fmod_tree(small_fev()), fmod_tree(b));
+    ASSERT_EQ(d.size(), 2u);
+    EXPECT_EQ(d[0].object, "sound definition /hit");
+    EXPECT_EQ(d[0].field, "spelling");
+    EXPECT_EQ(d[0].after, "/HIT");
+    EXPECT_EQ(d[1].field, "spawn time max");
+}
+
 TEST(FmodDiff, AddedRemovedAndReordered) {
     auto b = small_fev();
     std::swap(b.event_groups[0].events[0], b.event_groups[0].events[1]);
