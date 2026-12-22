@@ -400,7 +400,6 @@ struct NifMatchGroup {
 struct NifMesh {
     std::string block_type;     // "NiTriShapeData" or "NiTriStripsData"
     uint32_t block_index = 0;
-    int lod_level = -1;         // -1 = unknown, 0 = highest detail
 
     // Geometry header fields
     uint32_t group_id = 0;      // Group ID (v >= 10.1.0.114)
