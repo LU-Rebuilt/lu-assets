@@ -23,7 +23,7 @@ Offset  Size  Type      Field
 0x40    ...             the file, padded with zeros to a multiple of 32 bytes
 ```
 
-The effect comes first, then its models, then its textures. The length of a file without its
+The effect is a [`.peb`](../peb/README.md) project. It comes first, then its models, then its textures. The length of a file without its
 padding is not stored, so an extracted file can be up to 31 zero bytes too long. `.peb`,
 `.x` and `.tga` readers do not mind.
 

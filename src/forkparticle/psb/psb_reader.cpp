@@ -1,5 +1,7 @@
 #include "forkparticle/psb/psb_reader.h"
 
+#include "forkparticle/psb/psb_internal.h"
+
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -15,62 +17,9 @@ PsbFile::UVRect psb_asset_uv_rect(const PsbAsset& a) {
     return ok ? PsbFile::UVRect{uv[0], uv[1], uv[2], uv[3]} : PsbFile::UVRect{};
 }
 
-namespace {
+namespace psb_detail {
 
-// The file plus a record of every byte range the reader has explained, so that bytes
-// nothing accounts for are reported instead of silently skipped.
-class Image {
-public:
-    explicit Image(std::span<const uint8_t> d) : d_(d) {}
-
-    size_t size() const { return d_.size(); }
-
-    void take(uint64_t off, uint64_t len, const char* what) {
-        if (off > d_.size() || len > d_.size() - off) {
-            throw PsbError(std::string("PSB: ") + what + " at 0x" + hex(off) + " (+0x" + hex(len) +
-                           ") runs past the end of the file (0x" + hex(d_.size()) + " bytes)");
-        }
-        if (len) used_.emplace_back(static_cast<size_t>(off), static_cast<size_t>(off + len));
-    }
-
-    uint32_t u32(size_t o) const { uint32_t v; std::memcpy(&v, d_.data() + o, 4); return v; }
-    int32_t i32(size_t o) const { int32_t v; std::memcpy(&v, d_.data() + o, 4); return v; }
-    float f32(size_t o) const { float v; std::memcpy(&v, d_.data() + o, 4); return v; }
-    template <size_t N>
-    void bytes(size_t o, std::array<uint8_t, N>& out) const { std::memcpy(out.data(), d_.data() + o, N); }
-    template <size_t N>
-    void floats(size_t o, std::array<float, N>& out) const { std::memcpy(out.data(), d_.data() + o, N * 4); }
-    PsbColor color(size_t o) const { PsbColor c; std::memcpy(&c, d_.data() + o, 16); return c; }
-    const uint8_t* at(size_t o) const { return d_.data() + o; }
-
-    // Throws if any byte of the file is not part of a structure the reader parsed.
-    void check_covered() {
-        std::sort(used_.begin(), used_.end());
-        size_t pos = 0;
-        for (const auto& [a, b] : used_) {
-            if (a > pos) gap(pos, a);
-            pos = std::max(pos, b);
-        }
-        if (pos < d_.size()) gap(pos, d_.size());
-    }
-
-    static std::string hex(uint64_t v) {
-        char buf[24];
-        std::snprintf(buf, sizeof buf, "%llx", static_cast<unsigned long long>(v));
-        return buf;
-    }
-
-private:
-    [[noreturn]] void gap(size_t a, size_t b) {
-        throw PsbError("PSB: bytes 0x" + hex(a) + "-0x" + hex(b) +
-                       " are not part of any structure the format defines");
-    }
-
-    std::span<const uint8_t> d_;
-    std::vector<std::pair<size_t, size_t>> used_;
-};
-
-void count_check(int32_t n, const char* what) {
+static void count_check(int32_t n, const char* what) {
     if (n < 0) throw PsbError(std::string("PSB: negative ") + what + " count");
 }
 
@@ -78,15 +27,22 @@ std::vector<PsbAsset> read_assets(Image& img, int32_t n, uint64_t at, const char
     count_check(n, what);
     std::vector<PsbAsset> out;
     if (n == 0) return out;
-    img.take(at, uint64_t(n) * kPsbAssetSize, what);
+    img.take(at, uint64_t(n) * img.asset_size(), what);
     out.resize(n);
     for (int32_t i = 0; i < n; ++i) {
-        size_t o = at + size_t(i) * kPsbAssetSize;
+        size_t o = at + size_t(i) * img.asset_size();
         PsbAsset& a = out[i];
         a.type = img.i32(o);
-        img.bytes(o + 0x04, a.key);
-        img.floats(o + 0x2c, a.uv);
-        a.data_pointer = img.u32(o + 0x3c);
+        if (img.wide) {
+            // The artist's full path. Exporting keeps only the file name, as here.
+            const char* k = reinterpret_cast<const char*>(img.at(o + 4));
+            std::string key(k, strnlen(k, img.asset_key_size()));
+            a.set_key(key.substr(key.find_last_of('\\') + 1));
+        } else {
+            img.bytes(o + 0x04, a.key);
+        }
+        img.floats(o + 4 + img.asset_key_size(), a.uv);
+        a.data_pointer = img.u32(o + 0x14 + img.asset_key_size());
     }
     return out;
 }
@@ -114,7 +70,7 @@ std::vector<PsbChunk> read_chunks(Image& img, int32_t size, uint64_t at) {
     return out;
 }
 
-void read_info(Image& img, size_t base, bool key, PsbEmitterInfo& e, int depth);
+static void read_info(Image& img, size_t base, bool key, PsbEmitterInfo& e, int depth);
 
 PsbAnimTrack read_track(Image& img, uint64_t t, int32_t size, int depth) {
     if (depth > 2) throw PsbError("PSB: animation keys nest too deeply");
@@ -133,7 +89,8 @@ PsbAnimTrack read_track(Image& img, uint64_t t, int32_t size, int depth) {
     count_check(n_keys, "animation key");
     // No LU file has interpolation flags or notes; their layouts are not established, so
     // refuse them rather than guess.
-    if (n_interp != 0) throw PsbError("PSB: animation track has interpolation flags (no LU file does)");
+    // Projects of emitter version 116 count some, and their exports have none.
+    if (n_interp != 0 && !img.wide) throw PsbError("PSB: animation track has interpolation flags (no LU file does)");
     if (n_notes != 0) throw PsbError("PSB: animation track has notes (no LU file does)");
     img.take(t + tr.keys_offset, uint64_t(n_keys) * 4, "animation key offsets");
     tr.key_offsets.resize(n_keys);
@@ -148,10 +105,25 @@ PsbAnimTrack read_track(Image& img, uint64_t t, int32_t size, int depth) {
     return tr;
 }
 
-void read_info(Image& img, size_t base, bool key, PsbEmitterInfo& e, int depth) {
-    size_t o = key ? base + 4 : base;
-    img.take(o, kPsbInfoSize, key ? "animation key info" : "emitter info");
+std::vector<PsbForce> read_forces(Image& img, int32_t n, uint64_t f) {
+    count_check(n, "point force");
+    std::vector<PsbForce> out;
+    if (n == 0) return out;
+    img.take(f, uint64_t(n) * kPsbForceSize, "point forces");
+    out.resize(n);
+    for (int32_t i = 0; i < n; ++i) {
+        size_t p = f + size_t(i) * kPsbForceSize;
+        PsbForce& fo = out[i];
+        img.floats(p, fo.position);
+        fo.strength = img.f32(p + 0x0c);
+        fo.radius = img.f32(p + 0x10);
+        fo.type = img.f32(p + 0x14);
+        img.floats(p + 0x18, fo.unused);
+    }
+    return out;
+}
 
+void read_info_fields(const Image& img, size_t o, PsbEmitterInfo& e) {
     e.header_size = img.u32(o + 0x00);
     e.data_size = img.u32(o + 0x04);
     e.particle_id = img.u32(o + 0x08);
@@ -225,34 +197,36 @@ void read_info(Image& img, size_t base, bool key, PsbEmitterInfo& e, int depth) 
     e.ref_assets_offset = img.u32(o + 0x198);
     e.delay_min = img.f32(o + 0x19c);
     e.delay_max = img.f32(o + 0x1a0);
+}
+
+static void read_info(Image& img, size_t base, bool key, PsbEmitterInfo& e, int depth) {
+    size_t o = key ? base + 4 : base;
+    img.take(o, img.info_size(), key ? "animation key info" : "emitter info");
+    read_info_fields(img, o, e);
 
     // frkPPropertyPrepare / _frkPAnmPrepare: these offsets are relative to `base`
     // (the file's start, or the key's start).
     e.assets = read_assets(img, e.num_assets, base + uint64_t(e.assets_offset), "assets");
     e.emission_assets = read_assets(img, e.num_emission_assets, base + uint64_t(e.emission_assets_offset),
                                     "emission assets");
-    count_check(e.num_point_forces, "point force");
-    if (e.num_point_forces) {
-        uint64_t f = base + uint64_t(e.forces_offset);
-        img.take(f, uint64_t(e.num_point_forces) * kPsbForceSize, "point forces");
-        e.forces.resize(e.num_point_forces);
-        for (int32_t i = 0; i < e.num_point_forces; ++i) {
-            size_t p = f + size_t(i) * kPsbForceSize;
-            PsbForce& fo = e.forces[i];
-            img.floats(p, fo.position);
-            fo.strength = img.f32(p + 0x0c);
-            fo.radius = img.f32(p + 0x10);
-            fo.type = img.f32(p + 0x14);
-            img.floats(p + 0x18, fo.unused);
-        }
-    }
+    e.forces = read_forces(img, e.num_point_forces, base + uint64_t(e.forces_offset));
     e.custom_data = read_chunks(img, e.custom_data_size, base + uint64_t(e.custom_data_offset));
     if (e.anim_track_size < 0) throw PsbError("PSB: negative animation track size");
     if (e.anim_track_size)
         e.anim_track.push_back(read_track(img, base + uint64_t(e.anim_track_offset), e.anim_track_size, depth));
 }
 
-} // namespace
+void fill_views(PsbFile& psb) {
+    psb.textures.clear();
+    psb.texture_uv_rects.clear();
+    for (const auto& a : psb.assets) {
+        if (a.type == static_cast<int32_t>(PsbAssetType::Texture)) psb.textures.push_back(a.key_string());
+        psb.texture_uv_rects.push_back(psb_asset_uv_rect(a));
+    }
+    psb.emitter_name = psb.ref_assets.empty() ? std::string() : psb.ref_assets[0].key_string();
+}
+
+} // namespace psb_detail
 
 std::string PsbAsset::key_string() const {
     return std::string(reinterpret_cast<const char*>(key.data()), strnlen(reinterpret_cast<const char*>(key.data()), key.size()));
@@ -284,6 +258,7 @@ std::optional<PsbChunk::CustomData> PsbChunk::as_custom_data() const {
 }
 
 PsbFile psb_parse(std::span<const uint8_t> data) {
+    using namespace psb_detail;
     if (data.size() < kPsbInfoSize) throw PsbError("PSB: file smaller than an emitter info (0x1a4 bytes)");
     {
         uint32_t info_size;
@@ -323,11 +298,7 @@ PsbFile psb_parse(std::span<const uint8_t> data) {
 
     img.check_covered();
 
-    for (const auto& a : psb.assets) {
-        if (a.type == static_cast<int32_t>(PsbAssetType::Texture)) psb.textures.push_back(a.key_string());
-        psb.texture_uv_rects.push_back(psb_asset_uv_rect(a));
-    }
-    if (!psb.ref_assets.empty()) psb.emitter_name = psb.ref_assets[0].key_string();
+    fill_views(psb);
     return psb;
 }
 

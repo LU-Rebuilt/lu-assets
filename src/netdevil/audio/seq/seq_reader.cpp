@@ -29,24 +29,24 @@ SeqFile seq_parse(std::span<const uint8_t> data) {
     f.saved_pointer_04 = r.read_u32();
     f.kind = r.read_u32();
     for (auto& v : f.position) v = r.read_f32();
-    f.unknown_18 = r.read_f32();
-    f.unknown_1c = r.read_f32();
-    f.unknown_20 = r.read_f32();
+    f.loop_restart_delay = r.read_f32();
+    f.loop_random_delay = r.read_f32();
+    f.saved_start_time = r.read_f32();
     f.length = r.read_f32();
-    for (auto& v : f.unknown_28) v = r.read_f32();
-    f.unknown_38 = r.read_f32();
+    for (auto& v : f.saved_state_28) v = r.read_f32();
+    f.saved_next_start = r.read_f32();
     f.loop = r.read_u32();
-    f.min_distance = r.read_f32();
-    f.max_distance = r.read_f32();
+    f.inner_cone = r.read_f32();
+    f.outer_cone = r.read_f32();
     f.saved_pointer_48 = r.read_u32();
     while (!r.eof()) {
         SeqSound s;
         for (auto& u : s.name_raw) u = r.read_u16();
         s.start_time = r.read_f32();
+        s.frequency = r.read_f32();
+        s.frequency_random = r.read_f32();
         s.volume = r.read_f32();
-        s.unknown_88 = r.read_f32();
-        s.volume_2 = r.read_f32();
-        s.unknown_90 = r.read_f32();
+        s.volume_random = r.read_f32();
         f.sounds.push_back(s);
     }
     return f;

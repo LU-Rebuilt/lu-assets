@@ -28,6 +28,10 @@ struct FrkPkgEntry {
 
     std::string name() const;
     void set_name(const std::string& s);  // zero-fills the rest; throws past 31 bytes
+
+    // The file without its padding, for extracting it: text models end at their last
+    // character, .tga files at their footer. Other data is returned as stored.
+    std::vector<uint8_t> file() const;
 };
 
 // Fork Particle package (.pkg): an effect saved from the particle editor together with the

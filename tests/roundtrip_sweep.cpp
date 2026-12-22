@@ -12,7 +12,7 @@
 // every distinct file of the client history database through it.
 //
 // Formats: .nif/.kf/.etk (shared NIF container), .kfm, .settings, .luz, .lvl, .ast, .zal,
-// .scm, .aud, .evc, .seq, .fcb, .gfx/.swf, .hfv, .nff, .pkg (Fork Particle), .paxml, .rgv, NDAudio*.dat (or ".ndaudio" in --list), .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
+// .scm, .aud, .evc, .seq, .fcb, .gfx/.swf, .hfv, .nff, .pkg/.peb (Fork Particle), .paxml, .rgv, NDAudio*.dat (or ".ndaudio" in --list), .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
 // (brick geometry), .hkx (binary packfile AND tagged binary — XML HKX is skipped, not
 // round-tripped: zero real client files use it), .fsb (FMOD sound bank, full
 // decrypt+parse+write+encrypt path), .fev (FMOD event project, FEV1 and RIFF variants), and
@@ -53,6 +53,8 @@
 #include "forkparticle/fcb/fcb_reader.h"
 #include "forkparticle/fcb/fcb_writer.h"
 #include "lego/brick_geometry/brick_connectivity.h"
+#include "forkparticle/peb/peb_reader.h"
+#include "forkparticle/peb/peb_writer.h"
 #include "forkparticle/pkg/frkpkg_reader.h"
 #include "forkparticle/pkg/frkpkg_writer.h"
 #include "gamebryo/nff/nff_reader.h"
@@ -687,6 +689,9 @@ int main(int argc, char* argv[]) {
     const RoundTripFunc nff_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::nff_write(lu::assets::nff_parse(d));
     };
+    const RoundTripFunc peb_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::peb_write(lu::assets::peb_parse(d));
+    };
     const RoundTripFunc pkg_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::frkpkg_write(lu::assets::frkpkg_parse(d));
     };
@@ -765,6 +770,7 @@ int main(int argc, char* argv[]) {
         {".hfv", {&hfv_rt, {}}},
         {".nff", {&nff_rt, {}}},
         {".pkg", {&pkg_rt, {}}},
+        {".peb", {&peb_rt, {}}},
         {".paxml", {&paxml_rt, {}}},
         {".rgv", {&gating_rt, {}}},
         // NDAudio tables; ".dat" files are only checked when named NDAudio*.dat

@@ -31,3 +31,18 @@ TEST(FrkPkg, WriteThenParse) {
     EXPECT_THROW(frkpkg_parse({}), FrkPkgError);
     EXPECT_THROW(f.entries[0].set_name(std::string(32, 'a')), FrkPkgError);
 }
+
+TEST(FrkPkg, FileWithoutPadding) {
+    FrkPkgEntry e;
+    e.type = FrkPkgType::Model;
+    e.data = {'x', 'o', 'f', '\n', 0, 0, 0};
+    EXPECT_EQ(e.file().size(), 4u);
+    e.type = FrkPkgType::Texture;
+    const char footer[] = "TRUEVISION-XFILE.";
+    e.data.assign(18, 9);
+    e.data.insert(e.data.end(), footer, footer + sizeof(footer));
+    e.data.resize(64);
+    EXPECT_EQ(e.file().size(), 36u);
+    e.data.assign(64, 0);  // no footer
+    EXPECT_EQ(e.file().size(), 64u);
+}

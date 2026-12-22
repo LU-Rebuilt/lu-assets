@@ -16,6 +16,19 @@ void FrkPkgEntry::set_name(const std::string& s) {
     std::copy(s.begin(), s.end(), name_raw.begin());
 }
 
+std::vector<uint8_t> FrkPkgEntry::file() const {
+    size_t end = data.size();
+    if (type == FrkPkgType::Model) {
+        while (end > 0 && data[end - 1] == 0) --end;
+    } else if (type == FrkPkgType::Texture) {
+        static constexpr char footer[] = "TRUEVISION-XFILE.";  // its NUL is part of it
+        const auto from = data.end() - static_cast<std::ptrdiff_t>(std::min<size_t>(data.size(), sizeof(footer) + 31));
+        const auto at = std::search(from, data.end(), footer, footer + sizeof(footer));
+        if (at != data.end()) end = static_cast<size_t>(at - data.begin()) + sizeof(footer);
+    }
+    return {data.begin(), data.begin() + static_cast<std::ptrdiff_t>(end)};
+}
+
 FrkPkgFile frkpkg_parse(std::span<const uint8_t> data) {
     FrkPkgFile f;
     BinaryReader r(data);

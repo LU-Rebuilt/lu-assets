@@ -1,30 +1,21 @@
 #include "forkparticle/psb/psb_writer.h"
 
+#include "forkparticle/psb/psb_internal.h"
+
 #include <algorithm>
 #include <cstring>
 #include <string>
 
 namespace lu::assets {
 
-namespace {
+namespace psb_detail {
 
-class Out {
-public:
-    void ensure(size_t end) { if (buf.size() < end) buf.resize(end, 0); }
-    void put(size_t o, const void* p, size_t n) { ensure(o + n); std::memcpy(buf.data() + o, p, n); }
-    void u32(size_t o, uint32_t v) { put(o, &v, 4); }
-    void i32(size_t o, int32_t v) { put(o, &v, 4); }
-    void f32(size_t o, float v) { put(o, &v, 4); }
-    void color(size_t o, const PsbColor& c) { put(o, &c, 16); }
-    std::vector<uint8_t> buf;
-};
-
-void check_count(size_t have, int32_t stored, const char* what) {
+static void check_count(size_t have, int32_t stored, const char* what) {
     if (stored < 0 || have != size_t(stored))
         throw PsbError(std::string("PSB write: ") + what + " count does not match its array (call psb_relayout)");
 }
 
-size_t at(size_t base, uint32_t off) { return base + off; }
+static size_t at(size_t base, uint32_t off) { return base + off; }
 
 void write_assets(Out& w, size_t at_, const std::vector<PsbAsset>& v) {
     for (size_t i = 0; i < v.size(); ++i) {
@@ -36,7 +27,7 @@ void write_assets(Out& w, size_t at_, const std::vector<PsbAsset>& v) {
     }
 }
 
-void write_info(Out& w, size_t base, bool key, const PsbEmitterInfo& e, int depth);
+static void write_info(Out& w, size_t base, bool key, const PsbEmitterInfo& e, int depth);
 
 void write_track(Out& w, size_t t, const PsbAnimTrack& tr, int depth) {
     check_count(tr.key_offsets.size(), int32_t(tr.keys.size()), "animation key offset");
@@ -59,17 +50,7 @@ void write_track(Out& w, size_t t, const PsbAnimTrack& tr, int depth) {
     }
 }
 
-void write_info(Out& w, size_t base, bool key, const PsbEmitterInfo& e, int depth) {
-    if (depth > 2) throw PsbError("PSB write: animation keys nest too deeply");
-    check_count(e.assets.size(), e.num_assets, "asset");
-    check_count(e.emission_assets.size(), e.num_emission_assets, "emission asset");
-    check_count(e.forces.size(), e.num_point_forces, "point force");
-    check_count(e.anim_track.size(), e.anim_track_size ? 1 : 0, "animation track");
-    size_t chunk_bytes = 0;
-    for (const auto& c : e.custom_data) chunk_bytes += kPsbChunkHeaderSize + c.data.size();
-    check_count(chunk_bytes, e.custom_data_size, "custom data size");
-
-    size_t o = key ? base + 4 : base;
+void write_info_fields(Out& w, size_t o, const PsbEmitterInfo& e) {
     w.u32(o + 0x00, e.header_size);
     w.u32(o + 0x04, e.data_size);
     w.u32(o + 0x08, e.particle_id);
@@ -143,24 +124,23 @@ void write_info(Out& w, size_t base, bool key, const PsbEmitterInfo& e, int dept
     w.u32(o + 0x198, e.ref_assets_offset);
     w.f32(o + 0x19c, e.delay_min);
     w.f32(o + 0x1a0, e.delay_max);
+}
 
-    if (!e.custom_data.empty()) {
-        size_t p = at(base, e.custom_data_offset);
-        for (const auto& c : e.custom_data) {
-            w.put(p, c.key.data(), c.key.size());
-            w.i32(p + 0x20, c.type);
-            w.i32(p + 0x24, int32_t(c.data.size()));
-            w.i32(p + 0x28, c.version);
-            if (!c.data.empty()) w.put(p + kPsbChunkHeaderSize, c.data.data(), c.data.size());
-            p += kPsbChunkHeaderSize + c.data.size();
-        }
+void write_chunks(Out& w, size_t p, const std::vector<PsbChunk>& v) {
+    for (const auto& c : v) {
+        w.put(p, c.key.data(), c.key.size());
+        w.i32(p + 0x20, c.type);
+        w.i32(p + 0x24, int32_t(c.data.size()));
+        w.i32(p + 0x28, c.version);
+        if (!c.data.empty()) w.put(p + kPsbChunkHeaderSize, c.data.data(), c.data.size());
+        p += kPsbChunkHeaderSize + c.data.size();
     }
-    if (!e.anim_track.empty()) write_track(w, at(base, e.anim_track_offset), e.anim_track[0], depth);
-    write_assets(w, at(base, e.assets_offset), e.assets);
-    write_assets(w, at(base, e.emission_assets_offset), e.emission_assets);
-    for (size_t i = 0; i < e.forces.size(); ++i) {
-        size_t p = at(base, e.forces_offset) + i * kPsbForceSize;
-        const PsbForce& f = e.forces[i];
+}
+
+void write_forces(Out& w, size_t at_, const std::vector<PsbForce>& v) {
+    for (size_t i = 0; i < v.size(); ++i) {
+        size_t p = at_ + i * kPsbForceSize;
+        const PsbForce& f = v[i];
         w.put(p, f.position.data(), 12);
         w.f32(p + 0x0c, f.strength);
         w.f32(p + 0x10, f.radius);
@@ -169,9 +149,29 @@ void write_info(Out& w, size_t base, bool key, const PsbEmitterInfo& e, int dept
     }
 }
 
+static void write_info(Out& w, size_t base, bool key, const PsbEmitterInfo& e, int depth) {
+    if (depth > 2) throw PsbError("PSB write: animation keys nest too deeply");
+    check_count(e.assets.size(), e.num_assets, "asset");
+    check_count(e.emission_assets.size(), e.num_emission_assets, "emission asset");
+    check_count(e.forces.size(), e.num_point_forces, "point force");
+    check_count(e.anim_track.size(), e.anim_track_size ? 1 : 0, "animation track");
+    size_t chunk_bytes = 0;
+    for (const auto& c : e.custom_data) chunk_bytes += kPsbChunkHeaderSize + c.data.size();
+    check_count(chunk_bytes, e.custom_data_size, "custom data size");
+
+    size_t o = key ? base + 4 : base;
+    write_info_fields(w, o, e);
+
+    write_chunks(w, at(base, e.custom_data_offset), e.custom_data);
+    if (!e.anim_track.empty()) write_track(w, at(base, e.anim_track_offset), e.anim_track[0], depth);
+    write_assets(w, at(base, e.assets_offset), e.assets);
+    write_assets(w, at(base, e.emission_assets_offset), e.emission_assets);
+    write_forces(w, at(base, e.forces_offset), e.forces);
+}
+
 // ── relayout ──
 
-size_t key_size(const PsbEmitterInfo& e);
+static size_t key_size(const PsbEmitterInfo& e);
 
 size_t track_size(const PsbAnimTrack& tr) {
     size_t n = kPsbTrackHeaderSize + 4 * tr.keys.size();
@@ -179,20 +179,20 @@ size_t track_size(const PsbAnimTrack& tr) {
     return n;
 }
 
-size_t custom_size(const PsbEmitterInfo& e) {
+static size_t custom_size(const PsbEmitterInfo& e) {
     size_t n = 0;
     for (const auto& c : e.custom_data) n += kPsbChunkHeaderSize + c.data.size();
     return n;
 }
 
-size_t key_size(const PsbEmitterInfo& e) {
+static size_t key_size(const PsbEmitterInfo& e) {
     size_t n = 4 + kPsbInfoSize + custom_size(e);
     for (const auto& t : e.anim_track) n += track_size(t);
     return n + (e.assets.size() + e.emission_assets.size()) * kPsbAssetSize + e.forces.size() * kPsbForceSize;
 }
 
 // Lays out e's arrays from `pos` (relative to the info's base); returns the end.
-size_t layout_info(PsbEmitterInfo& e, size_t pos, bool top, PsbPathCurve* curve);
+static size_t layout_info(PsbEmitterInfo& e, size_t pos, bool top, PsbPathCurve* curve);
 
 void layout_track(PsbAnimTrack& tr) {
     tr.keys_offset = kPsbTrackHeaderSize;
@@ -206,7 +206,7 @@ void layout_track(PsbAnimTrack& tr) {
     }
 }
 
-size_t layout_info(PsbEmitterInfo& e, size_t pos, bool top, PsbPathCurve* curve) {
+static size_t layout_info(PsbEmitterInfo& e, size_t pos, bool top, PsbPathCurve* curve) {
     e.num_assets = int32_t(e.assets.size());
     e.num_emission_assets = int32_t(e.emission_assets.size());
     e.num_point_forces = int32_t(e.forces.size());
@@ -228,6 +228,8 @@ size_t layout_info(PsbEmitterInfo& e, size_t pos, bool top, PsbPathCurve* curve)
         pos += e.anim_track_size;
     } else {
         e.anim_track_size = 0;
+        // Without a track the exporter still points at where it would be.
+        if (top) e.anim_track_offset = uint32_t(pos);
     }
     e.assets_offset = uint32_t(pos);
     pos += e.assets.size() * kPsbAssetSize;
@@ -238,9 +240,10 @@ size_t layout_info(PsbEmitterInfo& e, size_t pos, bool top, PsbPathCurve* curve)
     return pos;
 }
 
-} // namespace
+} // namespace psb_detail
 
 std::vector<uint8_t> psb_write(const PsbFile& psb) {
+    using namespace psb_detail;
     check_count(psb.shader_assets.size(), psb.num_shader_assets, "shader asset");
     check_count(psb.ref_assets.size(), psb.num_ref_assets, "reference asset");
     if ((psb.path_flags != 0) != psb.path_curve.has_value())
@@ -269,6 +272,7 @@ std::vector<uint8_t> psb_write(const PsbFile& psb) {
 }
 
 void psb_relayout(PsbFile& psb) {
+    using namespace psb_detail;
     psb.data_size = kPsbInfoSize;
     psb.path_flags = psb.path_curve ? (psb.path_flags ? psb.path_flags : 1u) : 0u;
     size_t pos = layout_info(psb, kPsbInfoSize, true, psb.path_curve ? &*psb.path_curve : nullptr);
