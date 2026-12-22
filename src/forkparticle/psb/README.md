@@ -120,9 +120,9 @@ MediaFX's exporter writes 0x00, 0x04 and 0x0c as constants (`FUN_00417570`: `inf
 | 0xD4 | 4 | f32 | *EPLANEW | plane_w | "Plane-W" | Emission volume width |
 | 0xD8 | 4 | f32 | *EPLANEH | plane_h | "Plane-H" | Emission volume height |
 | 0xDC | 4 | f32 | *EPLANED | plane_d | "Plane-D" | Emission volume depth |
-| 0xE0 | 4 | f32 | *ECONERAD | cone_radius | "Emission cone radius" | Degrees |
+| 0xE0 | 4 | f32 | *ECONERAD | cone_radius | "Emission cone radius" | Not degrees: the spread at a distance of 10 units. See [Emission volumes](#emission-volumes) |
 | 0xE4 | 4 | f32 | *EMAXPARTICLE | max_particles | "Maximum particles allowed" | |
-| 0xE8 | 4 | u32 | *EVOLUME | volume_type | "Emitter volume type" | 0=point, 1=box, 2=arc, 3=sphere, 4=cone, 5=cylinder |
+| 0xE8 | 4 | u32 | *EVOLUME | volume_type | "Emitter volume type" | The low byte is the volume, 0-12. See [Emission volumes](#emission-volumes) |
 
 ### Bounds (0xEC-0x107, 28 bytes)
 
@@ -373,14 +373,89 @@ The flags field encodes two independent systems:
 - Phase 3 (color_ratio_2 to 1): transitional 2 -> final
 - Result modulated by tint RGBA
 
-### Physics
-- Point forces: see [Point force](#point-force-0x20-bytes)
-- `velocity += velocity * drag * dt` (velocity-proportional, negative = deceleration)
-- `velocity.y += gravity * dt` (negative = downward in Y-up)
-- `position += velocity * dt`
-- `rotation += spinRate * dt`
-- Skipped when flags & 0x100
+### Frame order
 
-### Emission
-- `numToSpawn = emit_rate * dt` with fractional accumulator
-- Capped at max_particles
+Read from the 1.10.64 client. `sub_010d3260` updates every emitter, using a
+fixed step:
+
+- The frame time is capped at 5 s and added to an accumulator. The step is
+  1/60 s (0x0188c88c), and `n` is the number of whole steps. When `n` is 1,
+  it runs two half steps instead. When it is 0, nothing advances.
+- `dt` below is the step times time_delta_mult. The animation track advances
+  by the plain step, without time_delta_mult.
+
+For each emitter:
+
+1. **Animation track** (`sub_010a2920`), when the file has one.
+2. **Spawn** (`sub_010d2f90`). For each of the `n` steps:
+   - `emit_rate * dt` particles are spawned, with the fraction carried over,
+     capped so that the live count stays within max_particles.
+   - After every step but the last, all particles' age and rotation advance
+     by `dt`.
+3. **Update** (`sub_0109bb30`), once. For each particle:
+   - It dies if `age + dt >= maxLife`.
+   - Rotation, then size, colour and texture frame, from the age before this
+     step. Then `age += dt`.
+   - Physics (`sub_01093fc0`), `n` times. Skipped when flags & 0x100.
+   - TRAIL/TIME (`sub_01098560`).
+
+One physics step:
+
+1. `accel = point forces + velocity * drag` (see [Point force](#point-force-0x20-bytes))
+2. `velocity += accel * dt`
+3. `move = velocity * dt`
+4. `velocity.y += gravity * dt`
+5. `position += move`
+
+So gravity is added after the move is worked out, and shows up in the next step.
+
+### Emitter start and end
+
+- **Burst (0x104) and pre-start (0xc4)** do nothing in LU. Only
+  `_frkPEmitterPreStart` uses them, and it is unreachable (see above). LU's
+  creation (`sub_010cdbf0`) and restart (`sub_0109c760`) start with no
+  particles and an empty accumulator. 18 files set a burst and 13 a pre-start.
+- **Emitter life (0xc8)** is not used either. The only timeline is the
+  animation track, `last key frame / fps` seconds long. An emitter with no
+  track emits until it is stopped.
+- **At the end of the track** (`sub_010a1a30`): with LOOP set, and unless it
+  is being stopped, the emitter restarts and its live particles are removed.
+  Otherwise it is marked dead, and is removed with its particles at once,
+  without letting them finish.
+- **Stopped by the game** (`sub_01094f10`): an emitter with life_min under
+  100 stops spawning and lets its particles finish. It is removed when none
+  are left, or after life_max seconds. Any other emitter is removed at once.
+- **Faded out by distance** (`sub_0109c830`): it restarts from empty, unless
+  it is being stopped or has a track without LOOP. Those are removed.
+
+### Emission volumes
+
+`sub_01097af0` switches on the low byte of 0xe8. If flags & 0x8000 is set,
+`sub_010cdbf0` uses 12 instead. `r` is a new random number in [0,1] each time,
+`W`, `H` and `D` are plane_w, plane_h and plane_d. **Y is up, and takes D in
+some volumes and H in others.**
+
+| Value | Shape | Position (x, y, z) | Direction | Function | Files |
+|-------|-------|--------------------|-----------|----------|-------|
+| 0 | Box, or a plane when one side is 0 | (r−½)W, (r−½)D, (r−½)H | Cone | 0x01097950 | 4,127 |
+| 1 | Ellipsoid surface | W sinθ cosφ, D cosθ, H sinθ sinφ; θ=2πr, φ=πr | Outward | 0x010977b0 | 896 |
+| 2 | Cone surface, narrowing upwards | y=rH; W(1−y/H) cosθ, y, D(1−y/H) sinθ | Cone | 0x010975f0 | 182 |
+| 3 | Cylinder surface | W cosθ, rH, D sinθ | Outward | 0x01097480 | 786 |
+| 4 | Box, the same code as 0 | as 0 | Cone | 0x010972e0 | 350 |
+| 5 | Ellipsoid, filled | as 1, with W, D and H each scaled by its own r | Outward | 0x01097130 | 421 |
+| 6 | Cone, filled | as 2, with W, D and H each scaled by its own r | Cone | 0x01096f50 | 100 |
+| 7 | Cylinder, filled | as 3, with W, D and H each scaled by its own r | Outward | 0x01096dc0 | 73 |
+| 8 | Point | 0, 0, 0 | Cone | 0x01096c80 | 5,807 |
+| 9 | None: the switch does nothing | | | | 89, all with flags & 0x8000, so they use 12 |
+| 10 | Arc surface | W sinθ cosφ, W cosθ, W sinθ sinφ; θ=rD°, φ=rH° | Outward | 0x01096ae0 | 741 |
+| 11 | Arc, filled | as 10, with each W scaled by its own r | Outward | 0x01096910 | 40 |
+| 12 | Along the path curve | A random point on a random segment. path_flags & 1 also moves it sideways by path_dist_min to path_dist_var | See below | 0x01096360 | |
+
+- **Cone** is `normalize(q cosθ, 10, q sinθ)`, with q = r × cone_radius and
+  θ=2πr: around +Y, with cone_radius the spread at a distance of 10.
+- **Outward** is the position, normalized. For the cylinders that includes y.
+- Volume 12 sets the direction to (0, s, 0), where s is a random value from a
+  tenth of vel_min up.
+- One file has 255, which the switch also ignores.
+
+The position and direction are then transformed by the emitter's matrix.
