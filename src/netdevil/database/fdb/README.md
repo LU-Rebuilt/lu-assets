@@ -96,7 +96,8 @@ larger bucket counts, which SQLite has no place for.
 ## SQLite
 
 `fdb_to_sqlite_direct` writes DarkflameServer's CDServer.sqlite schema; `sqlite_to_fdb` goes
-back. Text bytes are copied as they are, so they are Windows-1252 in SQLite too. Values that
+back. Text bytes are copied as they are, so they are Windows-1252 in SQLite too
+(`utf8_text` converts them, for programs that only show them). Values that
 do not fit (an integer over 32 bits, text in a number column, an unknown column type) are
 errors.
 

@@ -15,8 +15,10 @@ std::vector<FdbTable> fdb_parse(std::span<const uint8_t> data);
 std::vector<FdbTable> fdb_parse_full(std::span<const uint8_t> data);
 
 // Convert an FDB to a SQLite database, in DarkflameServer's CDServer.sqlite schema.
-// Text keeps its bytes as they are: FDB text is Windows-1252, not UTF-8. An existing file
+// Text keeps its bytes as they are: FDB text is Windows-1252, not UTF-8. With utf8_text it is
+// converted to UTF-8, for programs that show the text and do not write it back. An existing file
 // at output_path is replaced. Throws FdbError if SQLite refuses anything.
-void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& output_path);
+void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& output_path,
+                          bool utf8_text = false);
 
 } // namespace lu::assets

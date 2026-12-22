@@ -198,6 +198,15 @@ TEST(FdbWrite, SqliteTripKeepsEveryValue) {
     std::filesystem::remove(db);
 }
 
+TEST(FdbWrite, SqliteTextCanBeUtf8) {
+    const std::string db = temp_path("lu_fdb_utf8") + ".sqlite";
+    TempFdb fdb("CREATE TABLE T (id INTEGER, x TEXT);", "INSERT INTO T VALUES (1, CAST(x'646f65736e9274d8' AS TEXT));");
+    fdb_to_sqlite_direct(fdb.readBytes(), db, true);
+    const auto back = fdb_tables_from_sqlite(db);
+    EXPECT_EQ(std::get<std::string>(back[0].rows[0].fields[1]), "doesn\xE2\x80\x99t\xC3\x98");
+    std::filesystem::remove(db);
+}
+
 TEST(FdbWrite, RefusesWhatDoesNotFit) {
     auto t = sample_tables();
     t[0].rows[0].fields.pop_back();

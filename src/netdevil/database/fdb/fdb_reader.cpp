@@ -179,10 +179,34 @@ void exec(sqlite3* db, const std::string& sql) {
     check(db, sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), sql);
 }
 
-int bind(sqlite3_stmt* st, int i, const FdbValue& value) {
+std::string utf8_from_1252(const std::string& text) {
+    static constexpr uint16_t high[32] = {  // 0x80-0x9F; the five unused codes stay as they are
+        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178};
+    std::string out;
+    out.reserve(text.size());
+    for (unsigned char c : text) {
+        const unsigned u = c >= 0x80 && c < 0xA0 ? high[c - 0x80] : c;
+        if (u < 0x80) {
+            out += static_cast<char>(u);
+        } else if (u < 0x800) {
+            out += static_cast<char>(0xC0 | (u >> 6));
+            out += static_cast<char>(0x80 | (u & 0x3F));
+        } else {
+            out += static_cast<char>(0xE0 | (u >> 12));
+            out += static_cast<char>(0x80 | ((u >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (u & 0x3F));
+        }
+    }
+    return out;
+}
+
+int bind(sqlite3_stmt* st, int i, const FdbValue& value, bool utf8_text) {
     struct Visitor {
         sqlite3_stmt* st;
         int i;
+        bool utf8_text;
         int operator()(std::monostate) const { return sqlite3_bind_null(st, i); }
         int operator()(int32_t v) const { return sqlite3_bind_int(st, i, v); }
         int operator()(float v) const {
@@ -191,12 +215,16 @@ int bind(sqlite3_stmt* st, int i, const FdbValue& value) {
             return sqlite3_bind_double(st, i, v);
         }
         int operator()(const std::string& v) const {
+            if (utf8_text) {
+                const std::string text = utf8_from_1252(v);
+                return sqlite3_bind_text(st, i, text.data(), static_cast<int>(text.size()), SQLITE_TRANSIENT);
+            }
             return sqlite3_bind_text(st, i, v.data(), static_cast<int>(v.size()), SQLITE_STATIC);
         }
         int operator()(bool v) const { return sqlite3_bind_int(st, i, v ? 1 : 0); }
         int operator()(int64_t v) const { return sqlite3_bind_int64(st, i, v); }
     };
-    return std::visit(Visitor{st, i}, value);
+    return std::visit(Visitor{st, i, utf8_text}, value);
 }
 
 } // namespace
@@ -205,7 +233,7 @@ std::vector<FdbTable> fdb_parse(std::span<const uint8_t> data) { return parse(da
 
 std::vector<FdbTable> fdb_parse_full(std::span<const uint8_t> data) { return parse(data, true); }
 
-void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& output_path) {
+void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& output_path, bool utf8_text) {
     const std::vector<FdbTable> tables = fdb_parse_full(data);
 
     // Adding to an old database would double every row.
@@ -230,7 +258,7 @@ void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& outp
         std::unique_ptr<sqlite3_stmt, CloseStmt> st(raw_st);
         for (const FdbRow& row : table.rows) {
             for (size_t c = 0; c < row.fields.size(); ++c) {
-                check(raw, bind(raw_st, static_cast<int>(c + 1), row.fields[c]), table.name);
+                check(raw, bind(raw_st, static_cast<int>(c + 1), row.fields[c], utf8_text), table.name);
             }
             check(raw, sqlite3_step(raw_st), table.name);
             check(raw, sqlite3_reset(raw_st), table.name);
