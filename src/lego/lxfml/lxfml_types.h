@@ -62,9 +62,9 @@ namespace lu::assets {
 //         </Joint>
 //       </RigidSystem>
 //     </RigidSystems>
-//     <!-- GroupSystems: always empty in all client files -->
+//     <!-- GroupSystems: usually empty; 151 files have groups -->
 //     <GroupSystems><GroupSystem/></GroupSystems>
-//     <!-- BuildingInstructions: always empty in client files -->
+//     <!-- BuildingInstructions: usually empty; 2 files have steps -->
 //     <BuildingInstructions/>
 //   </LXFML>
 
@@ -134,7 +134,7 @@ struct LxfmlBone {
     int32_t ref_id = 0;
     // Most Bone elements use a 4x3 transformation matrix (12 comma-separated floats:
     // [r00,r01,r02, r10,r11,r12, r20,r21,r22, tx,ty,tz]), but a real minority
-    // (796/227322 in the client corpus) instead use separate angle-axis + translation
+    // (7,421/349,850 in the client corpus) instead use separate angle-axis + translation
     // attributes, matching Camera's two formats. Exactly one of the two is present.
     bool has_transformation = true;
     float transform[12] = {1,0,0, 0,1,0, 0,0,1, 0,0,0};
@@ -168,7 +168,7 @@ struct LxfmlBrick {
 // ── RigidSystems (physics articulation) ───────────────────────────────────────
 
 // Reference to a Rigid element within a Joint constraint. Most use the compact
-// a/z/t vec3 form; a real minority (96/30732 in the client corpus) instead use the
+// a/z/t vec3 form; a real minority (1,274/61,338 in the client corpus) instead use the
 // same 9-scalar ax/ay/az/zx/zy/zz/tx/ty/tz form as GroupRef. Exactly one is present.
 struct LxfmlRigidRef {
     int32_t rigid_ref = 0;
@@ -195,7 +195,7 @@ struct LxfmlGroupRef {
 
 // Physics joint between two rigid bodies or scene groups.
 // type is "hinge" or "ball", the two the client's ReadJoint (0x00966de0) accepts
-// (corpus: 30,579 hinge, 409 ball).
+// (corpus: 30,686 hinge, 409 ball).
 struct LxfmlJoint {
     std::string type;
     std::vector<LxfmlRigidRef> rigid_refs;   // present in RigidSystem joints
@@ -206,7 +206,7 @@ struct LxfmlJoint {
 
 // A rigid body consisting of one or more bones sharing a transformation.
 // boneRefs lists the refID values of Bone elements that make up this rigid. Most use
-// a transformation matrix; a real minority (347/15601 in the client corpus) instead
+// a transformation matrix; a real minority (1,062/29,311 in the client corpus) instead
 // use angle-axis + translation, matching Bone's two formats.
 struct LxfmlRigid {
     int32_t ref_id = 0;
@@ -234,7 +234,7 @@ struct LxfmlRigidSystem {
 // from both LxfmlSceneGroup (v4) and LxfmlV2Group (v2); this is the <Group> element
 // found inside <GroupSystems><GroupSystem>. Recursively nestable (a Group's children
 // can themselves be Group elements — real files exercise this). Present with real
-// data in 151/3730 corpus files; every other file has either no GroupSystems
+// data in 151/3744 corpus files; every other file has either no GroupSystems
 // element or exactly one empty <GroupSystem> child (see LxfmlFile::group_system_count).
 struct LxfmlGroupSystemGroup {
     float transformation[12] = {1,0,0, 0,1,0, 0,0,1, 0,0,0};
@@ -245,7 +245,7 @@ struct LxfmlGroupSystemGroup {
     bool operator==(const LxfmlGroupSystemGroup&) const = default;
 };
 
-// ── Models (v2 LDD-native placement format, 6/3730 corpus files) ───────
+// ── Models (v2 LDD-native placement format, 6/3744 corpus files) ───────
 //
 // A wholly distinct sub-format from v4 Scene / v5 Bricks: uses rotation-pivot
 // attributes (rotPivW/X/Y/Z, a quaternion) instead of angle-axis or a matrix, has
@@ -409,18 +409,20 @@ struct LxfmlSceneModel {
 };
 
 struct LxfmlScene {
-    bool has_camera_ref_id = true; // real files omit this attribute 311/715 of the time
+    bool has_camera_ref_id = true; // real files omit this attribute 773/1,702 of the time
     int32_t camera_ref_id = -1;
     std::vector<LxfmlSceneModel> models;
 
     bool operator==(const LxfmlScene&) const = default;
 };
 
-// ── BuildingInstructions content (real but very rare: 1/3730 corpus files) ──
+// ── BuildingInstructions content (real but very rare: 2 corpus files) ──
 //
-// Contrary to the old "always empty" assumption, BuildingInstructions can contain a
-// real, recursively-nested build sequence: <BuildingInstructions><BuildingInstruction>
-// <Step name=... [cameraRefID=...]><PartRef partRefID=.../>...(nested Step)...</Step>.
+// A nested build sequence, spelled differently by version:
+//   v4: <Step name=... [cameraRefID=...]><PartRef partRefID=.../> ... nested <Step> ...
+//   v5: <BuildingInstruction name=...><Camera cameraRef=.../>
+//         <Step name=...><Camera cameraRef=.../><PartRef partRef=.../> ... nested <Step> ...
+// (client: v5 partRef 0x967403, cameraRef 0x967608). The writer goes by the file's format.
 
 struct LxfmlPartRef {
     int32_t part_ref_id = 0;
@@ -428,10 +430,19 @@ struct LxfmlPartRef {
     bool operator==(const LxfmlPartRef&) const = default;
 };
 
+// v5: a <Camera cameraRef> among the steps of an instruction or step.
+struct LxfmlStepCamera {
+    int32_t camera_ref = 0;
+    int32_t before_step = 0;  // stands before this one of the parent's `steps`
+
+    bool operator==(const LxfmlStepCamera&) const = default;
+};
+
 struct LxfmlStep {
     std::string name;
-    bool has_camera_ref_id = false;
+    bool has_camera_ref_id = false;        // v4
     int32_t camera_ref_id = 0;
+    std::vector<LxfmlStepCamera> cameras;  // v5
     std::vector<LxfmlPartRef> part_refs;
     std::vector<LxfmlStep> steps; // nested sub-steps
 
@@ -439,6 +450,8 @@ struct LxfmlStep {
 };
 
 struct LxfmlBuildingInstruction {
+    std::string name;                      // v5
+    std::vector<LxfmlStepCamera> cameras;  // v5
     std::vector<LxfmlStep> steps;
 
     bool operator==(const LxfmlBuildingInstruction&) const = default;
@@ -453,7 +466,7 @@ struct LxfmlBuildingInstruction {
 // many children it has.
 
 // Which top-level placement format this file uses. Exactly one is ever present in a
-// real file (2021 Bricks / 1703 Scene / 6 Models out of 3730 corpus files) — the
+// real file (2035 Bricks / 1703 Scene / 6 Models out of 3744 corpus files) — the
 // writer picks the matching serializer based on this rather than re-deriving it from
 // which vector happens to be non-empty.
 enum class LxfmlFormat {
@@ -468,7 +481,7 @@ struct LxfmlFile {
     int32_t version_minor = 0;
     std::string name;
 
-    // 250/2429 real files use "\r\r\n" as the line ending EVERYWHERE in the file
+    // 277/3744 real files use "\r\r\n" as the line ending EVERYWHERE in the file
     // (not just after the declaration); the other 2179 use plain "\r\n" — a clean,
     // whole-file, binary split with zero mixed files, evidently from a distinct save
     // path in whatever wrote these particular files (all still Windows-newline-based,
@@ -501,13 +514,13 @@ struct LxfmlFile {
     // file, but modeled as a vector rather than assumed). Each GroupSystem holds zero
     // or more top-level <Group> elements (see LxfmlGroupSystemGroup) — real files are
     // usually empty here (contrary to the format's old "always empty" assumption; see
-    // LxfmlGroupSystemGroup's doc comment), but 151/3730 corpus files have real grouping data.
+    // LxfmlGroupSystemGroup's doc comment), but 151/3744 corpus files have real grouping data.
     bool has_group_systems = false;
     std::vector<std::vector<LxfmlGroupSystemGroup>> group_systems;
 
     // BuildingInstructions: present in 3 shapes in real files — self-closed
     // (<BuildingInstructions/>), open-empty with whitespace, or fully absent. The vast
-    // majority of real files (3729/3730) are one of these 3 shapes with no real content;
+    // majority of real files (3742/3744) are one of these 3 shapes with no real content;
     // exactly 1 real file has genuine <BuildingInstruction><Step>... data (see
     // LxfmlBuildingInstruction), in which case the shape is OpenEmpty and
     // building_instruction_data holds the parsed content.

@@ -37,6 +37,10 @@ std::string ldf_value_text(const LdfEntry& e) {
 std::string ldf_write_text(const std::vector<LdfEntry>& entries) {
     std::string text;
     for (auto& e : entries) {
+        // Every reader ends an entry at a line break. A comma is fine for ldf_parse (boot.cfg),
+        // but not for the client's reader of .lvl configs; the .lvl writer checks that.
+        if (e.key.find_first_of("\n=") != std::string::npos || e.raw_value.find('\n') != std::string::npos)
+            throw std::invalid_argument("LDF: entry '" + e.key + "' has a line break, which would end it early");
         text += e.key;
         text += '=';
         if (e.type != LdfType::Unknown) {

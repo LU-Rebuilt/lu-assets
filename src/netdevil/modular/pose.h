@@ -28,7 +28,7 @@ struct Pose {
         Pose result = *this;
         result.scale *= n.scale;
         require(std::isfinite(result.scale) && result.scale != 0, "NIF: invalid scale");
-        if (placement) return result; // LU replaces object root pose, retaining its scale
+        if (placement) return result; // the object's own placement replaces it, all but the scale
         result.origin = point(n.translation);
         auto [x,y,z,w] = n.rotation;
         const float len = std::sqrt(x*x+y*y+z*z+w*w);

@@ -135,7 +135,8 @@ TEST(LDF, NameValueNoColonHasNoTypeAndNoValue) {
     auto e = ldf_parse_name_value("a=plain,noequals,b=");
     ASSERT_EQ(e.size(), 2u);
     EXPECT_EQ(e[0].type_id, -1);
-    EXPECT_TRUE(e[0].raw_value.empty());
+    EXPECT_EQ(std::get<std::string>(e[0].value), "");
+    EXPECT_EQ(ldf_entry_to_string(e[0]), "a=plain");  // the text is kept for writing
     EXPECT_EQ(e[1].key, "b");
 }
 
@@ -174,4 +175,32 @@ TEST(LDF, JsonKeepsAValueWithACarriageReturn) {
     EXPECT_EQ(back.raw_value, "x\r");
     EXPECT_EQ(std::get<std::string>(back.value), "x\r");
     EXPECT_EQ(ldf_write_text({back}), "a=0:x\r\n");
+}
+
+TEST(LDF, ClientBoolTakesOnlyZeroAndOne) {
+    EXPECT_EQ(std::get<bool>(ldf_parse_value(LdfType::Bool, "1")), true);
+    EXPECT_EQ(std::get<bool>(ldf_parse_value(LdfType::Bool, "0")), false);
+    EXPECT_EQ(std::get<bool>(ldf_parse_value(LdfType::Bool, "96")), false);
+}
+
+TEST(LDF, WriterRefusesWhatWouldSplit) {
+    LdfEntry e;
+    e.key = "k";
+    e.type = LdfType::WString;
+    e.type_id = 0;
+    e.raw_value = "a\nb";
+    e.value = std::string("a\nb");
+    EXPECT_THROW(ldf_write_text({e}), std::invalid_argument);
+    // boot.cfg lines end in a comma, which ldf_parse keeps.
+    EXPECT_EQ(ldf_write_text(ldf_parse("SERVERNAME=0:Test,\n")), "SERVERNAME=0:Test,\n");
+}
+
+TEST(LDF, EntryToStringKeepsTypeAndDigits) {
+    auto e = ldf_parse_name_value("a=3:0.0000001\nb=6:x\nc=1:5\nd=3:\ne=");
+    EXPECT_EQ(ldf_entry_to_string(e[0]), "a=3:0.0000001");
+    EXPECT_EQ(ldf_entry_to_string(e[1]), "b=6:x");
+    EXPECT_EQ(ldf_entry_to_string(e[3]), "d=3:");
+    EXPECT_EQ(ldf_entry_to_string(e[4]), "e=");
+    e[2].value = int32_t{7};
+    EXPECT_EQ(ldf_entry_to_string(e[2]), "c=1:7");
 }

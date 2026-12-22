@@ -36,17 +36,21 @@ LxfmlFile → assemble_lxfml(lxfml, loader) → AssemblyResult
 | Function | Description |
 |----------|-------------|
 | `assemble_lxfml(lxfml, loader)` | Assemble full model → `AssemblyResult` with per-brick meshes |
-| `brick_color_lookup(material_id)` | LEGO material ID → `BrickColor` RGBA (80+ materials supported) |
+| `brick_color_lookup(material_id)` | LEGO material ID → `BrickColor`, linear RGBA |
+| `brick_material(material_id)` | The same material as the client stores it: sRGB, alpha, type |
 
 ## Color Database
 
-The color lookup table maps LEGO material IDs to RGBA values. Covers all materials used in LEGO Universe including:
-- Standard colors (Bright Red 21, Bright Blue 23, Bright Yellow 24, etc.)
-- Dark/medium variants
-- Transparent materials (alpha < 1.0)
-- Metallic and special finishes
+`brick_colors` is `Materials.xml` of 1.10.64's `res/brickdb.zip`, the file the client loads
+(`0x95cec9`, `0x959b20`): 165 materials with 8-bit sRGB color, alpha (150 for the transparent
+ones, 255 for the rest) and type. "Steel" is IDs 145 to 150, 168 and 298; 129 is
+glitter, and the rest is plastic. The CDClient's `BrickColors` table holds 53 of these colors, nearly all within 3
+levels of this file.
+
+An ID that is not in the file gives white, as in the client (`0xb75f32`, and the brick library's
+own default at `0x908d00`). 236 parts in 1.10.64's models have material 0, which is such an ID.
 
 ## References
 
-- [lu-toolbox](https://github.com/Squareville/lu-toolbox) — assembly pipeline and material color database
+- [lu-toolbox](https://github.com/Squareville/lu-toolbox) — assembly pipeline
 - [NexusDashboard](https://github.com/DarkflameUniverse/NexusDashboard) — LXFML rendering pipeline reference

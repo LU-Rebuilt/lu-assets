@@ -25,14 +25,14 @@ struct LuTriggersError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-// Read by the client's LWOTriggerCommand::ReadFromXml (0x0107f4ca): id and target are
+// Read by the client's LWOTriggerCommand::ReadFromXml (0x0107f370): id and target are
 // required (the command is dropped without them); targetName and args are optional.
 struct LuTriggerCommand {
     std::string id;
     std::string target;
-    bool has_target_name = false;  // 686/3904 corpus commands
+    bool has_target_name = false;  // 687/3921 corpus commands
     std::string target_name;
-    bool has_args = true;          // absent on 188/3904
+    bool has_args = true;          // absent on 188/3921
     std::string args;
 
     bool operator==(const LuTriggerCommand&) const = default;
@@ -53,8 +53,8 @@ struct LuTrigger {
     bool operator==(const LuTrigger&) const = default;
 };
 
-// LevelTriggerManager::ReadTriggersXml (0x01089875) reads nextID, then each <trigger>
-// through LWOTriggerDefinition::ReadFromXml (0x01086878: id, enabled, <event>s).
+// LevelTriggerManager::ReadTriggersXml (0x01089780) reads nextID, then each <trigger>
+// through LWOTriggerDefinition::ReadFromXml (0x010867f0: id, enabled, <event>s).
 struct LuTriggersFile {
     uint32_t next_id = 0;
     std::vector<LuTrigger> triggers;

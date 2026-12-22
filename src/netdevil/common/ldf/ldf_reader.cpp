@@ -64,10 +64,11 @@ LdfValue parse_value_impl(LdfType type, std::string_view raw) {
         return v;
     }
     case LdfType::Bool: {
-        // "0" → false, "1" → true
+        // The client starts at false, and its reader takes only 0 and 1 (0x786836): any
+        // other number leaves it false.
         uint32_t v = 0;
         std::from_chars(raw.data(), raw.data() + raw.size(), v);
-        return v != 0;
+        return v == 1;
     }
     case LdfType::U64: {
         uint64_t v = 0;
@@ -166,6 +167,7 @@ std::vector<LdfEntry> ldf_parse_name_value(std::string_view text) {
         if (colon == std::string_view::npos) {
             e.type_id = -1;
             e.type = LdfType::Unknown;
+            e.raw_value = std::string(rest);
             e.value = std::string();
         } else {
             e.type_id = client_wtoi(rest.substr(0, colon));
@@ -186,8 +188,14 @@ std::string ldf_entry_to_string(const LdfEntry& e, bool include_key) {
         result = e.key + '=';
     }
 
+    // Read from an entry without "type:"
+    if (e.type_id == -1 && e.type == LdfType::Unknown) return result + e.raw_value;
+
     // Append type_id
-    result += std::to_string(static_cast<int>(e.type)) + ':';
+    result += std::to_string(e.type == LdfType::Unknown ? e.type_id : static_cast<int>(e.type)) + ':';
+
+    // The text as read, when it still says what the value is
+    if (ldf_parse_value(e.type, e.raw_value) == e.value) return result + e.raw_value;
 
     // Append value
     std::visit([&](const auto& v) {
@@ -196,6 +204,10 @@ std::string ldf_entry_to_string(const LdfEntry& e, bool include_key) {
             result += v;
         } else if constexpr (std::is_same_v<T, bool>) {
             result += v ? "1" : "0";
+        } else if constexpr (std::is_floating_point_v<T>) {
+            char buf[64];
+            auto r = std::to_chars(buf, buf + sizeof(buf), v);
+            result.append(buf, r.ptr);
         } else {
             result += std::to_string(v);
         }

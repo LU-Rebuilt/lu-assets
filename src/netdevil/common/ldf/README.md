@@ -37,10 +37,10 @@ ID   Type      Storage       Description
 3    Float     float         Single-precision float
 4    Double    double        Double-precision float
 5    U32       uint32_t      Unsigned 32-bit integer
-7    Bool      bool          Boolean (stored as "0" or "1")
+7    Bool      bool          Boolean: "1" is true. The client takes any other number as false
 8    U64       uint64_t      Unsigned 64-bit integer
 9    ObjId     int64_t       Signed 64-bit object ID (LWOOBJID)
-13   Utf8      string        UTF-8 string
+13   Utf8      string        8-bit string: the client keeps the low byte of each UTF-16 unit
 ```
 
 ## Binary LDF Layout (LUZ paths)
@@ -51,9 +51,9 @@ Offset  Size  Type      Field
 0x00    4     u32       count — number of key-value pairs
   Per pair (count times):
   +0x00  1    u8        key_len
-  +0x01  N    wchar[N]  key — UTF-16LE encoded (N = key_len)
-  +N     1    u8        value_len
-  +N+1   M    wchar[M]  value — UTF-16LE encoded (M = value_len)
+  +0x01  2N   wchar[N]  key — UTF-16LE encoded (N = key_len)
+  +1+2N  1    u8        value_len
+  +2+2N  2M   wchar[M]  value — UTF-16LE encoded (M = value_len)
 ```
 
 ## Version
@@ -64,7 +64,8 @@ No versioning -- both text and binary LDF use a single format with no version fi
 
 - Text LDF: type IDs 2, 6, 10-12, 14+ are not used in practice
 - Text LDF strings are encoded as UTF-16LE in the source file, decoded losslessly to UTF-8
-- Binary LDF stores raw string pairs without type ID encoding
+- Binary LDF values carry the type too, as in `7:1`; the client gives them to the same type
+  parser (0x108bfef). `ldf_parse_binary` returns them as text
 - The format is used in LVL chunk 2001 (object config), LUZ path waypoints, and network replication
 - `LdfEntry` holds both the value text as the file spelled it (`raw_value`, which writers
   emit) and the typed `value`. To edit an entry set both (`value = ldf_parse_value(type,

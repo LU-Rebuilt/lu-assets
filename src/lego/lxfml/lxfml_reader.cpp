@@ -567,9 +567,12 @@ LxfmlStep parse_step(const XNode& node) {
     }
     for (auto& child : node.children()) {
         std::string_view tag = child.name();
-        if (tag == "PartRef") {
+        if (tag == "Camera") {
+            s.cameras.push_back({child.attribute("cameraRef").as_int(), static_cast<int32_t>(s.steps.size())});
+        } else if (tag == "PartRef") {
             LxfmlPartRef pr;
-            pr.part_ref_id = child.attribute("partRefID").as_int();
+            auto id = child.attribute("partRef");  // v5
+            pr.part_ref_id = (id ? id : child.attribute("partRefID")).as_int();
             s.part_refs.push_back(pr);
         } else if (tag == "Step") {
             s.steps.push_back(parse_step(child));
@@ -790,7 +793,7 @@ LxfmlFile lxfml_parse(const XmlDocument& doc) {
     }
 
     // <GroupSystems> — one entry per <GroupSystem> child; each may hold real <Group>
-    // grouping data (151/3730 corpus files) or be empty (the common case).
+    // grouping data (151/3744 corpus files) or be empty (the common case).
     if (auto gs_node = root.child("GroupSystems")) {
         lxfml.has_group_systems = true;
         for (auto& gs : gs_node.children("GroupSystem")) {
@@ -802,8 +805,8 @@ LxfmlFile lxfml_parse(const XmlDocument& doc) {
         }
     }
 
-    // <BuildingInstructions> — 3 real shapes: self-closed, open-empty, or (in exactly 1
-    // corpus file) genuine nested <BuildingInstruction><Step> content.
+    // <BuildingInstructions> — 3 real shapes: self-closed, open-empty, or (in 2
+    // corpus files) genuine nested <BuildingInstruction><Step> content.
     if (auto bi = root.child("BuildingInstructions")) {
         bi.use();
         lxfml.building_instructions = bi.self_closed()
@@ -811,8 +814,13 @@ LxfmlFile lxfml_parse(const XmlDocument& doc) {
             : LxfmlFile::ElementShape::OpenEmpty;
         for (auto& bi_node : bi.children("BuildingInstruction")) {
             LxfmlBuildingInstruction inst;
-            for (auto& step_node : bi_node.children("Step")) {
-                inst.steps.push_back(parse_step(step_node));
+            inst.name = bi_node.attribute("name").as_string();
+            for (auto& child : bi_node.children()) {
+                std::string_view tag = child.name();
+                if (tag == "Camera")
+                    inst.cameras.push_back({child.attribute("cameraRef").as_int(), static_cast<int32_t>(inst.steps.size())});
+                else if (tag == "Step")
+                    inst.steps.push_back(parse_step(child));
             }
             lxfml.building_instruction_data.push_back(std::move(inst));
         }

@@ -9,6 +9,7 @@ int main(int argc,char** argv) try {
     auto rocket=parse_lots("1:4713+1:4714+1:4715");
     if(rocket!=std::vector<int32_t>{4713,4714,4715} ||
        rocket!=parse_lots("0:1:4713+1:4714+1:4715") ||
+       rocket!=parse_lots("4713;4714,1:4715") ||
        parse_lots("1:1+1:2+1:3+1:4+1:5+1:6+1:7").size()!=7)
         throw std::runtime_error("LDF parsing");
     for(auto bad:{"", "1:1+1:2","1:1+1:1+1:2","1:2+1:3+1:0","1:2+1:3+1:4+",

@@ -2,6 +2,7 @@
 #include "lego/lxfml/lxfml_reader.h"
 #include "lego/lxfml/lxfml_writer.h"
 #include "lego/lxfml/lxfml_convert.h"
+#include "lego/brick_assembly/brick_assembly.h"
 
 #include <cmath>
 #include <string>
@@ -503,4 +504,67 @@ TEST(LXFML, OtherMetaItemsAndOrthographicCameraRoundTrip) {
     EXPECT_TRUE(f.cameras[0].orthographic);
     auto again = lxfml_parse(to_bytes(lxfml_write(f)));
     EXPECT_EQ(again, f);
+}
+
+// v5 names the references partRef and cameraRef, and puts cameras between the steps.
+TEST(LXFML, V5BuildingInstructions) {
+    const std::string xml =
+        "<LXFML versionMajor=\"5\" versionMinor=\"0\" name=\"x\">"
+        "<Bricks><Brick refID=\"0\" designID=\"3005\"><Part refID=\"0\" designID=\"3005\" materials=\"21\">"
+        "<Bone refID=\"0\" transformation=\"1,0,0,0,1,0,0,0,1,0,0,0\"/></Part></Brick></Bricks>"
+        "<BuildingInstructions><BuildingInstruction name=\"Guide\"><Camera cameraRef=\"1\"/>"
+        "<Step name=\"S1\"><Camera cameraRef=\"2\"/><Step name=\"S1a\"><PartRef partRef=\"25\"/></Step>"
+        "<Camera cameraRef=\"3\"/><Step name=\"S1b\"><PartRef partRef=\"7\"/></Step></Step>"
+        "</BuildingInstruction></BuildingInstructions></LXFML>";
+    const auto f = lxfml_parse(to_bytes(xml));
+    EXPECT_TRUE(f.unmodeled.empty());
+    ASSERT_EQ(f.building_instruction_data.size(), 1u);
+    const auto& g = f.building_instruction_data[0];
+    EXPECT_EQ(g.name, "Guide");
+    ASSERT_EQ(g.cameras.size(), 1u);
+    const auto& step = g.steps.at(0);
+    ASSERT_EQ(step.cameras.size(), 2u);
+    EXPECT_EQ(step.cameras[1].camera_ref, 3);
+    EXPECT_EQ(step.cameras[1].before_step, 1);
+    EXPECT_EQ(step.steps.at(0).part_refs.at(0).part_ref_id, 25);
+    const auto text = lxfml_write(f);
+    EXPECT_NE(text.find("<PartRef partRef=\"25\"/>"), std::string::npos);
+    EXPECT_EQ(lxfml_parse(to_bytes(text)).building_instruction_data, f.building_instruction_data);
+}
+
+TEST(LXFML, UpconvertKeepsAV5File) {
+    auto src = lxfml_parse(to_bytes(MINIMAL_LXFML));
+    src.has_rigid_systems = true;
+    src.building_instruction_data.resize(1);
+    const auto v5 = lxfml_upconvert_to_v5(src);
+    EXPECT_TRUE(v5.has_rigid_systems);
+    EXPECT_EQ(v5.building_instruction_data.size(), 1u);
+}
+
+// Bones written as an axis and an angle are placed like the ones written as a matrix.
+TEST(BrickAssembly, AngleAxisBones) {
+    LxfmlFile f;
+    f.bricks.resize(1);
+    f.bricks[0].parts.resize(1);
+    auto& part = f.bricks[0].parts[0];
+    part.materials = "21";
+    LxfmlBone bone;
+    bone.has_transformation = false;
+    bone.angle = 90;
+    bone.ay = 1;
+    bone.tx = 10;
+    part.bones = {bone};
+    const auto r = assemble_lxfml(f, [](int, int sub) {
+        BrickGeometry g;
+        if (sub == 0) {
+            g.vertices.resize(3);
+            g.vertices[0].position.x = 1;
+            g.indices = {0, 1, 2};
+        }
+        return g;
+    });
+    ASSERT_EQ(r.bricks.size(), 1u);
+    EXPECT_NEAR(r.bricks[0].vertices[0], 10.0f, 1e-5f);
+    EXPECT_NEAR(r.bricks[0].vertices[2], -1.0f, 1e-5f);
+    EXPECT_NEAR(r.bricks[0].vertices[3], 10.0f, 1e-5f);
 }

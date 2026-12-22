@@ -14,7 +14,8 @@ namespace lu::assets {
 std::string ldf_value_text(const LdfEntry& e);
 
 // Serialize LDF entries back to the text format used in LVL config strings
-// ("key=type:value" lines), each value as ldf_value_text gives it.
+// ("key=type:value" lines), each value as ldf_value_text gives it. Throws
+// std::invalid_argument for a line break, or '=' in a key.
 std::string ldf_write_text(const std::vector<LdfEntry>& entries);
 
 // Write binary LDF config (LUZ waypoint format): u32 count + (u1_wstr key + u1_wstr value) pairs.

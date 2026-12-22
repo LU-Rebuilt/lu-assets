@@ -7,6 +7,13 @@ LxfmlFile lxfml_upconvert_to_v5(const LxfmlFile& src) {
         throw LxfmlError("LXFML upconvert: source has no placement data (format == None)");
     }
 
+    if (src.format == LxfmlFormat::Bricks) {
+        LxfmlFile same = src;
+        same.version_major = 5;
+        same.version_minor = 0;
+        return same;
+    }
+
     LxfmlFile out;
 
     // v5 Bricks uses versionMajor="5" versionMinor="0" (v4 Scene is "4"/"0",
@@ -25,18 +32,12 @@ LxfmlFile lxfml_upconvert_to_v5(const LxfmlFile& src) {
     out.meta = src.meta;
     out.has_cameras = src.has_cameras;
     out.cameras = src.cameras;
+    for (auto& c : out.cameras) c.has_orthographic = c.orthographic = false;
 
     // The parser already flattens every format (Scene/Models as well as Bricks) into
     // the unified `bricks` vector using the same angle-axis -> 4x3-matrix math a real
     // v5 Bone uses, so the placed-brick geometry is ready to emit as-is.
     out.bricks = src.bricks;
-
-    // A camera reference on the <Bricks> element only exists in the v5 form; carry it
-    // through when the source was already v5, otherwise leave it unset.
-    if (src.format == LxfmlFormat::Bricks) {
-        out.has_bricks_camera_ref = src.has_bricks_camera_ref;
-        out.bricks_camera_ref = src.bricks_camera_ref;
-    }
 
     // Everything else (Scene Groups/Joints, v2 assembly grouping / SubBrick overrides,
     // GroupSystems, RigidSystems, BuildingInstructions, Prepacks) has no representation

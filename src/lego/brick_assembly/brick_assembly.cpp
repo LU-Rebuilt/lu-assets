@@ -1,5 +1,7 @@
 #include "lego/brick_assembly/brick_assembly.h"
+#include "lego/brick_assembly/brick_definition.h"
 
+#include <array>
 #include <cmath>
 #include <string>
 #include <sstream>
@@ -47,6 +49,14 @@ void apply_rotation(const float m[12], float& nx, float& ny, float& nz) {
 void assemble_part(const LxfmlPart& part,
                    const BrickGeometryLoader& loader,
                    AssembledBrick& out) {
+    // A bone is written as a matrix or as an axis and an angle.
+    std::vector<std::array<float, 12>> bones;
+    for (const auto& b : part.bones) {
+        const BrickTransform t = bone_transform(b);
+        bones.push_back({t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2],
+                         t.c[0], t.c[1], t.c[2], t.t[0], t.t[1], t.t[2]});
+    }
+
     // Load all geometry sub-parts (.g, .g1, .g2, ...)
     for (int pi = 0; ; ++pi) {
         BrickGeometry geom;
@@ -64,7 +74,7 @@ void assemble_part(const LxfmlPart& part,
         // LXFML bone transform. The client also folds a second per-bone matrix into each
         // bone's before blending, which this does not model; for rigid parts (one bone,
         // or no weights) the result is the first bone's transform, as before.
-        const bool skinned = geom.has_weights && part.bones.size() > 1;
+        const bool skinned = geom.has_weights && bones.size() > 1;
 
         uint32_t base_vertex = static_cast<uint32_t>(out.vertices.size() / 3);
 
@@ -84,11 +94,11 @@ void assemble_part(const LxfmlPart& part,
 
             float bx = 0, by = 0, bz = 0, bnx = 0, bny = 0, bnz = 0, total = 0;
             for (const auto& w : weights) {
-                if (w.bone >= part.bones.size()) continue;
+                if (w.bone >= bones.size()) continue;
                 float x = src.position.x, y = src.position.y, z = src.position.z;
                 float ox = src.normal.x, oy = src.normal.y, oz = src.normal.z;
-                apply_transform(part.bones[w.bone].transform, x, y, z);
-                apply_rotation(part.bones[w.bone].transform, ox, oy, oz);
+                apply_transform(bones[w.bone].data(), x, y, z);
+                apply_rotation(bones[w.bone].data(), ox, oy, oz);
                 bx += w.weight * x; by += w.weight * y; bz += w.weight * z;
                 bnx += w.weight * ox; bny += w.weight * oy; bnz += w.weight * oz;
                 total += w.weight;
@@ -99,9 +109,9 @@ void assemble_part(const LxfmlPart& part,
                 float len = std::sqrt(bnx * bnx + bny * bny + bnz * bnz);
                 if (len > 1e-8f) { bnx /= len; bny /= len; bnz /= len; }
                 nx = bnx; ny = bny; nz = bnz;
-            } else if (!part.bones.empty()) {
-                apply_transform(part.bones[0].transform, px, py, pz);
-                apply_rotation(part.bones[0].transform, nx, ny, nz);
+            } else if (!bones.empty()) {
+                apply_transform(bones[0].data(), px, py, pz);
+                apply_rotation(bones[0].data(), nx, ny, nz);
             }
 
             out.vertices.push_back(px);

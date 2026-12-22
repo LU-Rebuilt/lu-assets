@@ -1,21 +1,31 @@
 #pragma once
-// brick_colors.h — LEGO material color ID -> RGBA lookup.
-// Color values sourced from lu-toolbox materials database (linear color space).
-// Covers opaque, transparent, metallic, and glow material categories.
+// brick_colors.h — LEGO material ID -> color, as the client has it.
 //
-// References:
-//   - lu-toolbox (github.com/Squareville/lu-toolbox) — materials database (color ID -> RGBA values)
+// The table is Materials.xml of 1.10.64's res/brickdb.zip, which the client loads
+// (legouniverse.exe 0x95cec9, 0x959b20). Its values are ordinary 8-bit sRGB; the lookup
+// returns linear light, for shading.
 
 #include <cstdint>
 
 namespace lu::assets {
 
 struct BrickColor {
-    float r, g, b, a;
+    float r, g, b, a;  // linear; alpha as stored
 };
 
-// Look up a LEGO material color by its integer ID.
-// Returns black (ID 26) for unknown IDs.
+enum class BrickMaterialType { Plastic, Steel, Glitter };  // "shinyPlastic", "shinySteel", "glitter"
+
+struct BrickMaterial {
+    int id;
+    uint8_t r, g, b, a;  // sRGB; alpha 150 for the transparent ones
+    BrickMaterialType type;
+};
+
+// The material, or null for an ID the client's file does not have.
+const BrickMaterial* brick_material(int material_id);
+
+// The material's color. Unknown IDs, such as the 0 some models have, give white, as in the
+// client (0xb75f32).
 BrickColor brick_color_lookup(int material_id);
 
 } // namespace lu::assets

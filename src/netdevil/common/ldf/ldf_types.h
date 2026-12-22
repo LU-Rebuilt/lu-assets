@@ -26,8 +26,7 @@ namespace lu::assets {
 // and legouniverse.exe object config string parsing.
 //
 // LUZ binary LDF (u32 count + wstr8 key + wstr8 value pairs) is parsed by
-// ldf_parse_binary() in ldf_reader.h. It stores raw string pairs without
-// the type_id encoding used in text LDF.
+// ldf_parse_binary() in ldf_reader.h. The values are text with the same "type:" prefix.
 
 // eLDFType values (from DarkflameServer LDFFormat.h + Ghidra RE).
 enum class LdfType : uint8_t {
@@ -36,10 +35,10 @@ enum class LdfType : uint8_t {
     Float    = 3,   // Single-precision float
     Double   = 4,   // Double-precision float
     U32      = 5,   // Unsigned 32-bit integer
-    Bool     = 7,   // Boolean (stored as "0" or "1")
+    Bool     = 7,   // Boolean: "1" is true; the client takes other numbers as false
     U64      = 8,   // Unsigned 64-bit integer
     ObjId    = 9,   // Signed 64-bit object ID (LWOOBJID)
-    Utf8     = 13,  // UTF-8 string
+    Utf8     = 13,  // 8-bit string
     Unknown  = 255, // Unrecognised type_id — raw_value holds the original value string
 };
 
@@ -75,7 +74,7 @@ struct LdfEntry {
     // ldf_parse_name_value. 255 = not known (entries built in code before this field).
     int32_t     type_id = 255;
 };
-// Raw string key-value pairs (no type IDs). Used by LUZ binary LDF in
+// Key-value pairs as text, the value with its "type:" prefix. Used by LUZ binary LDF in
 // path waypoint configs.
 using LdfConfig = std::vector<std::pair<std::string, std::string>>;
 

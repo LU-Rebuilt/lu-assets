@@ -38,23 +38,26 @@ indentation, " />" on commands, "\r\n" line endings.
   - `id` (string, required): command type (e.g. "updateMission", "fireEvent", "toggleTrigger")
   - `target` (string, required): what the command acts on ("self", "target", "objGroup", ...)
   - `targetName` (string, optional): the name for targets that need one, such as the
-    object group for `target="objGroup"`. 686 of the 3,904 corpus commands have it.
+    object group for `target="objGroup"`. 687 of the 3,921 corpus commands have it.
   - `args` (string, optional): comma-separated command arguments. 188 commands omit it.
 
 ## How the client reads it (Ghidra, legouniverse.exe)
 
-- `LevelTriggerManager::ReadTriggersXml` (0x01089875) loads the file with TinyXML, reads
+- `LevelTriggerManager::ReadTriggersXml` (0x01089780) loads the file with TinyXML, reads
   `nextID` from `<triggers>`, then each `<trigger>`.
-- `LWOTriggerDefinition::ReadFromXml` (0x01086878) reads `id` (required) and `enabled`
+- `LWOTriggerDefinition::ReadFromXml` (0x010867f0) reads `id` (required) and `enabled`
   (an integer), then each `<event>`.
-- `LWOTriggerCommand::ReadFromXml` (0x0107f4ca) reads `id` and `target` (both required;
+- `LWOTriggerCommand::ReadFromXml` (0x0107f370) reads `id` and `target` (both required;
   an unknown command id or target drops the command), then `targetName` and `args`.
+
+An event with an unknown id or without a valid command is dropped (0x010834ef, 0x01083610), and
+so is a trigger without a valid event (0x01086933).
 
 ## Reading and writing in lu-assets
 
 `lutriggers_parse` reads from the lossless XML tree (common/xml) and lists anything the
 model does not hold in `LuTriggersFile::unmodeled`. `lutriggers_write` writes the model in
-the corpus style above. All 327 readable corpus files come back byte for byte. The other
+the corpus style above. All 329 readable corpus files come back byte for byte. The other
 96 are damaged SD0-compressed copies the client could not read either; see
 archive/sd0/README.md.
 

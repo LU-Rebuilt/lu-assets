@@ -121,7 +121,9 @@ BrickTransform bone_transform(const LxfmlBone& bone) {
     float x=bone.ax,y=bone.ay,z=bone.az;
     if (rad==0) return {{1,0,0},{0,1,0},{0,0,1},{bone.tx,bone.ty,bone.tz}};
     float norm=std::hypot(x,y,z);
-    if (!std::isfinite(norm) || norm==0) throw std::runtime_error("invalid rotation axis");
+    if (!std::isfinite(norm)) throw std::runtime_error("invalid rotation axis");
+    // The client takes an axis of no length as no rotation (0x90c420).
+    if (norm==0) return {{1,0,0},{0,1,0},{0,0,1},{bone.tx,bone.ty,bone.tz}};
     x/=norm; y/=norm; z/=norm;
     float k=std::cos(rad),s=std::sin(rad),r=1-k;
     return {{k+x*x*r,y*x*r+s*z,z*x*r-s*y},{x*y*r-s*z,k+y*y*r,z*y*r+s*x},

@@ -556,18 +556,33 @@ void write_group_system_group(XmlBuilder& xml, int depth, const LxfmlGroupSystem
     xml.close(depth, "Group");
 }
 
-void write_step(XmlBuilder& xml, int depth, const LxfmlStep& s) {
+void write_step(XmlBuilder& xml, int depth, const LxfmlStep& s, bool v5);
+
+// The steps with the cameras that stand between them.
+void write_steps(XmlBuilder& xml, int depth, const std::vector<LxfmlStep>& steps,
+                 const std::vector<LxfmlStepCamera>& cameras, bool v5) {
+    for (size_t i = 0; i <= steps.size(); ++i) {
+        for (const auto& c : cameras) {
+            // One placed past the last step goes to the end.
+            const size_t at = std::min(static_cast<size_t>(std::max(c.before_step, 0)), steps.size());
+            if (at == i) xml.self_closed(depth, "Camera", {{"cameraRef", std::to_string(c.camera_ref)}});
+        }
+        if (i < steps.size()) write_step(xml, depth, steps[i], v5);
+    }
+}
+
+void write_step(XmlBuilder& xml, int depth, const LxfmlStep& s, bool v5) {
     std::vector<Attr> attrs = {{"name", s.name}};
     if (s.has_camera_ref_id) attrs.push_back({"cameraRefID", std::to_string(s.camera_ref_id)});
-    if (s.part_refs.empty() && s.steps.empty()) {
+    if (s.part_refs.empty() && s.steps.empty() && s.cameras.empty()) {
         xml.self_closed(depth, "Step", attrs);
         return;
     }
     xml.open(depth, "Step", attrs);
     for (const auto& pr : s.part_refs) {
-        xml.self_closed(depth + 1, "PartRef", {{"partRefID", std::to_string(pr.part_ref_id)}});
+        xml.self_closed(depth + 1, "PartRef", {{v5 ? "partRef" : "partRefID", std::to_string(pr.part_ref_id)}});
     }
-    for (const auto& sub : s.steps) write_step(xml, depth + 1, sub);
+    write_steps(xml, depth + 1, s.steps, s.cameras, v5);
     xml.close(depth, "Step");
 }
 
@@ -714,12 +729,14 @@ std::string lxfml_write(const LxfmlFile& lxfml) {
             } else {
                 xml.open(1, "BuildingInstructions", {});
                 for (const auto& bi : lxfml.building_instruction_data) {
-                    if (bi.steps.empty()) {
-                        xml.self_closed(2, "BuildingInstruction", {});
+                    std::vector<Attr> attrs;
+                    if (!bi.name.empty()) attrs.push_back({"name", bi.name});
+                    if (bi.steps.empty() && bi.cameras.empty()) {
+                        xml.self_closed(2, "BuildingInstruction", attrs);
                         continue;
                     }
-                    xml.open(2, "BuildingInstruction", {});
-                    for (const auto& s : bi.steps) write_step(xml, 3, s);
+                    xml.open(2, "BuildingInstruction", attrs);
+                    write_steps(xml, 3, bi.steps, bi.cameras, lxfml.format == LxfmlFormat::Bricks);
                     xml.close(2, "BuildingInstruction");
                 }
                 xml.close(1, "BuildingInstructions");

@@ -35,6 +35,10 @@ static std::string config_text_for(const std::string& text, const std::vector<Ld
     if (same_entries(ldf_parse_name_value(text), config)) return text;
     std::string rebuilt = ldf_write_text(config);
     if (!rebuilt.empty() && rebuilt.back() == '\n') rebuilt.pop_back();
+    // The client ends an entry at ',' too (0x10fa3d0), so a value with one would lose its end.
+    if (!same_entries(ldf_parse_name_value(rebuilt), config))
+        throw std::invalid_argument("LVL: an object's config has a value the client would read differently "
+                                    "(a comma or line break in it):\n" + rebuilt);
     return rebuilt;
 }
 

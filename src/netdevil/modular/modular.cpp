@@ -86,7 +86,7 @@ std::vector<uint8_t> read(const fs::path& path,size_t limit) {
     return bytes;
 }
 
-using Anchors=std::map<std::string,Point>;
+using Anchors=std::map<std::string,Pose>;
 Anchors anchors(const NifFile& file) {
     check(!file.roots.empty(),"missing module root");
     std::map<int32_t,const NifNode*> nodes;
@@ -98,12 +98,14 @@ Anchors anchors(const NifFile& file) {
         auto [id,parent]=pending.back();
         pending.pop_back();
         check(visited.insert(id).second,"cyclic or shared module node");
-        const auto& n=*nodes.at(id);
+        auto it=nodes.find(id);
+        if(it==nodes.end()) continue; // a block that is not a scene node
+        const auto& n=*it->second;
         bool lod=n.type_name=="NiLODNode";
         auto pose=parent.child(n,id==file.roots.front() && (lod || n.type_name=="NiNode"));
-        if(!n.name.empty()) result.try_emplace(n.name,pose.origin);
-        if(n.flags&1) continue;
-        for(size_t j=lod?std::min<size_t>(1,n.children.size()):n.children.size();j>0;--j)
+        if(!n.name.empty()) result.try_emplace(n.name,pose);
+        // Like the client's search by name (0x1169ab0): every child in order, hidden or not.
+        for(size_t j=n.children.size();j>0;--j)
             if(n.children[j-1]!=-1) pending.emplace_back(n.children[j-1],pose);
     }
     return result;
@@ -132,24 +134,17 @@ Plan topology(std::string_view xml) {
     for(auto key:{"x","y","z","w"}) p.rotation[i++]=number<float>(attr(rotation,key));
     return p;
 }
-Point fallback(const Part& part,const std::string& name) {
-    auto doc=xml_parse(part.xml);
-    for(auto* connection:root(doc).elements("connection")) {
-        if(connection->attr_value("name")!=name) continue;
-        const auto& v=child(*connection,"translation");
-        return {number<float>(attr(v,"x")),number<float>(attr(v,"y")),number<float>(attr(v,"z"))};
-    }
-    throw std::runtime_error("missing module anchor "+name);
-}
 } // namespace
 
 std::vector<int32_t> parse_lots(std::string_view text) {
     if(text.starts_with("0:")) text.remove_prefix(2); // Inventory XML wraps the string.
     std::vector<int32_t> lots;
     while(true) {
-        check(lots.size()<7 && text.starts_with("1:"),"invalid assemblyPartLOTs");
-        text.remove_prefix(2);
-        auto end=text.find('+');
+        check(lots.size()<7,"invalid assemblyPartLOTs");
+        // The client accepts entries without the LDF type and any of these separators, and
+        // writes ';' itself (0xcd4ed0, 0xc366ae).
+        if(text.starts_with("1:")) text.remove_prefix(2);
+        auto end=text.find_first_of("+;,");
         auto lot=number<int32_t>(text.substr(0,end));
         check(lot>0 && std::find(lots.begin(),lots.end(),lot)==lots.end(),"invalid or duplicate module LOT");
         lots.push_back(lot);
@@ -225,19 +220,34 @@ Assembly assemble(const fs::path& client,std::string_view text,size_t max_mesh_b
         instance.nif=nif_parse(bytes);
         sockets.emplace(slot,anchors(instance.nif));
     };
+    // As the client does (AssembleNIF, 0xc8c150): the part's root is attached under the node of
+    // its parent that the connection names. A node of the same name in the part itself plays no
+    // role. Without that node the part, and what hangs on it, is not shown.
     add(plan->first);
+    std::set<int32_t> reached{plan->first};
     for(size_t i=0;i<result.parts.size();++i) {
         for(const auto& [parent,slot,name]:plan->edges) {
             if(parent!=result.parts[i].slot) continue;
+            const auto& nodes=sockets.at(parent);
+            const auto node=nodes.find(name);
+            if(node==nodes.end()) continue;
             add(slot);
-            const auto& a=sockets.at(parent);
-            const auto& b=sockets.at(slot);
-            auto anchor=a.contains(name)?a.at(name):fallback(*slots.at(parent),name);
-            for(size_t k=0;k<3;++k)
-                result.parts.back().offset[k]=result.parts[i].offset[k]+anchor[k]-(b.contains(name)?b.at(name)[k]:0);
+            reached.insert(slot);
+            const auto& from=result.parts[i];
+            const Pose at{from.basis,from.offset,from.scale};
+            auto& part=result.parts.back();
+            const Point p=node->second.origin;
+            part.offset=at.point({p[0],p[1],p[2]});
+            for(size_t k=0;k<3;++k) part.basis[k]=at.rotate(node->second.basis[k]);
+            part.scale=at.scale*node->second.scale;
         }
     }
-    check(result.parts.size()==lots.size(),"disconnected modular assembly");
+    std::set<int32_t> known{plan->first};
+    for(const auto& [parent,slot,name]:plan->edges) known.insert(slot);
+    for(auto& [slot,part]:slots) {
+        check(known.contains(slot),"disconnected modular assembly");
+        if(!reached.contains(slot)) result.unattached.push_back(part->lot);
+    }
     return result;
 }
 } // namespace lu::modular

@@ -11,13 +11,19 @@ struct Instance {
     int32_t lot{}, slot{};
     std::filesystem::path asset;
     assets::NifFile nif;
-    Point offset{}; // In assembly space, before the station rotation.
+    // Where the part's root goes in assembly space, before the station rotation: the node of
+    // its parent it is attached to, with that node's axes and scale.
+    Point offset{};
+    std::array<Point,3> basis{{{1,0,0},{0,1,0},{0,0,1}}}; // the node's axes
+    float scale = 1;
 };
 struct Assembly {
     int32_t build_type{};
     std::filesystem::path database;
     assets::Quat rotation;
     std::vector<Instance> parts;
+    // LOTs whose parent has no node of the connection's name. The client leaves these out.
+    std::vector<int32_t> unattached;
 };
 
 std::vector<int32_t> parse_lots(std::string_view assembly_part_lots);

@@ -16,16 +16,16 @@ placement hierarchy:
 | 4.0 | `<Scene><Model><Group><Part angle ax ay az tx ty tz>` | LEGO Digital Designer 2.1–4.1 |
 | 2.1 | `<Models><Model><Group><Brick rotPivW ... x y z>` | early LDD |
 
-Corpus (every distinct `.lxfml` in the client history database, 3,730 files):
+Corpus (every distinct `.lxfml` in the client history database, 3,744 files):
 
 | | Files |
 |---|---|
-| v5.0 | 2,021 (1,092 "LEGO Universe", 787 "CCOP", 103 LDD, 39 without `<Application>`) |
+| v5.0 | 2,035 (1,092 "LEGO Universe", 787 "CCOP", 117 LDD, 39 without `<Application>`) |
 | v4.0 | 1,703 (1,366 LDD, 337 without `<Application>`) |
 | v2.1 | 6 |
-| with `<RigidSystem>` | 1,989 |
-| Joint types | hinge 30,579, ball 409 |
-| with real `<BuildingInstruction>` steps | 1 |
+| with `<RigidSystem>` | 2,003 |
+| Joint types | hinge 30,686, ball 409 |
+| with real `<BuildingInstruction>` steps | 2 |
 | with `<Annotation>` and other LDD catalog `<Meta>` items | 63 (LDD's part database) |
 
 ## How the client reads it
@@ -98,7 +98,9 @@ significant digits, written by other tools (LDD, the LU server, the LU tools).
 - **RigidRef**: either `a`, `z`, `t` vec3 strings or the nine scalars
   `ax ay az zx zy zz tx ty tz`.
 - **GroupSystems/BuildingInstructions**: usually empty, but real data exists: 151 files
-  carry nested `<Group partRefs pivot transformation>`; one carries build steps.
+  carry nested `<Group partRefs pivot transformation>`; two carry build steps. The client
+  also reads `exploded` on a v5 `<Step>` and `<PartRef>` (`0x967c91`, `0x96756a`) and a `<Behaviors>`
+  element (`0x96dae9`). No file has them; `lxfml_parse` would list them in `unmodeled`.
 
 ## Reading and writing in lu-assets
 
@@ -111,7 +113,7 @@ significant digits, written by other tools (LDD, the LU server, the LU tools).
   elements.
 - `lxfml_write` regenerates the XML from the typed model in the style most files use:
   17 significant digits, the usual attribute order, and the file's own line ending.
-  Corpus result: 2,020 files come back byte for byte. The other 1,710 come back with the
+  Corpus result: 2,027 files come back byte for byte. The other 1,717 come back with the
   same content in a different spelling: other float formatting, alphabetical attribute
   order (LDD part database), tabs, " />", and the two stray-text files. The round-trip
   sweep checks this by parsing the written file again and comparing models.

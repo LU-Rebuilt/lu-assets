@@ -38,8 +38,8 @@ void from_json(const json& j, LdfEntry& e) {
     e.type = static_cast<LdfType>(j.value("type", uint8_t(255)));
     e.raw_value = j.value("raw_value", "");
     e.type_id = j.value("type_id", e.type == LdfType::Unknown ? 255 : static_cast<int32_t>(e.type));
-    // The value raw_value stands for (a value text with '\r', ',' or '\n' in it is kept
-    // whole, as the reader keeps it).
+    // The value raw_value stands for. A ',' or '\n' in it would end the entry when the text is
+    // read again, so the .lvl writer refuses those.
     e.value = e.type_id == -1 ? LdfValue(std::string()) : ldf_parse_value(e.type, e.raw_value);
 }
 
@@ -48,8 +48,14 @@ json ldf_config_to_json(const LdfConfig& config) {
     for (auto& [key, val] : config) {
         auto colon = val.find(':');
         if (colon != std::string::npos) {
-            int type_id = std::atoi(val.substr(0, colon).c_str());
+            const std::string before = val.substr(0, colon);
+            int type_id = std::atoi(before.c_str());
             std::string raw = val.substr(colon + 1);
+            // Only a plain type number comes back the same way; keep any other text whole.
+            if (type_id == 255 || std::to_string(type_id) != before) {
+                type_id = 255;
+                raw = val;
+            }
             arr.push_back(json{
                 {"key", key},
                 {"type", type_id},
