@@ -110,7 +110,8 @@ struct PsbEmitter {
     // Start again with no particles (sub_0109c760).
     void restart();
 
-    // No more new particles; dead once the last is gone, or after the longest lifetime.
+    // No more new particles; dead once the last is gone. PsbEffectSim also ends one that
+    // has not been drawn for the longest lifetime.
     void stop() { stopping = true; }
 
     // One frame. transform: 4x4 column-major emitter matrix.
@@ -118,8 +119,9 @@ struct PsbEmitter {
                 std::mt19937& rng);
 
     bool stopping = false;
-    float stoppingFor = 0.0f;     // seconds
+    float stoppingFor = 0.0f;     // seconds since it was last drawn; see PsbEffectSim
     std::vector<uint32_t> born;   // ids of the particles the last update() spawned
+    std::vector<std::array<float, 3>> bornAt;  // and where
     uint32_t nextId = 1;
     std::optional<std::array<float, 3>> lastPlace;  // where it was at the last update()
     float carry = 0.0f;           // fraction of a particle not spawned yet
@@ -220,7 +222,8 @@ public:
     void update(const PsbClock& clock, const float* camera, std::mt19937& rng);
 
 private:
-    void add(size_t source, uint32_t parent, uint32_t particle, const float* place);
+    void add(size_t source, uint32_t parent, uint32_t particle, const float* place,
+             const std::array<float, 3>* birthplace);
     uint32_t nextId_ = 1;
 };
 

@@ -470,9 +470,15 @@ A file with a reference asset (0x194, 0x198) has particles that carry emitters.
   (`sub_01092970`, and `sub_0109bb30` at every update). Its own particles stay
   where they were made, unless flags & 0x20000 is set: then each physics step
   adds the emitter's move over the whole frame, so with the usual two half steps
-  they move twice as far as it does.
+  they move twice as far as it does. A copy's first move starts at the
+  particle's birthplace.
 - When the particle dies, its copy stops: no new particles, and it goes once the
-  last is gone, or after life_max seconds.
+  last is gone. A stopped copy that is not drawn goes after life_max seconds;
+  drawing it sets that time back to 0 (`0x010d3eb8`, `0x010d4607`).
+- When an emitter is removed with particles left, for example at the end of its
+  animation track, LU misses one: `sub_01092cd0` stops the copies of all
+  particles but the last in its list. That copy keeps running, tied to a freed
+  particle. The simulator stops all of them.
 - A copy can have children of its own.
 
 ### Emission volumes

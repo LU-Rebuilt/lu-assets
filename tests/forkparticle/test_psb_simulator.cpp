@@ -439,6 +439,52 @@ TEST(PsbEffectSim, ParticlesCarryChildEmitters) {
     EXPECT_EQ(sim.running.size(), 1u);
 }
 
+// A stopped emitter's life_max only runs while it is not drawn.
+TEST(PsbEffectSim, StoppedEmitterEndsOnlyWhenNotDrawn) {
+    auto psb = make_test_psb();
+    psb.life_min = psb.life_var = 0.5f;
+    psb.flags = 0x100000;  // immortal, so its particles never end it
+    for (bool drawn : {true, false}) {
+        PsbEffectSim sim;
+        sim.sources.resize(1);
+        sim.sources[0].psb = &psb;
+        sim.sources[0].dist = 250.0f;
+        std::mt19937 rng(1);
+        sim.start();
+        const float near[3] = {0, 0, 0}, far[3] = {1000, 0, 0};
+        for (int i = 0; i < 10; ++i) sim.update(frame(2, 1.0f / 120), near, rng);
+        ASSERT_FALSE(sim.running[0].emitter.particles.empty());
+        sim.running[0].emitter.stop();
+        for (int i = 0; i < 60; ++i) sim.update(frame(2, 1.0f / 120), drawn ? near : far, rng);
+        EXPECT_EQ(sim.running.size(), drawn ? 1u : 0u);
+    }
+}
+
+TEST(PsbEffectSim, ChildsFirstMoveStartsAtTheBirthplace) {
+    auto parent = make_test_psb();
+    parent.emit_rate = 60.0f;
+    parent.max_particles = 1.0f;
+    parent.gravity = parent.cone_radius = 0.0f;
+    parent.volume_type = 8;
+    PsbAsset ref;
+    ref.set_key("child");
+    parent.ref_assets = {ref};
+    auto child = make_test_psb();
+    PsbEffectSim sim;
+    sim.sources.resize(2);
+    sim.sources[0].psb = &parent;
+    sim.sources[1].name = "child";
+    sim.sources[1].psb = &child;
+    sim.sources[1].sub = true;
+    std::mt19937 rng(1);
+    sim.start();
+    for (int i = 0; i < 10 && sim.running.size() < 2; ++i) sim.update(frame(2, 1.0f / 120), nullptr, rng);
+    ASSERT_EQ(sim.running.size(), 2u);
+    ASSERT_TRUE(sim.running[1].emitter.lastPlace.has_value());
+    EXPECT_FLOAT_EQ((*sim.running[1].emitter.lastPlace)[1], 0.0f);
+    EXPECT_GT(sim.running[1].transform[13], 0.0f);
+}
+
 TEST(PsbSimulator, GoesAlongWithTheEmitter) {
     auto psb = make_test_psb();
     psb.volume_type = 8;
