@@ -1,0 +1,119 @@
+#include "fmod/diff/fmod_diff.h"
+
+#include <gtest/gtest.h>
+
+using namespace lu::assets;
+
+namespace {
+
+FevFile small_fev() {
+    FevFile f;
+    f.version = 0x00400000;
+    f.project_name = "Test";
+    f.sound_definition_configs.emplace_back();
+    FevSoundDefinition d;
+    d.name = "/hit";
+    d.waveforms.push_back({FevWaveformType::WAVETABLE, 100, FevWavetableParams{"hit.wav", "Bank", 0, 500}});
+    f.sound_definitions.push_back(d);
+    FevEventGroup g;
+    g.name = "Combat";
+    for (const char* name : {"Swing", "Hit"}) {
+        FevEvent e;
+        e.name = name;
+        e.volume = 1.0f;
+        g.events.push_back(e);
+    }
+    f.event_groups.push_back(g);
+    return f;
+}
+
+std::string project(const std::string& segment_name, const std::string& bpm, const std::string& length,
+                    const std::string& extra = "") {
+    return "<project><name>P</name><open>0</open>" + extra +
+           "<Composition><SegmentRepository><Segment ID=\"5\"><Name>" + segment_name +
+           "</Name><Filename>a.aif</Filename><BeatsPerMinute>" + bpm +
+           "</BeatsPerMinute></Segment></SegmentRepository><ThemeRepository><Theme ID=\"2\"><Name>T</Name>"
+           "<StartSegment SegmentID=\"5\"><Weight>1</Weight></StartSegment></Theme></ThemeRepository>"
+           "<ExtLinkRepository><ExtLink ID=\"9\" StartSegmentID=\"5\" EndSegmentID=\"5\"><Weight>1</Weight></ExtLink>"
+           "</ExtLinkRepository><SharedFile><FileRef Path=\"a.aif\"><Timestamp>1</Timestamp><Length>" + length +
+           "</Length></FileRef></SharedFile></Composition></project>";
+}
+
+std::vector<FmodChange> diff_projects(const std::string& a, const std::string& b) {
+    return fmod_diff(fmod_tree_from_project(a), fmod_tree_from_project(b));
+}
+
+}  // namespace
+
+TEST(FmodDiff, SameFevHasNoChanges) {
+    EXPECT_TRUE(fmod_diff(fmod_tree(small_fev()), fmod_tree(small_fev())).empty());
+}
+
+TEST(FmodDiff, NamesTheEventAndSetting) {
+    auto b = small_fev();
+    b.event_groups[0].events[1].volume = 0.5f;
+    b.sound_definition_configs[0].spawn_time_max = 20;
+    const auto d = fmod_diff(fmod_tree(small_fev()), fmod_tree(b));
+    ASSERT_EQ(d.size(), 2u);
+    EXPECT_EQ(d[0].object, "event group Combat / event Hit");
+    EXPECT_EQ(d[0].field, "volume");
+    EXPECT_EQ(d[0].before, "1");
+    EXPECT_EQ(d[0].after, "0.5");
+    EXPECT_EQ(d[1].object, "sound definition /hit");
+    EXPECT_EQ(d[1].field, "spawn time max");
+}
+
+TEST(FmodDiff, AddedRemovedAndReordered) {
+    auto b = small_fev();
+    std::swap(b.event_groups[0].events[0], b.event_groups[0].events[1]);
+    b.sound_definitions.clear();
+    b.event_groups[0].events.push_back(b.event_groups[0].events[0]);
+    b.event_groups[0].events.back().name = "New";
+    const auto d = fmod_diff(fmod_tree(small_fev()), fmod_tree(b));
+    ASSERT_EQ(d.size(), 3u);
+    EXPECT_EQ(d[0].type, FmodChange::Type::Added);
+    EXPECT_EQ(d[0].object, "event group Combat / event New");
+    EXPECT_EQ(d[1].type, FmodChange::Type::Reordered);
+    EXPECT_EQ(d[2].type, FmodChange::Type::Removed);
+    EXPECT_EQ(d[2].object, "sound definition /hit");
+}
+
+TEST(FmodDiff, RenamedSegmentIsEditorOnly) {
+    // The link still points at the same segment: only the name differs.
+    const auto d = diff_projects(project("Old", "120", "10"), project("New", "120", "10"));
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].field, "Name");
+    EXPECT_TRUE(d[0].editor_only);
+}
+
+TEST(FmodDiff, TempoIsNotEditorOnly) {
+    const auto d = diff_projects(project("S", "120", "10"), project("S", "121", "10"));
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].object, "segment S (5)");
+    EXPECT_EQ(d[0].field, "BeatsPerMinute");
+    EXPECT_FALSE(d[0].editor_only);
+}
+
+TEST(FmodDiff, OtherPlatformsAndDefaultsAreQuiet) {
+    const std::string saved = "<eventgroup><name>G</name><event><name>E</name><_XBOX_enabled>1</_XBOX_enabled>"
+                              "<_PC_enabled>1</_PC_enabled></event></eventgroup>";
+    const std::string bare = "<eventgroup><name>G</name><event><name>E</name></event></eventgroup>";
+    const auto d = diff_projects(project("S", "120", "10", bare), project("S", "120", "10", saved));
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].field, "_XBOX_enabled");
+    EXPECT_TRUE(d[0].editor_only);
+}
+
+TEST(FmodDiff, WarnsAboutLengthsBetweenTwoBeats) {
+    const auto r = fmod_length_risks(project("S", "120", "56.25"));
+    ASSERT_EQ(r.size(), 1u);
+    EXPECT_EQ(r[0].file, "a.aif");
+    EXPECT_DOUBLE_EQ(r[0].shorter, 56.0);
+    EXPECT_DOUBLE_EQ(r[0].longer, 56.5);
+    EXPECT_TRUE(fmod_length_risks(project("S", "120", "56.24")).empty());
+}
+
+TEST(FmodDiff, RejectsOtherFiles) {
+    EXPECT_THROW(fmod_tree_from_project("not xml"), FevError);
+    EXPECT_THROW(fmod_tree_from_project("<other/>"), FevError);
+}
