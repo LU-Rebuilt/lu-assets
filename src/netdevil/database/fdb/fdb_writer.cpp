@@ -1,346 +1,348 @@
 #include "netdevil/database/fdb/fdb_writer.h"
-#include "netdevil/database/fdb/fdb_types.h"
 
 #include <sqlite3.h>
+
+#include <cctype>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <memory>
-#include <stdexcept>
-#include <vector>
+#include <set>
 
 namespace lu::assets {
 
 namespace {
 
-// Binary buffer with pointer fixup support.
-// Deferred writes collect data (strings, int64s) to be appended after
-// all structural pointer slots are laid out, then fixed up.
-class FdbBuffer {
+constexpr uint32_t kNone = 0xffffffff;
+
+class Buffer {
 public:
-    size_t pos() const { return buf_.size(); }
-
-    void write_u32(uint32_t v) {
+    uint32_t pos() const {
+        if (out.size() >= kNone) throw FdbError("FDB write: the file would pass 4 GiB");
+        return static_cast<uint32_t>(out.size());
+    }
+    void u32(uint32_t v) {
         const auto* p = reinterpret_cast<const uint8_t*>(&v);
-        buf_.insert(buf_.end(), p, p + 4);
+        out.insert(out.end(), p, p + 4);
     }
-
-    void write_i32(int32_t v) { write_u32(static_cast<uint32_t>(v)); }
-
-    void write_f32(float v) {
-        uint32_t bits;
-        std::memcpy(&bits, &v, 4);
-        write_u32(bits);
+    void set(size_t at, uint32_t v) { std::memcpy(out.data() + at, &v, 4); }
+    // A text, its NUL and its padding (3 bytes at most, taken from `padding`).
+    void text(const std::string& s, const char* padding = nullptr) {
+        if (s.find('\0') != std::string::npos) throw FdbError("FDB write: a text contains a NUL byte");
+        out.insert(out.end(), s.begin(), s.end());
+        out.push_back(0);
+        for (size_t pad = pad_of(s); pad; --pad) out.push_back(padding ? static_cast<uint8_t>(*padding++) : 0);
     }
+    static size_t pad_of(const std::string& s) { return (4 - (s.size() + 1) % 4) % 4; }
 
-    void write_i64(int64_t v) {
-        const auto* p = reinterpret_cast<const uint8_t*>(&v);
-        buf_.insert(buf_.end(), p, p + 8);
-    }
-
-    size_t reserve() {
-        size_t off = pos();
-        write_u32(0);
-        return off;
-    }
-
-    void fixup(size_t offset, uint32_t value) {
-        std::memcpy(buf_.data() + offset, &value, 4);
-    }
-
-    size_t write_string(const std::string& s) {
-        size_t off = pos();
-        buf_.insert(buf_.end(), s.begin(), s.end());
-        buf_.push_back(0);
-        return off;
-    }
-
-    // Write a pointer slot that will point to a string written later.
-    // Returns the fixup offset. Call flush_deferred() to write the string.
-    size_t write_string_ptr(const std::string& s) {
-        size_t fixup_off = reserve();
-        deferred_.push_back({fixup_off, s, 0, false});
-        return fixup_off;
-    }
-
-    // Write a pointer slot that will point to an int64 written later.
-    size_t write_i64_ptr(int64_t v) {
-        size_t fixup_off = reserve();
-        deferred_.push_back({fixup_off, {}, v, true});
-        return fixup_off;
-    }
-
-    // Flush all deferred data: write strings/int64s and fix up their pointers.
-    void flush_deferred() {
-        for (auto& d : deferred_) {
-            if (d.is_i64) {
-                fixup(d.ptr_offset, static_cast<uint32_t>(pos()));
-                write_i64(d.i64_val);
-            } else {
-                fixup(d.ptr_offset, static_cast<uint32_t>(pos()));
-                write_string(d.str_val);
-            }
-        }
-        deferred_.clear();
-    }
-
-    const std::vector<uint8_t>& data() const { return buf_; }
-
-private:
-    struct Deferred {
-        size_t ptr_offset;
-        std::string str_val;
-        int64_t i64_val;
-        bool is_i64;
-    };
-    std::vector<uint8_t> buf_;
-    std::vector<Deferred> deferred_;
+    std::vector<uint8_t> out;
 };
 
-FdbDataType sqlite_type_to_fdb(const std::string& type_name) {
-    if (type_name == "int32" || type_name == "INTEGER" || type_name == "INT")
-        return FdbDataType::INT32;
-    if (type_name == "real" || type_name == "REAL" || type_name == "FLOAT")
-        return FdbDataType::REAL;
-    if (type_name == "text_4" || type_name == "TEXT" || type_name == "VARCHAR")
-        return FdbDataType::TEXT_4;
-    if (type_name == "text_8")
-        return FdbDataType::TEXT_8;
-    if (type_name == "int_bool" || type_name == "BOOLEAN")
-        return FdbDataType::BOOL;
-    if (type_name == "int64" || type_name == "BIGINT")
-        return FdbDataType::INT64;
-    if (type_name == "none")
-        return FdbDataType::NOTHING;
-    return FdbDataType::TEXT_4;
+bool fits(const FdbValue& v, FdbDataType type) {
+    if (std::holds_alternative<std::monostate>(v)) return true;
+    switch (type) {
+        case FdbDataType::INT32:  return std::holds_alternative<int32_t>(v);
+        case FdbDataType::REAL:   return std::holds_alternative<float>(v);
+        case FdbDataType::TEXT_4:
+        case FdbDataType::TEXT_8: return std::holds_alternative<std::string>(v);
+        case FdbDataType::BOOL:   return std::holds_alternative<bool>(v);
+        case FdbDataType::INT64:  return std::holds_alternative<int64_t>(v);
+        default:                  return false;
+    }
 }
 
-uint32_t next_pow2(uint32_t n) {
-    if (n == 0) return 1;
-    n--;
-    n |= n >> 1; n |= n >> 2; n |= n >> 4; n |= n >> 8; n |= n >> 16;
-    return n + 1;
-}
-
-uint32_t row_hash(sqlite3_stmt* stmt, FdbDataType first_col_type, uint32_t bucket_count) {
-    if (bucket_count == 0) return 0;
-    if (sqlite3_column_type(stmt, 0) == SQLITE_NULL) return 0;
-    uint32_t h = 0;
-    switch (first_col_type) {
-        case FdbDataType::INT32:
-        case FdbDataType::BOOL:
-            h = static_cast<uint32_t>(sqlite3_column_int(stmt, 0));
-            break;
-        case FdbDataType::INT64:
-            h = static_cast<uint32_t>(sqlite3_column_int64(stmt, 0));
-            break;
-        default: {
-            auto* text = sqlite3_column_text(stmt, 0);
-            if (text) {
-                h = 5381;
-                for (auto* s = reinterpret_cast<const char*>(text); *s; ++s)
-                    h = h * 33 + static_cast<uint32_t>(*s);
-            }
-            break;
+void write_row(Buffer& b, const FdbTable& table, const FdbRow& row) {
+    // Row info, then the fields, then what the fields point at.
+    b.u32(static_cast<uint32_t>(row.fields.size()));
+    b.u32(b.pos() + 4);
+    const size_t fields = b.out.size();
+    size_t padding_size = 0;
+    for (size_t c = 0; c < row.fields.size(); ++c) {
+        const FdbValue& v = row.fields[c];
+        const bool null = std::holds_alternative<std::monostate>(v);
+        b.u32(null ? 0 : static_cast<uint32_t>(table.columns[c].type));
+        uint32_t word = 0;   // texts and int64s get their offsets below
+        if (const auto* i = std::get_if<int32_t>(&v)) word = static_cast<uint32_t>(*i);
+        else if (const auto* f = std::get_if<float>(&v)) std::memcpy(&word, f, 4);
+        else if (const auto* t = std::get_if<bool>(&v)) word = *t ? 1 : 0;
+        else if (const auto* s = std::get_if<std::string>(&v)) padding_size += Buffer::pad_of(*s);
+        b.u32(word);
+    }
+    // The file may end inside the last text's padding, so a short one is no match either.
+    const char* padding = row.text_padding.size() == padding_size ? row.text_padding.data() : nullptr;
+    for (size_t c = 0; c < row.fields.size(); ++c) {
+        const size_t slot = fields + 8 * c + 4;
+        if (const auto* s = std::get_if<std::string>(&row.fields[c])) {
+            b.set(slot, b.pos());
+            b.text(*s, padding);
+            if (padding) padding += Buffer::pad_of(*s);
+        } else if (const auto* i = std::get_if<int64_t>(&row.fields[c])) {
+            b.set(slot, b.pos());
+            const auto* p = reinterpret_cast<const uint8_t*>(i);
+            b.out.insert(b.out.end(), p, p + 8);
         }
     }
-    return h % bucket_count;
 }
 
-struct SqliteClose { void operator()(sqlite3* db) { sqlite3_close(db); } };
-struct StmtClose { void operator()(sqlite3_stmt* s) { sqlite3_finalize(s); } };
-using DbPtr = std::unique_ptr<sqlite3, SqliteClose>;
-using StmtPtr = std::unique_ptr<sqlite3_stmt, StmtClose>;
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
 
-StmtPtr sql_prepare(sqlite3* db, const std::string& sql) {
+FdbDataType fdb_type(const std::string& declared, const std::string& where) {
+    std::string t = lower(declared);
+    t = t.substr(0, t.find('('));   // VARCHAR(255)
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    if (t == "int32" || t == "integer" || t == "int") return FdbDataType::INT32;
+    if (t == "real" || t == "float" || t == "double") return FdbDataType::REAL;
+    if (t == "text_4" || t == "text" || t == "varchar") return FdbDataType::TEXT_4;
+    if (t == "text_8") return FdbDataType::TEXT_8;
+    if (t == "int_bool" || t == "boolean" || t == "bool") return FdbDataType::BOOL;
+    if (t == "int64" || t == "bigint") return FdbDataType::INT64;
+    if (t == "none") return FdbDataType::NOTHING;
+    throw FdbError("SQLite to FDB: " + where + " has type \"" + declared + "\", which FDB has no match for");
+}
+
+struct CloseDb { void operator()(sqlite3* db) const { sqlite3_close(db); } };
+struct CloseStmt { void operator()(sqlite3_stmt* s) const { sqlite3_finalize(s); } };
+using Stmt = std::unique_ptr<sqlite3_stmt, CloseStmt>;
+
+Stmt prepare(sqlite3* db, const std::string& sql) {
     sqlite3_stmt* raw = nullptr;
-    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &raw, nullptr) != SQLITE_OK)
-        throw FdbError(std::string("SQL: ") + sqlite3_errmsg(db));
-    return StmtPtr(raw);
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &raw, nullptr) != SQLITE_OK) {
+        throw FdbError("SQLite to FDB: " + sql + ": " + sqlite3_errmsg(db));
+    }
+    return Stmt(raw);
 }
 
-struct ColInfo { std::string name; FdbDataType type; };
-struct TableDef { std::string name; std::vector<ColInfo> columns; };
+// True while there is a row; a database error is not taken for the end.
+bool step(sqlite3* db, const Stmt& st) {
+    const int rc = sqlite3_step(st.get());
+    if (rc == SQLITE_ROW) return true;
+    if (rc != SQLITE_DONE) throw FdbError(std::string("SQLite to FDB: ") + sqlite3_errmsg(db));
+    return false;
+}
 
-} // anonymous namespace
+std::string column_text(const Stmt& st, int c) {
+    const auto* p = reinterpret_cast<const char*>(sqlite3_column_text(st.get(), c));
+    return p ? std::string(p, static_cast<size_t>(sqlite3_column_bytes(st.get(), c))) : std::string();
+}
+
+std::string quoted(const std::string& name) {
+    std::string out = "\"";
+    for (char c : name) {
+        if (c == '"') out += '"';
+        out += c;
+    }
+    return out + "\"";
+}
+
+FdbValue column_value(const Stmt& st, int c, FdbDataType type, const std::string& where) {
+    const int have = sqlite3_column_type(st.get(), c);
+    if (have == SQLITE_NULL) return std::monostate{};
+    auto bad = [&](const std::string& what) {
+        return FdbError("SQLite to FDB: " + where + ": " + what + " (" + column_text(st, c) + ")");
+    };
+    switch (type) {
+        case FdbDataType::INT32: {
+            if (have != SQLITE_INTEGER) throw bad("not an integer");
+            const int64_t v = sqlite3_column_int64(st.get(), c);
+            if (v < std::numeric_limits<int32_t>::min() || v > std::numeric_limits<int32_t>::max()) {
+                throw bad("does not fit 32 bits");
+            }
+            return static_cast<int32_t>(v);
+        }
+        case FdbDataType::BOOL: {
+            const int64_t v = sqlite3_column_int64(st.get(), c);
+            if (have != SQLITE_INTEGER || (v != 0 && v != 1)) throw bad("not 0 or 1");
+            return v == 1;
+        }
+        case FdbDataType::INT64:
+            if (have != SQLITE_INTEGER) throw bad("not an integer");
+            return static_cast<int64_t>(sqlite3_column_int64(st.get(), c));
+        case FdbDataType::REAL:
+            if (have != SQLITE_FLOAT && have != SQLITE_INTEGER) throw bad("not a number");
+            return static_cast<float>(sqlite3_column_double(st.get(), c));
+        case FdbDataType::TEXT_4:
+        case FdbDataType::TEXT_8:
+            if (have == SQLITE_BLOB) throw bad("a blob in a text column");
+            return column_text(st, c);
+        default:
+            throw bad("a value in a column of type none");
+    }
+}
+
+} // namespace
+
+uint32_t fdb_hash(std::string_view s) {
+    if (s.empty()) return 0;
+    const auto* p = reinterpret_cast<const uint8_t*>(s.data());
+    auto u16 = [](const uint8_t* q) { return static_cast<uint32_t>(q[0]) | static_cast<uint32_t>(q[1]) << 8; };
+    auto s8 = [](uint8_t c) { return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(c))); };
+    uint32_t h = static_cast<uint32_t>(s.size());
+    for (size_t n = s.size() / 4; n; --n, p += 4) {
+        h += u16(p);
+        h = (h << 16) ^ (u16(p + 2) << 11) ^ h;
+        h += h >> 11;
+    }
+    switch (s.size() % 4) {
+        case 3:
+            h += u16(p);
+            h ^= h << 16;
+            h ^= s8(p[2]) << 18;
+            h += h >> 11;
+            break;
+        case 2:
+            h += u16(p);
+            h ^= h << 11;
+            h += h >> 17;
+            break;
+        case 1:
+            h += s8(p[0]);
+            h ^= h << 10;
+            h += h >> 1;
+            break;
+    }
+    h ^= h << 3;
+    h += h >> 5;
+    h ^= h << 4;
+    h += h >> 17;
+    h ^= h << 25;
+    h += h >> 6;
+    return h;
+}
+
+uint32_t fdb_key_hash(const FdbValue& key) {
+    if (const auto* i = std::get_if<int32_t>(&key)) return static_cast<uint32_t>(*i);
+    if (const auto* b = std::get_if<bool>(&key)) return *b ? 1 : 0;
+    if (const auto* s = std::get_if<std::string>(&key)) return fdb_hash(*s);
+    if (const auto* l = std::get_if<int64_t>(&key)) return fdb_hash({reinterpret_cast<const char*>(l), 8});
+    if (const auto* f = std::get_if<float>(&key)) {
+        uint32_t bits;
+        std::memcpy(&bits, f, 4);
+        return bits;
+    }
+    return 0;
+}
+
+uint32_t fdb_bucket_count(const std::vector<FdbRow>& rows) {
+    std::set<FdbValue> keys;
+    for (const FdbRow& row : rows) keys.insert(row.fields.empty() ? FdbValue{} : row.fields[0]);
+    if (keys.empty()) return 0;
+    uint32_t n = 1;
+    while (n < keys.size()) n *= 2;
+    return n;
+}
+
+std::vector<uint8_t> fdb_write(const std::vector<FdbTable>& tables) {
+    Buffer b;
+    b.u32(static_cast<uint32_t>(tables.size()));
+    b.u32(8);
+    b.out.resize(8 + 8 * tables.size());
+
+    for (size_t t = 0; t < tables.size(); ++t) {
+        const FdbTable& table = tables[t];
+        const size_t ncols = table.columns.size();
+
+        // Schema: count, name, columns; then the columns; then the names.
+        b.set(8 + 8 * t, b.pos());
+        const size_t schema = b.out.size();
+        b.u32(static_cast<uint32_t>(ncols));
+        b.u32(0);
+        b.u32(b.pos() + 4);
+        for (const FdbColumn& c : table.columns) {
+            b.u32(static_cast<uint32_t>(c.type));
+            b.u32(0);
+        }
+        size_t padding_size = Buffer::pad_of(table.name);
+        for (const FdbColumn& c : table.columns) padding_size += Buffer::pad_of(c.name);
+        const char* padding = table.name_padding.size() == padding_size ? table.name_padding.data() : nullptr;
+        b.set(schema + 4, b.pos());
+        b.text(table.name, padding);
+        if (padding) padding += Buffer::pad_of(table.name);
+        for (size_t c = 0; c < ncols; ++c) {
+            b.set(schema + 12 + 8 * c + 4, b.pos());
+            b.text(table.columns[c].name, padding);
+            if (padding) padding += Buffer::pad_of(table.columns[c].name);
+        }
+
+        for (const FdbRow& row : table.rows) {
+            if (row.fields.size() != ncols) {
+                throw FdbError("FDB write: table " + table.name + " has a row of " +
+                               std::to_string(row.fields.size()) + " fields for " + std::to_string(ncols) + " columns");
+            }
+            for (size_t c = 0; c < ncols; ++c) {
+                if (!fits(row.fields[c], table.columns[c].type)) {
+                    throw FdbError("FDB write: table " + table.name + ", column " + table.columns[c].name +
+                                   ": a value does not have the column's type");
+                }
+            }
+        }
+        uint32_t bucket_count = table.bucket_count.value_or(0);
+        if (!table.bucket_count || (bucket_count == 0 && !table.rows.empty())) bucket_count = fdb_bucket_count(table.rows);
+
+        b.set(8 + 8 * t + 4, b.pos());
+        b.u32(bucket_count);
+        b.u32(b.pos() + 4);
+        const size_t buckets = b.out.size();
+        for (uint32_t i = 0; i < bucket_count; ++i) b.u32(kNone);
+
+        std::vector<std::vector<uint32_t>> chains(bucket_count);
+        for (size_t i = 0; i < table.rows.size(); ++i) {
+            const auto& f = table.rows[i].fields;
+            chains[(f.empty() ? 0 : fdb_key_hash(f[0])) % bucket_count].push_back(static_cast<uint32_t>(i));
+        }
+        for (uint32_t i = 0; i < bucket_count; ++i) {
+            size_t slot = buckets + 4 * size_t(i);
+            for (uint32_t row : chains[i]) {
+                b.set(slot, b.pos());
+                b.u32(b.pos() + 8);          // the row info, right after this link
+                slot = b.out.size();
+                b.u32(kNone);                // the next row's link
+                write_row(b, table, table.rows[row]);
+            }
+        }
+    }
+    return std::move(b.out);
+}
+
+std::vector<FdbTable> fdb_tables_from_sqlite(const std::string& sqlite_path) {
+    sqlite3* raw = nullptr;
+    const int rc = sqlite3_open_v2(sqlite_path.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr);
+    std::unique_ptr<sqlite3, CloseDb> db(raw);
+    if (rc != SQLITE_OK) throw FdbError("SQLite to FDB: cannot open " + sqlite_path + ": " + sqlite3_errmsg(raw));
+
+    std::vector<FdbTable> tables;
+    auto names = prepare(raw, "SELECT name FROM sqlite_master WHERE type='table' "
+                              "AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid");
+    while (step(raw, names)) {
+        FdbTable table;
+        table.name = column_text(names, 0);
+        auto info = prepare(raw, "PRAGMA table_info(" + quoted(table.name) + ")");
+        while (step(raw, info)) {
+            const std::string column = column_text(info, 1);
+            table.columns.push_back({column, fdb_type(column_text(info, 2), table.name + "." + column)});
+        }
+        auto rows = prepare(raw, "SELECT * FROM " + quoted(table.name));
+        while (step(raw, rows)) {
+            FdbRow row;
+            for (size_t c = 0; c < table.columns.size(); ++c) {
+                row.fields.push_back(column_value(rows, static_cast<int>(c), table.columns[c].type,
+                                                  table.name + "." + table.columns[c].name));
+            }
+            table.rows.push_back(std::move(row));
+        }
+        tables.push_back(std::move(table));
+    }
+    return tables;
+}
 
 void sqlite_to_fdb(const std::string& sqlite_path, const std::string& fdb_path) {
-    sqlite3* raw = nullptr;
-    if (sqlite3_open_v2(sqlite_path.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
-        std::string err = sqlite3_errmsg(raw);
-        sqlite3_close(raw);
-        throw FdbError("Cannot open SQLite: " + err);
-    }
-    DbPtr db(raw);
-
-    // Collect table definitions
-    std::vector<TableDef> tables;
-    {
-        auto stmt = sql_prepare(db.get(),
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name NOT LIKE 'sqlite_%' ORDER BY rowid");
-        while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
-            auto* n = sqlite3_column_text(stmt.get(), 0);
-            if (!n) continue;
-            TableDef td;
-            td.name = reinterpret_cast<const char*>(n);
-            auto info = sql_prepare(db.get(), "PRAGMA table_info('" + td.name + "')");
-            while (sqlite3_step(info.get()) == SQLITE_ROW) {
-                ColInfo ci;
-                auto* cn = sqlite3_column_text(info.get(), 1);
-                auto* ct = sqlite3_column_text(info.get(), 2);
-                ci.name = cn ? reinterpret_cast<const char*>(cn) : "";
-                ci.type = sqlite_type_to_fdb(ct ? reinterpret_cast<const char*>(ct) : "");
-                td.columns.push_back(std::move(ci));
-            }
-            tables.push_back(std::move(td));
-        }
-    }
-
-    FdbBuffer buf;
-    uint32_t table_count = static_cast<uint32_t>(tables.size());
-
-    // === File header ===
-    // [table_count] [ptr -> table_array]
-    buf.write_u32(table_count);
-    size_t table_array_fixup = buf.reserve();
-
-    // === Table array ===
-    // Per table: [ptr -> col_header] [ptr -> row_header]
-    buf.fixup(table_array_fixup, static_cast<uint32_t>(buf.pos()));
-    std::vector<size_t> col_hdr_fixups(table_count);
-    std::vector<size_t> row_hdr_fixups(table_count);
-    for (uint32_t t = 0; t < table_count; ++t) {
-        col_hdr_fixups[t] = buf.reserve();
-        row_hdr_fixups[t] = buf.reserve();
-    }
-
-    for (uint32_t t = 0; t < table_count; ++t) {
-        const auto& td = tables[t];
-        uint32_t ncols = static_cast<uint32_t>(td.columns.size());
-
-        // === Column header ===
-        // Layout the reader expects (contiguous pointer slots):
-        //   [u32 column_count]
-        //   [u32 ptr -> table_name_string]   <- read_string_indirect
-        //   [u32 ptr -> col_defs]            <- seek_pointer
-        buf.fixup(col_hdr_fixups[t], static_cast<uint32_t>(buf.pos()));
-        buf.write_u32(ncols);
-        buf.write_string_ptr(td.name);     // deferred string
-        size_t coldefs_fixup = buf.reserve();
-
-        // === Column definitions ===
-        // Per col: [u32 data_type] [u32 ptr -> col_name_string]
-        buf.fixup(coldefs_fixup, static_cast<uint32_t>(buf.pos()));
-        for (uint32_t c = 0; c < ncols; ++c) {
-            buf.write_u32(static_cast<uint32_t>(td.columns[c].type));
-            buf.write_string_ptr(td.columns[c].name);  // deferred string
-        }
-
-        // Flush deferred strings for this table's schema
-        buf.flush_deferred();
-
-        // === Row header ===
-        // [u32 bucket_count] [u32 ptr -> bucket_array]
-        uint32_t row_count = 0;
-        {
-            auto stmt = sql_prepare(db.get(),
-                "SELECT COUNT(*) FROM '" + td.name + "'");
-            if (sqlite3_step(stmt.get()) == SQLITE_ROW)
-                row_count = static_cast<uint32_t>(sqlite3_column_int(stmt.get(), 0));
-        }
-        uint32_t bucket_count = next_pow2(row_count > 0 ? row_count : 1);
-
-        buf.fixup(row_hdr_fixups[t], static_cast<uint32_t>(buf.pos()));
-        buf.write_u32(bucket_count);
-        size_t buckets_fixup = buf.reserve();
-
-        // Bucket array: [bucket_count * u32] initialized to -1
-        buf.fixup(buckets_fixup, static_cast<uint32_t>(buf.pos()));
-        std::vector<size_t> bucket_offsets(bucket_count);
-        for (uint32_t b = 0; b < bucket_count; ++b) {
-            bucket_offsets[b] = buf.pos();
-            buf.write_u32(static_cast<uint32_t>(-1));
-        }
-
-        if (row_count == 0) continue;
-
-        // Write rows, building hash chains.
-        std::vector<size_t> bucket_tail_next(bucket_count, 0);
-
-        auto stmt = sql_prepare(db.get(), "SELECT * FROM '" + td.name + "'");
-        FdbDataType first_type = ncols > 0 ? td.columns[0].type : FdbDataType::NOTHING;
-
-        while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
-            uint32_t bucket = row_hash(stmt.get(), first_type, bucket_count);
-
-            // Row chain entry: [ptr -> row_values] [next_ptr = -1]
-            size_t chain_off = buf.pos();
-            if (bucket_tail_next[bucket] != 0)
-                buf.fixup(bucket_tail_next[bucket], static_cast<uint32_t>(chain_off));
-            else
-                buf.fixup(bucket_offsets[bucket], static_cast<uint32_t>(chain_off));
-
-            size_t rv_fixup = buf.reserve();  // ptr -> row_values
-            size_t next_fixup = buf.reserve(); // next_ptr
-            buf.fixup(next_fixup, static_cast<uint32_t>(-1));
-            bucket_tail_next[bucket] = next_fixup;
-
-            // Row values: [column_count] [ptr -> field_data]
-            buf.fixup(rv_fixup, static_cast<uint32_t>(buf.pos()));
-            buf.write_u32(ncols);
-            size_t fd_fixup = buf.reserve();
-
-            // Field data: per col [data_type] [value (4 bytes)]
-            // TEXT and INT64 use pointer indirection (deferred).
-            buf.fixup(fd_fixup, static_cast<uint32_t>(buf.pos()));
-
-            for (uint32_t c = 0; c < ncols; ++c) {
-                int col = static_cast<int>(c);
-                if (sqlite3_column_type(stmt.get(), col) == SQLITE_NULL) {
-                    buf.write_u32(static_cast<uint32_t>(FdbDataType::NOTHING));
-                    buf.write_u32(0);
-                    continue;
-                }
-
-                FdbDataType ftype = td.columns[c].type;
-                buf.write_u32(static_cast<uint32_t>(ftype));
-
-                switch (ftype) {
-                    case FdbDataType::INT32:
-                        buf.write_i32(sqlite3_column_int(stmt.get(), col));
-                        break;
-                    case FdbDataType::REAL:
-                        buf.write_f32(static_cast<float>(
-                            sqlite3_column_double(stmt.get(), col)));
-                        break;
-                    case FdbDataType::BOOL:
-                        buf.write_i32(sqlite3_column_int(stmt.get(), col) ? 1 : 0);
-                        break;
-                    case FdbDataType::TEXT_4:
-                    case FdbDataType::TEXT_8: {
-                        auto* text = sqlite3_column_text(stmt.get(), col);
-                        std::string s = text ? reinterpret_cast<const char*>(text) : "";
-                        buf.write_string_ptr(s);
-                        break;
-                    }
-                    case FdbDataType::INT64:
-                        buf.write_i64_ptr(sqlite3_column_int64(stmt.get(), col));
-                        break;
-                    default:
-                        buf.write_u32(0);
-                        break;
-                }
-            }
-
-            // Flush deferred data for this row (strings, int64s)
-            buf.flush_deferred();
-        }
-    }
-
+    const std::vector<uint8_t> bytes = fdb_write(fdb_tables_from_sqlite(sqlite_path));
     std::ofstream out(fdb_path, std::ios::binary);
-    if (!out) throw FdbError("Cannot write: " + fdb_path);
-    out.write(reinterpret_cast<const char*>(buf.data().data()),
-              static_cast<std::streamsize>(buf.data().size()));
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out) throw FdbError("SQLite to FDB: cannot write " + fdb_path);
 }
 
 } // namespace lu::assets

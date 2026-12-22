@@ -3,19 +3,20 @@
 
 namespace lu::assets {
 
-// Parse an FDB file and return table schemas (column names and types).
-// Does NOT load row data into memory — use fdb_parse_full or fdb_to_sqlite_direct for that.
+// All three throw FdbError for a file that is cut short, has a pointer outside the file, a
+// field type FDB does not have, a row that does not fit its table, or a looping row chain.
+
+// Table schemas only (column names and types); rows stay empty.
 std::vector<FdbTable> fdb_parse(std::span<const uint8_t> data);
 
-// Parse an FDB file and fully hydrate every table's row data (FdbTable::rows), walking the same
-// table -> column -> row-bucket -> hash-chain structure the client's own reader does
-// (LWODataCache::LoadFdbFile, see lwo_data_cache.h). This is the native in-memory
-// representation LWODataCache indexes; unlike fdb_to_sqlite_direct it never touches disk/SQLite.
+// Every table with all its rows. fdb_write turns the result back into the same bytes
+// (0.179.12's older layout excepted, see fdb_writer.h).
+// This is the native in-memory form LWODataCache indexes (lwo_data_cache.h).
 std::vector<FdbTable> fdb_parse_full(std::span<const uint8_t> data);
 
-// Stream-convert FDB binary data directly to SQLite in a single pass.
-// Memory efficient: reads field values from the binary and binds them directly
-// to SQLite prepared statements without intermediate storage.
+// Convert an FDB to a SQLite database, in DarkflameServer's CDServer.sqlite schema.
+// Text keeps its bytes as they are: FDB text is Windows-1252, not UTF-8. An existing file
+// at output_path is replaced. Throws FdbError if SQLite refuses anything.
 void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& output_path);
 
 } // namespace lu::assets

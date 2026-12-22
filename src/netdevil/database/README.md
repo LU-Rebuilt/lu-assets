@@ -2,4 +2,4 @@
 
 | Directory | Format | Description |
 |-----------|--------|-------------|
-| [fdb/](fdb/) | FDB (.fdb) | Flat database — CDClient game data tables (converts to SQLite) |
+| [fdb/](fdb/) | FDB (.fdb) | Flat database — CDClient game data tables (read, write, SQLite both ways) |

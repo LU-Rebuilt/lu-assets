@@ -1,90 +1,151 @@
 #include "netdevil/database/fdb/fdb_reader.h"
 
+#include <cmath>
 #include <cstring>
-#include <iomanip>
+#include <filesystem>
+#include <memory>
 #include <string>
-#include <sstream>
 #include <sqlite3.h>
 
 namespace lu::assets {
 
 namespace {
 
-// FDB uses a stream-based pointer indirection model.
-// SeekPointer reads a u32 pointer at the current position,
-// saves the position after the read, seeks to the pointer target,
-// and returns the saved position for later restoration.
-// This matches DarkflameServer's FdbToSqlite::SeekPointer @ FdbToSqlite.cpp:78
+constexpr uint32_t kNone = 0xffffffff;   // an empty bucket, or the end of a row chain
 
-class FdbReader {
+class Reader {
 public:
-    explicit FdbReader(std::span<const uint8_t> data) : data_(data), pos_(0) {}
+    explicit Reader(std::span<const uint8_t> data) : data_(data) {}
 
-    int32_t read_i32() {
-        if (pos_ + 4 > data_.size()) throw FdbError("FDB: read past end at " + std::to_string(pos_));
-        int32_t val;
-        std::memcpy(&val, data_.data() + pos_, 4);
-        pos_ += 4;
-        return val;
+    uint32_t u32(size_t pos) const {
+        need(pos, 4);
+        uint32_t v;
+        std::memcpy(&v, data_.data() + pos, 4);
+        return v;
     }
 
-    float read_f32() {
-        if (pos_ + 4 > data_.size()) throw FdbError("FDB: read past end");
-        float val;
-        std::memcpy(&val, data_.data() + pos_, 4);
-        pos_ += 4;
-        return val;
+    int64_t i64(size_t pos) const {
+        need(pos, 8);
+        int64_t v;
+        std::memcpy(&v, data_.data() + pos, 8);
+        return v;
     }
 
-    int64_t read_i64() {
-        if (pos_ + 8 > data_.size()) throw FdbError("FDB: read past end");
-        int64_t val;
-        std::memcpy(&val, data_.data() + pos_, 8);
-        pos_ += 8;
-        return val;
-    }
-
-    // Read a pointer, save current position, seek to target.
-    // Returns the saved position (after the pointer read).
-    size_t seek_pointer() {
-        int32_t target = read_i32();
-        size_t saved = pos_;
-        if (target < 0 || static_cast<size_t>(target) >= data_.size()) {
-            throw FdbError("FDB: invalid pointer " + std::to_string(target));
+    // The NUL-terminated text at `pos`; its padding to 4 bytes is appended to `padding`.
+    std::string text(size_t pos, std::string* padding = nullptr) const {
+        need(pos, 1);
+        const char* p = reinterpret_cast<const char*>(data_.data()) + pos;
+        const void* end = std::memchr(p, 0, data_.size() - pos);
+        if (!end) throw FdbError("FDB: text at " + std::to_string(pos) + " has no end");
+        const size_t len = static_cast<size_t>(static_cast<const char*>(end) - p);
+        if (padding) {
+            const size_t pad = (4 - (len + 1) % 4) % 4;
+            if (data_.size() - pos - len - 1 >= pad) padding->append(p + len + 1, pad);
         }
-        pos_ = static_cast<size_t>(target);
-        return saved;
+        return {p, len};
     }
 
-    void seek(size_t pos) { pos_ = pos; }
-    size_t pos() const { return pos_; }
-
-    // Read a null-terminated Latin-1 string via pointer indirection.
-    // Matches DarkflameServer ReadString: SeekPointer -> BinaryIO::ReadU8String -> seek back
-    std::string read_string_indirect() {
-        size_t saved = seek_pointer();
-        std::string result;
-        while (pos_ < data_.size()) {
-            uint8_t ch = data_[pos_++];
-            if (ch == 0) break;
-            result += static_cast<char>(ch);
+    // `count` items of `size` bytes at `pos` lie inside the file.
+    void need(size_t pos, size_t size, size_t count = 1) const {
+        if (pos > data_.size() || (data_.size() - pos) / size < count) {
+            throw FdbError("FDB: offset " + std::to_string(pos) + " needs " + std::to_string(size) + " x " +
+                           std::to_string(count) + " bytes, past the end of the " + std::to_string(data_.size()) +
+                           "-byte file");
         }
-        pos_ = saved;
-        return result;
     }
 
-    // Read an int64 via pointer indirection (INT64 type stores pointer to 8-byte value)
-    int64_t read_i64_indirect() {
-        size_t saved = seek_pointer();
-        int64_t val = read_i64();
-        pos_ = saved;
-        return val;
-    }
+    size_t size() const { return data_.size(); }
 
 private:
     std::span<const uint8_t> data_;
-    size_t pos_;
 };
+
+FdbValue read_field(const Reader& r, size_t pos, std::string& padding) {
+    const uint32_t type = r.u32(pos), v = r.u32(pos + 4);
+    switch (static_cast<FdbDataType>(type)) {
+        case FdbDataType::NOTHING:
+            return std::monostate{};
+        case FdbDataType::INT32:
+            return static_cast<int32_t>(v);
+        case FdbDataType::REAL: {
+            float f;
+            std::memcpy(&f, &v, 4);
+            return f;
+        }
+        case FdbDataType::TEXT_4:
+        case FdbDataType::TEXT_8:
+            return r.text(v, &padding);
+        case FdbDataType::BOOL:
+            if (v > 1) throw FdbError("bool value " + std::to_string(v));
+            return v != 0;
+        case FdbDataType::INT64:
+            return r.i64(v);
+        default:
+            throw FdbError("field type " + std::to_string(type));
+    }
+}
+
+void read_rows(const Reader& r, size_t row_header, FdbTable& table) {
+    const uint32_t bucket_count = r.u32(row_header), buckets = r.u32(row_header + 4);
+    if (bucket_count) r.need(buckets, 4, bucket_count);
+    table.bucket_count = bucket_count;
+
+    // Every row takes at least 16 bytes, so more rows than that means a loop.
+    size_t limit = r.size() / 16;
+    for (uint32_t b = 0; b < bucket_count; ++b) {
+        for (uint32_t link = r.u32(buckets + 4 * size_t(b)); link != kNone; link = r.u32(size_t(link) + 4)) {
+            if (limit-- == 0) throw FdbError("a row chain loops");
+            const uint32_t info = r.u32(link);
+            const uint32_t count = r.u32(info), fields = r.u32(size_t(info) + 4);
+            if (count != table.columns.size()) {
+                throw FdbError("a row has " + std::to_string(count) + " fields for " +
+                               std::to_string(table.columns.size()) + " columns");
+            }
+            FdbRow row;
+            row.fields.reserve(count);
+            for (uint32_t c = 0; c < count; ++c) {
+                const size_t pos = fields + 8 * size_t(c);
+                const uint32_t type = r.u32(pos);
+                if (type != 0 && type != static_cast<uint32_t>(table.columns[c].type)) {
+                    throw FdbError("column " + table.columns[c].name + " holds a value of type " +
+                                   std::to_string(type));
+                }
+                row.fields.push_back(read_field(r, pos, row.text_padding));
+            }
+            table.rows.push_back(std::move(row));
+        }
+    }
+}
+
+std::vector<FdbTable> parse(std::span<const uint8_t> data, bool with_rows) {
+    Reader r(data);
+    const uint32_t table_count = r.u32(0), headers = r.u32(4);
+    r.need(headers, 8, table_count);
+
+    std::vector<FdbTable> tables;
+    tables.reserve(table_count);
+    for (uint32_t t = 0; t < table_count; ++t) {
+        const size_t schema = r.u32(headers + 8 * size_t(t));
+        const uint32_t column_count = r.u32(schema), columns = r.u32(schema + 8);
+        FdbTable table;
+        table.name = r.text(r.u32(schema + 4), &table.name_padding);
+        try {
+            r.need(columns, 8, column_count);
+            table.columns.reserve(column_count);
+            for (uint32_t c = 0; c < column_count; ++c) {
+                const size_t pos = columns + 8 * size_t(c);
+                const uint32_t type = r.u32(pos);
+                if (type > 8 || type == 2 || type == 7) throw FdbError("column type " + std::to_string(type));
+                table.columns.push_back({r.text(r.u32(pos + 4), &table.name_padding), static_cast<FdbDataType>(type)});
+            }
+            if (with_rows) read_rows(r, r.u32(headers + 8 * size_t(t) + 4), table);
+        } catch (const FdbError& e) {
+            throw FdbError("FDB: table " + table.name + ": " + e.what());
+        }
+        tables.push_back(std::move(table));
+    }
+    return tables;
+}
 
 const char* sqlite_type_name(FdbDataType type) {
     switch (type) {
@@ -98,331 +159,83 @@ const char* sqlite_type_name(FdbDataType type) {
     }
 }
 
-// Escape a string for SQLite insertion (double any quotes)
-std::string escape_sql(const std::string& s) {
-    std::string result;
-    result.reserve(s.size());
-    for (char c : s) {
-        if (c == '"') result += '"';
-        result += c;
+std::string quoted(const std::string& name) {
+    std::string out = "\"";
+    for (char c : name) {
+        if (c == '"') out += '"';
+        out += c;
     }
-    return result;
+    return out + "\"";
 }
 
-} // anonymous namespace
+struct CloseDb { void operator()(sqlite3* db) const { sqlite3_close(db); } };
+struct CloseStmt { void operator()(sqlite3_stmt* s) const { sqlite3_finalize(s); } };
 
-std::vector<FdbTable> fdb_parse(std::span<const uint8_t> data) {
-    FdbReader r(data);
-
-    int32_t table_count = r.read_i32();
-    if (table_count < 0 || table_count > 10000) {
-        throw FdbError("FDB: unreasonable table count: " + std::to_string(table_count));
-    }
-
-    // SeekPointer to table array
-    size_t tables_saved = r.seek_pointer();
-
-    std::vector<FdbTable> tables;
-    tables.reserve(table_count);
-
-    for (int32_t t = 0; t < table_count; ++t) {
-        FdbTable table;
-
-        // ReadColumnHeader: SeekPointer to column header
-        size_t col_saved = r.seek_pointer();
-
-        int32_t num_cols = r.read_i32();
-        table.name = r.read_string_indirect();
-
-        // ReadColumns: SeekPointer to column definitions
-        size_t cols_saved = r.seek_pointer();
-        table.columns.reserve(num_cols);
-        for (int32_t c = 0; c < num_cols; ++c) {
-            FdbColumn col;
-            col.type = static_cast<FdbDataType>(r.read_i32());
-            col.name = r.read_string_indirect();
-            table.columns.push_back(std::move(col));
-        }
-        r.seek(cols_saved);
-
-        r.seek(col_saved);
-
-        // Skip row header pointer (we don't load rows in fdb_parse)
-        r.read_i32(); // consume the row header pointer
-
-        tables.push_back(std::move(table));
-    }
-
-    r.seek(tables_saved);
-    return tables;
+void check(sqlite3* db, int rc, const std::string& what) {
+    if (rc != SQLITE_OK && rc != SQLITE_DONE) throw FdbError("FDB to SQLite: " + what + ": " + sqlite3_errmsg(db));
 }
 
-std::vector<FdbTable> fdb_parse_full(std::span<const uint8_t> data) {
-    FdbReader r(data);
-
-    int32_t table_count = r.read_i32();
-    if (table_count < 0 || table_count > 10000) {
-        throw FdbError("FDB: unreasonable table count: " + std::to_string(table_count));
-    }
-
-    size_t tables_saved = r.seek_pointer();
-
-    std::vector<FdbTable> tables;
-    tables.reserve(table_count);
-
-    for (int32_t t = 0; t < table_count; ++t) {
-        FdbTable table;
-
-        // === Column header ===
-        size_t col_saved = r.seek_pointer();
-        int32_t num_cols = r.read_i32();
-        table.name = r.read_string_indirect();
-
-        size_t cols_saved = r.seek_pointer();
-        table.columns.reserve(num_cols);
-        for (int32_t c = 0; c < num_cols; ++c) {
-            FdbColumn col;
-            col.type = static_cast<FdbDataType>(r.read_i32());
-            col.name = r.read_string_indirect();
-            table.columns.push_back(std::move(col));
-        }
-        r.seek(cols_saved);
-        r.seek(col_saved);
-
-        // === Row header ===
-        size_t row_header_saved = r.seek_pointer();
-        int32_t num_allocated_rows = r.read_i32();
-
-        size_t rows_saved = r.seek_pointer();
-        for (int32_t row = 0; row < num_allocated_rows; ++row) {
-            int32_t row_pointer = r.read_i32();
-            if (row_pointer == -1) continue;
-
-            size_t row_iter_saved = r.pos();
-            r.seek(static_cast<size_t>(row_pointer));
-
-            while (true) {
-                size_t row_info_saved = r.seek_pointer();
-                int32_t num_row_cols = r.read_i32();
-
-                size_t row_vals_saved = r.seek_pointer();
-
-                FdbRow fdb_row;
-                fdb_row.fields.reserve(num_row_cols);
-                for (int32_t c = 0; c < num_row_cols; ++c) {
-                    auto field_type = static_cast<FdbDataType>(r.read_i32());
-                    switch (field_type) {
-                        case FdbDataType::NOTHING:
-                            r.read_i32();
-                            fdb_row.fields.emplace_back(std::monostate{});
-                            break;
-                        case FdbDataType::INT32:
-                            fdb_row.fields.emplace_back(r.read_i32());
-                            break;
-                        case FdbDataType::REAL:
-                            fdb_row.fields.emplace_back(r.read_f32());
-                            break;
-                        case FdbDataType::TEXT_4:
-                        case FdbDataType::TEXT_8:
-                            fdb_row.fields.emplace_back(r.read_string_indirect());
-                            break;
-                        case FdbDataType::BOOL:
-                            fdb_row.fields.emplace_back(r.read_i32() != 0);
-                            break;
-                        case FdbDataType::INT64:
-                            fdb_row.fields.emplace_back(r.read_i64_indirect());
-                            break;
-                        case FdbDataType::UNUSED_2:
-                        case FdbDataType::UNUSED_7:
-                        default:
-                            r.read_i32();
-                            fdb_row.fields.emplace_back(std::monostate{});
-                            break;
-                    }
-                }
-
-                r.seek(row_vals_saved);
-                r.seek(row_info_saved);
-
-                table.rows.push_back(std::move(fdb_row));
-
-                int32_t linked = r.read_i32();
-                if (linked == -1) break;
-                r.seek(static_cast<size_t>(linked));
-            }
-
-            r.seek(row_iter_saved);
-        }
-        r.seek(rows_saved);
-        r.seek(row_header_saved);
-
-        tables.push_back(std::move(table));
-    }
-
-    r.seek(tables_saved);
-    return tables;
+void exec(sqlite3* db, const std::string& sql) {
+    check(db, sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), sql);
 }
+
+int bind(sqlite3_stmt* st, int i, const FdbValue& value) {
+    struct Visitor {
+        sqlite3_stmt* st;
+        int i;
+        int operator()(std::monostate) const { return sqlite3_bind_null(st, i); }
+        int operator()(int32_t v) const { return sqlite3_bind_int(st, i, v); }
+        int operator()(float v) const {
+            // SQLite stores NaN as NULL, which would lose it.
+            if (std::isnan(v)) throw FdbError("FDB to SQLite: SQLite cannot store NaN");
+            return sqlite3_bind_double(st, i, v);
+        }
+        int operator()(const std::string& v) const {
+            return sqlite3_bind_text(st, i, v.data(), static_cast<int>(v.size()), SQLITE_STATIC);
+        }
+        int operator()(bool v) const { return sqlite3_bind_int(st, i, v ? 1 : 0); }
+        int operator()(int64_t v) const { return sqlite3_bind_int64(st, i, v); }
+    };
+    return std::visit(Visitor{st, i}, value);
+}
+
+} // namespace
+
+std::vector<FdbTable> fdb_parse(std::span<const uint8_t> data) { return parse(data, false); }
+
+std::vector<FdbTable> fdb_parse_full(std::span<const uint8_t> data) { return parse(data, true); }
 
 void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& output_path) {
-    FdbReader r(data);
+    const std::vector<FdbTable> tables = fdb_parse_full(data);
 
-    int32_t table_count = r.read_i32();
-    if (table_count < 0 || table_count > 10000) {
-        throw FdbError("FDB: unreasonable table count");
-    }
+    // Adding to an old database would double every row.
+    if (std::filesystem::exists(output_path)) std::filesystem::remove(output_path);
+    sqlite3* raw = nullptr;
+    const int rc = sqlite3_open(output_path.c_str(), &raw);
+    std::unique_ptr<sqlite3, CloseDb> db(raw);
+    check(raw, rc, "cannot open " + output_path);
 
-    sqlite3* db = nullptr;
-    int rc = sqlite3_open(output_path.c_str(), &db);
-    if (rc != SQLITE_OK) {
-        std::string err = sqlite3_errmsg(db);
-        sqlite3_close(db);
-        throw FdbError("FDB: failed to open SQLite: " + err);
-    }
-
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-
-    // SeekPointer to table array
-    size_t tables_saved = r.seek_pointer();
-
-    for (int32_t t = 0; t < table_count; ++t) {
-        // === Read Column Header ===
-        size_t col_saved = r.seek_pointer();
-
-        int32_t num_cols = r.read_i32();
-        std::string table_name = r.read_string_indirect();
-
-        // ReadColumns
-        size_t cols_saved = r.seek_pointer();
-        std::vector<FdbDataType> col_types;
-        std::vector<std::string> col_names;
-        col_types.reserve(num_cols);
-        col_names.reserve(num_cols);
-
-        std::string create_sql = "CREATE TABLE IF NOT EXISTS '" + table_name + "' (";
-        for (int32_t c = 0; c < num_cols; ++c) {
-            if (c > 0) create_sql += ", ";
-            FdbDataType dtype = static_cast<FdbDataType>(r.read_i32());
-            std::string cname = r.read_string_indirect();
-            create_sql += "'" + cname + "' " + sqlite_type_name(dtype);
-            col_types.push_back(dtype);
-            col_names.push_back(std::move(cname));
+    exec(raw, "BEGIN TRANSACTION;");
+    for (const FdbTable& table : tables) {
+        std::string create = "CREATE TABLE " + quoted(table.name) + " (";
+        std::string insert = "INSERT INTO " + quoted(table.name) + " VALUES (";
+        for (size_t c = 0; c < table.columns.size(); ++c) {
+            create += (c ? ", " : "") + quoted(table.columns[c].name) + " " + sqlite_type_name(table.columns[c].type);
+            insert += c ? ", ?" : "?";
         }
-        create_sql += ");";
-        r.seek(cols_saved);
-        r.seek(col_saved);
+        exec(raw, create + ");");
 
-        sqlite3_exec(db, create_sql.c_str(), nullptr, nullptr, nullptr);
-
-        // === Read Row Header ===
-        size_t row_header_saved = r.seek_pointer();
-        int32_t num_allocated_rows = r.read_i32();
-
-        // ReadRows: SeekPointer to row pointer array
-        size_t rows_saved = r.seek_pointer();
-
-        for (int32_t row = 0; row < num_allocated_rows; ++row) {
-            int32_t row_pointer = r.read_i32();
-            if (row_pointer == -1) continue;
-
-            // ReadRow: seek to row_pointer, follow linked list
-            size_t row_iter_saved = r.pos();
-            r.seek(static_cast<size_t>(row_pointer));
-
-            while (true) {
-                // ReadRowInfo: SeekPointer to row values
-                size_t row_info_saved = r.seek_pointer();
-                int32_t num_row_cols = r.read_i32();
-
-                // ReadRowValues: SeekPointer to column values
-                size_t row_vals_saved = r.seek_pointer();
-
-                std::stringstream insert_sql;
-                insert_sql << "INSERT INTO '" << table_name << "' values (";
-
-                for (int32_t c = 0; c < num_row_cols; ++c) {
-                    if (c > 0) insert_sql << ", ";
-                    auto field_type = static_cast<FdbDataType>(r.read_i32());
-
-                    switch (field_type) {
-                        case FdbDataType::NOTHING: {
-                            int32_t zero = r.read_i32(); // Always 0x00000000 for NULL fields
-                            (void)zero;
-                            insert_sql << "NULL";
-                            break;
-                        }
-                        case FdbDataType::INT32: {
-                            int32_t val = r.read_i32();
-                            insert_sql << val;
-                            break;
-                        }
-                        case FdbDataType::REAL: {
-                            float val = r.read_f32();
-                            insert_sql << std::fixed << std::setprecision(34) << val;
-                            break;
-                        }
-                        case FdbDataType::TEXT_4:
-                        case FdbDataType::TEXT_8: {
-                            std::string val = r.read_string_indirect();
-                            insert_sql << "\"" << escape_sql(val) << "\"";
-                            break;
-                        }
-                        case FdbDataType::BOOL: {
-                            int32_t val = r.read_i32();
-                            insert_sql << (val ? 1 : 0);
-                            break;
-                        }
-                        case FdbDataType::INT64: {
-                            int64_t val = r.read_i64_indirect();
-                            insert_sql << val;
-                            break;
-                        }
-                        case FdbDataType::UNUSED_2:
-                        case FdbDataType::UNUSED_7: {
-                            // Unused types — gap in DLU's eSqliteDataType enum.
-                            // Never appear in shipped cdclient.fdb but handle gracefully.
-                            r.read_i32(); // consume 4 bytes
-                            insert_sql << "NULL";
-                            break;
-                        }
-                        default: {
-                            // Truly unknown type — should not occur in valid FDB files
-                            r.read_i32(); // consume 4 bytes
-                            insert_sql << "NULL";
-                            break;
-                        }
-                    }
-                }
-                insert_sql << ");";
-
-                r.seek(row_vals_saved);
-                r.seek(row_info_saved);
-
-                auto sql = insert_sql.str();
-                sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr);
-
-                // Read linked pointer
-                int32_t linked = r.read_i32();
-                if (linked == -1) break;
-                r.seek(static_cast<size_t>(linked));
+        sqlite3_stmt* raw_st = nullptr;
+        check(raw, sqlite3_prepare_v2(raw, (insert + ");").c_str(), -1, &raw_st, nullptr), insert);
+        std::unique_ptr<sqlite3_stmt, CloseStmt> st(raw_st);
+        for (const FdbRow& row : table.rows) {
+            for (size_t c = 0; c < row.fields.size(); ++c) {
+                check(raw, bind(raw_st, static_cast<int>(c + 1), row.fields[c]), table.name);
             }
-
-            r.seek(row_iter_saved);
+            check(raw, sqlite3_step(raw_st), table.name);
+            check(raw, sqlite3_reset(raw_st), table.name);
         }
-
-        r.seek(rows_saved);
-        r.seek(row_header_saved);
     }
-
-    r.seek(tables_saved);
-
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-
-    // Apply relational constraints derived from community-documented
-    // CDClient table relationships.
-    // SQLite doesn't enforce FK constraints by default, but having proper
-    // indexes on PK columns improves query performance significantly.
-    // FK constraints are documented here for reference and tooling.
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
 
     // Primary key indexes — create unique indexes on PK columns for fast lookups
     static const char* pk_indexes[] = {
@@ -452,15 +265,21 @@ void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& outp
         "CREATE INDEX IF NOT EXISTS idx_VendorComponent_id ON VendorComponent(id)",
         nullptr
     };
+    // An older client may not have every table.
+    auto has_table = [&](const std::string& sql) {
+        const size_t on = sql.find(" ON ") + 4;
+        const std::string name = sql.substr(on, sql.find('(', on) - on);
+        for (const FdbTable& t : tables)
+            if (t.name == name) return true;
+        return false;
+    };
     for (const char** sql = pk_indexes; *sql; ++sql) {
-        sqlite3_exec(db, *sql, nullptr, nullptr, nullptr);
+        if (has_table(*sql)) exec(raw, *sql);
     }
-
-    // ComponentsRegistry is the most queried table — index by component_type too
-    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_ComponentsRegistry_type ON ComponentsRegistry(component_type)", nullptr, nullptr, nullptr);
-
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-    sqlite3_close(db);
+    // ComponentsRegistry is the most queried table: index component_type too.
+    const char* registry = "CREATE INDEX IF NOT EXISTS idx_ComponentsRegistry_type ON ComponentsRegistry(component_type)";
+    if (has_table(registry)) exec(raw, registry);
+    exec(raw, "COMMIT;");
 }
 
 } // namespace lu::assets

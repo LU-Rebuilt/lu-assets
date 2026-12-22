@@ -22,6 +22,8 @@
 
 #include "gamebryo/nif/nif_reader.h"
 #include "gamebryo/nif/nif_writer.h"
+#include "netdevil/database/fdb/fdb_reader.h"
+#include "netdevil/database/fdb/fdb_writer.h"
 #include "gamebryo/kfm/kfm_reader.h"
 #include "gamebryo/kfm/kfm_writer.h"
 #include "gamebryo/settings/settings_reader.h"
@@ -217,6 +219,38 @@ void check_dds(const fs::path& path, const RoundTripFunc& round_trip, FormatStat
                                  std::to_string(dds.surface_size - dds.file_data_size) +
                                  " bytes before the surface data its header describes");
     }
+}
+
+// FDB: byte for byte, except for the layout older than 0.185.20's (one known file,
+// 0.179.12's), which fdb_write turns into the newer one: QUIRK when the tables come back
+// the same.
+void check_fdb(const fs::path& path, const RoundTripFunc& round_trip, FormatStats& stats) {
+    const auto data = read_file(path);
+    try {
+        const auto tables = lu::assets::fdb_parse_full(data);
+        const auto out = lu::assets::fdb_write(tables);
+        if (out != data) {
+            auto by_key = [](const std::vector<lu::assets::FdbTable>& ts) {
+                std::vector<std::pair<std::string, std::map<lu::assets::FdbValue, std::vector<std::vector<lu::assets::FdbValue>>>>> all;
+                for (const auto& t : ts) {
+                    all.emplace_back();
+                    all.back().first = t.name;
+                    for (const auto& r : t.rows) all.back().second[r.fields.at(0)].push_back(r.fields);
+                }
+                return all;
+            };
+            if (out.size() == data.size() && by_key(lu::assets::fdb_parse_full(out)) == by_key(tables)) {
+                stats.known_quirk++;
+                if (stats.messages.size() < g_max_messages) {
+                    stats.messages.push_back("QUIRK " + path.string() + ": older layout, written in the newer one");
+                }
+                return;
+            }
+        }
+    } catch (const std::exception&) {
+        // check_file reports it
+    }
+    check_file(path, round_trip, stats, {});
 }
 
 std::string lower_ext(const fs::path& p) {
@@ -561,6 +595,9 @@ int main(int argc, char* argv[]) {
     const RoundTripFunc nif_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::nif_write(lu::assets::nif_parse(d));
     };
+    const RoundTripFunc fdb_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::fdb_write(lu::assets::fdb_parse_full(d));
+    };
     const RoundTripFunc kfm_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::kfm_write(lu::assets::kfm_parse(d));
     };
@@ -636,6 +673,7 @@ int main(int argc, char* argv[]) {
         {".nif", {&nif_rt, {"Gamebryo File Format", "NetImmerse File Format"}}},
         {".kf", {&nif_rt, {"Gamebryo File Format", "NetImmerse File Format"}}},
         {".etk", {&nif_rt, {"Gamebryo File Format", "NetImmerse File Format"}}},
+        {".fdb", {&fdb_rt, {}}},
         {".kfm", {&kfm_rt, {";Gamebryo KFM File Version"}}},
         {".settings", {&settings_rt, {}}}, // Animation Tool project file; no magic
         {".luz", {&luz_rt, {}}},
@@ -721,6 +759,10 @@ int main(int argc, char* argv[]) {
         }
         if (ext == ".dds") {
             check_dds(path, dds_rt, stats[".dds"]);
+            return true;
+        }
+        if (ext == ".fdb") {
+            check_fdb(path, fdb_rt, stats[".fdb"]);
             return true;
         }
         auto it = handlers.find(ext);

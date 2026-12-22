@@ -4,6 +4,7 @@
 #include "netdevil/database/fdb/lwo_data_cache.h"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sqlite3.h>
@@ -95,6 +96,146 @@ TEST(FdbFull, ParseFullEmptyTableHasNoRows) {
 
     ASSERT_EQ(tables.size(), 1u);
     EXPECT_TRUE(tables[0].rows.empty());
+}
+
+namespace {
+
+FdbRow row(std::vector<FdbValue> fields) {
+    FdbRow r;
+    r.fields = std::move(fields);
+    return r;
+}
+
+std::vector<FdbTable> sample_tables() {
+    FdbTable t;
+    t.name = "Things";
+    t.columns = {{"name", FdbDataType::TEXT_4}, {"n", FdbDataType::INT32},  {"x", FdbDataType::REAL},
+                 {"on", FdbDataType::BOOL},     {"big", FdbDataType::INT64}, {"note", FdbDataType::TEXT_8}};
+    t.rows = {row({std::string("maelstrom"), -5, 1e-40f, true, int64_t{1} << 40, std::string("say \"hi\"")}),
+              row({std::string("Caf\xe9"), 7, 0.1f, false, int64_t{-2}, std::monostate{}}),
+              row({std::string("maelstrom"), 8, -2.5f, true, int64_t{3}, std::string()})};
+    FdbTable empty;
+    empty.name = "Empty";
+    empty.columns = {{"id", FdbDataType::INT32}};
+    return {t, empty};
+}
+
+std::string temp_path(const std::string& name) {
+    return (std::filesystem::temp_directory_path() /
+            (name + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "_" +
+             std::to_string(reinterpret_cast<uintptr_t>(&name)))).string();
+}
+
+} // namespace
+
+// Values from an independent implementation that matches the bucket of every text-keyed
+// and int64-keyed row in the shipped files from 0.185.20 on.
+TEST(FdbWrite, HashIsTheClients) {
+    EXPECT_EQ(fdb_hash(""), 0u);
+    EXPECT_EQ(fdb_hash("a"), 0x115ea782u);
+    EXPECT_EQ(fdb_hash("ab"), 0x516b8b44u);
+    EXPECT_EQ(fdb_hash("abc"), 0xd2be198au);
+    EXPECT_EQ(fdb_hash("abcd"), 0xdad8b8dbu);
+    EXPECT_EQ(fdb_hash("Caf\xe9"), 0x60859e30u);
+    EXPECT_EQ(fdb_hash("maelstrom"), 0xfb00def0u);
+    EXPECT_EQ(fdb_key_hash(FdbValue{-5}), 0xfffffffbu);
+    EXPECT_EQ(fdb_key_hash(FdbValue{int64_t{2}}), 0xe5b69dc0u);
+    EXPECT_EQ(fdb_key_hash(FdbValue{}), 0u);
+}
+
+TEST(FdbWrite, TablesComeBackAndRowsAreWhereTheClientLooks) {
+    auto bytes = fdb_write(sample_tables());
+    auto back = fdb_parse_full(bytes);
+    ASSERT_EQ(back.size(), 2u);
+    EXPECT_EQ(back[0].bucket_count, 2u);   // two different keys
+    EXPECT_EQ(back[1].bucket_count, 0u);
+    EXPECT_EQ(back[0].columns[5].type, FdbDataType::TEXT_8);
+    ASSERT_EQ(back[0].rows.size(), 3u);
+
+    std::vector<std::vector<FdbValue>> mael;
+    for (const auto& r : back[0].rows)
+        if (r.fields[0] == FdbValue{std::string("maelstrom")}) mael.push_back(r.fields);
+    ASSERT_EQ(mael.size(), 2u);            // rows with one key keep their order
+    EXPECT_EQ(mael[0], sample_tables()[0].rows[0].fields);
+    EXPECT_EQ(mael[1], sample_tables()[0].rows[2].fields);
+
+    // The row in bucket b hashes to b.
+    auto word = [&](size_t at) { uint32_t v; std::memcpy(&v, bytes.data() + at, 4); return v; };
+    const uint32_t row_header = word(8 + 4), buckets = word(row_header + 4);
+    for (uint32_t b = 0; b < 2; ++b) {
+        for (uint32_t link = word(buckets + 4 * b); link != 0xffffffff; link = word(link + 4)) {
+            const char* key = reinterpret_cast<const char*>(bytes.data()) + word(word(word(link) + 4) + 4);
+            EXPECT_EQ(fdb_hash(key) % 2, b);
+        }
+    }
+    EXPECT_EQ(fdb_write(back), bytes);
+}
+
+TEST(FdbWrite, LeftoverPaddingBytesSurviveUntilTheTextChanges) {
+    auto tables = sample_tables();
+    auto bytes = fdb_write(tables);
+    const std::vector<uint8_t> cafe = {'C', 'a', 'f', 0xe9, 0, 0, 0, 0};
+    auto at = std::search(bytes.begin(), bytes.end(), cafe.begin(), cafe.end());
+    ASSERT_NE(at, bytes.end());
+    at[5] = 'x';
+    at[7] = 'z';
+    auto back = fdb_parse_full(bytes);
+    EXPECT_EQ(fdb_write(back), bytes);
+    for (auto& r : back[0].rows)
+        if (r.fields[1] == FdbValue{7}) r.fields[0] = std::string("Cafe5");
+    auto edited = fdb_parse_full(fdb_write(back));
+    size_t found = 0;
+    for (const auto& r : edited[0].rows) found += r.fields[0] == FdbValue{std::string("Cafe5")};
+    EXPECT_EQ(found, 1u);
+}
+
+TEST(FdbWrite, SqliteTripKeepsEveryValue) {
+    const std::string db = temp_path("lu_fdb_trip") + ".sqlite";
+    const auto bytes = fdb_write(sample_tables());
+    fdb_to_sqlite_direct(bytes, db);
+    fdb_to_sqlite_direct(bytes, db);   // replaces, does not add to it
+    EXPECT_EQ(fdb_write(fdb_tables_from_sqlite(db)), bytes);
+    std::filesystem::remove(db);
+}
+
+TEST(FdbWrite, RefusesWhatDoesNotFit) {
+    auto t = sample_tables();
+    t[0].rows[0].fields.pop_back();
+    EXPECT_THROW(fdb_write(t), FdbError);
+    t = sample_tables();
+    t[0].rows[0].fields[1] = std::string("not a number");
+    EXPECT_THROW(fdb_write(t), FdbError);
+    t = sample_tables();
+    t[0].rows[0].fields[0] = std::string("a\0b", 3);
+    EXPECT_THROW(fdb_write(t), FdbError);
+
+    EXPECT_THROW(TempFdb("CREATE TABLE T (id INTEGER);", "INSERT INTO T VALUES (3000000000);"), FdbError);
+    EXPECT_THROW(TempFdb("CREATE TABLE T (id INTEGER, x INTEGER);", "INSERT INTO T VALUES (1, 'word');"), FdbError);
+    EXPECT_THROW(TempFdb("CREATE TABLE T (id INTEGER, x BLOB);", ""), FdbError);
+}
+
+TEST(FdbFull, RejectsDamagedFiles) {
+    const auto good = fdb_write(sample_tables());
+    auto word = [&](size_t at) { uint32_t v; std::memcpy(&v, good.data() + at, 4); return v; };
+    const uint32_t buckets = word(word(12) + 4);
+    uint32_t link = word(buckets);
+    if (link == 0xffffffff) link = word(buckets + 4);
+    const uint32_t fields = word(word(link) + 4);
+    auto with = [&](size_t at, uint32_t v) {
+        auto d = good;
+        std::memcpy(d.data() + at, &v, 4);
+        return d;
+    };
+    EXPECT_NO_THROW(fdb_parse_full(good));
+    EXPECT_THROW(fdb_parse_full(with(link + 4, link)), FdbError);              // loop
+    EXPECT_THROW(fdb_parse_full(with(word(link), 5)), FdbError);               // row width
+    EXPECT_THROW(fdb_parse_full(with(fields, 2)), FdbError);                   // no such type
+    EXPECT_THROW(fdb_parse_full(with(fields, 1)), FdbError);                   // not the column's type
+    EXPECT_THROW(fdb_parse_full(with(fields + 4, 0x7fffffff)), FdbError);      // pointer past the end
+    EXPECT_THROW(fdb_parse_full(with(fields + 8 * 3 + 4, 2)), FdbError);       // bool of 2
+    auto cut = good;
+    cut.resize(cut.size() / 2);
+    EXPECT_THROW(fdb_parse_full(cut), FdbError);
 }
 
 class LWODataCacheTest : public ::testing::Test {};

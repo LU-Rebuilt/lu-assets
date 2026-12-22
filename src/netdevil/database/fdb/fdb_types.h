@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <variant>
@@ -15,28 +16,8 @@ namespace lu::assets {
 
 // FDB (Flat DataBase) parser for LEGO Universe's cdclient.fdb.
 //
-// Binary format verified against legouniverse.exe:
-//   - CreateDataCache (0x00fae126): loads "cdclient.fdb"
-//   - LoadFDBFile (0x00faa180): opens and memory-maps the file
-//   - FUN_00776530: iterates tables (8-byte stride per table pointer)
-//
-// Format structure:
-//   [u32 table_count]
-//   [table_count * table_header_ptr]: each is a u32 pointer to table header
-//     table_header:
-//       [u32 column_count]
-//       [u32 table_name_ptr] -> null-terminated string
-//       [column_count * column_def]:
-//         [u32 data_type]  (see FdbDataType)
-//         [u32 column_name_ptr] -> null-terminated string
-//       [u32 row_bucket_count] (always power of 2)
-//       [row_bucket_count * u32 row_ptr]: -1 = empty, else pointer to row_info
-//         row_info:
-//           [u32 column_count]
-//           [column_count * field_data]:
-//             [u32 data_type]
-//             [type-dependent value: 4 or 8 bytes]
-//           [u32 next_row_ptr]: -1 = end, else pointer to next row_info (hash chain)
+// Loaded by legouniverse.exe in CreateDataCache (0x00fae126) and LoadFDBFile (0x00faa180).
+// README.md has the full layout.
 
 struct FdbError : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -70,11 +51,20 @@ struct FdbColumn {
 
 struct FdbRow {
     std::vector<FdbValue> fields;
+    // The bytes that pad each text field to 4 bytes, one after the other. The original
+    // tool did not clear its buffer, so many are leftovers of other strings. Kept only so
+    // that fdb_write can reproduce a file; ignored when it does not fit the texts.
+    std::string text_padding;
 };
 
 struct FdbTable {
     std::string name;
     std::vector<FdbColumn> columns;
-    std::vector<FdbRow> rows;
+    std::vector<FdbRow> rows;   // bucket by bucket, each bucket in chain order
+    // Hash buckets in the file this was read from. Unset: fdb_write picks the count the
+    // original tool would (fdb_bucket_count).
+    std::optional<uint32_t> bucket_count;
+    // Like FdbRow::text_padding, for the table's name and then its columns' names.
+    std::string name_padding;
 };
 } // namespace lu::assets
