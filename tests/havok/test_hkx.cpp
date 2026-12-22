@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include "havok/reader/hkx_reader.h"
 #include "havok/reader/hkx_tagged_reader.h"
+#include "havok/classes/hk_classes.h"
+#include "havok/converters/nif_to_hkx.h"
 #include "havok/types/hkx_types.h"
 
 #include <cstring>
@@ -425,6 +427,45 @@ TEST(HKX, BoxShapeExtracted) {
     EXPECT_NEAR(r.shapes[0].halfExtents.y, 2.0f, 1e-5f);
     EXPECT_NEAR(r.shapes[0].halfExtents.z, 3.0f, 1e-5f);
     EXPECT_NEAR(r.shapes[0].radius, 0.05f, 1e-5f);
+}
+
+// The motion type is read by its item name: 7 is FIXED up to Havok 6.5 and
+// CHARACTER from 7.0. The client converts it the same way (0x00ab4c00).
+TEST(HKX, MotionTypeDependsOnTheVersion) {
+    const struct { const char* version; uint8_t value; MotionType expected; } cases[] = {
+        {"Havok-5.1.0-r1", 7, MotionType::Fixed},
+        {"Havok-6.5.0-r1", 7, MotionType::Fixed},
+        {"Havok-6.5.0-r1", 6, MotionType::Keyframed},
+        {"Havok-6.5.0-r1", 5, MotionType::BoxInertia},
+        {"Havok-6.5.0-r1", 3, MotionType::SphereInertia},
+        {"Havok-7.0.0-r1", 7, MotionType::Character},
+        {"Havok-7.1.0-r1", 5, MotionType::Fixed},
+    };
+    for (const auto& c : cases) {
+        const auto* reg = lu::assets::havok::FindHkClassRegistry(c.version);
+        ASSERT_NE(reg, nullptr) << c.version;
+        std::vector<uint8_t> body(reg->Find("hkpRigidBody")->size);
+        body[reg->FindMember("hkpRigidBody", "motion.type").offset] = c.value;
+        std::unordered_map<std::string, uint32_t> coffs;
+        g_version = {7, c.version, 1};
+        build_packfile({{0, "hkpRigidBody"}}, {}, {}, body, &coffs);
+        auto data = build_packfile({{0, "hkpRigidBody"}}, {{0, coffs["hkpRigidBody"]}}, {}, body);
+        g_version = {};
+        HkxFile hkx;
+        auto r = hkx.Parse(data.data(), data.size());
+        ASSERT_TRUE(r.success) << r.error;
+        ASSERT_EQ(r.rigidBodies.size(), 1u) << c.version;
+        EXPECT_EQ(r.rigidBodies[0].motion.type, c.expected) << c.version << " value " << int(c.value);
+    }
+}
+
+// Like every fixed body LU ships: RESPONSE_SIMPLE_CONTACT and MOTION_FIXED.
+TEST(HKX, MeshConverterMakesAFixedBody) {
+    auto r = convertMeshToHkx({0, 0, 0, 1, 0, 0, 0, 1, 0}, {0, 1, 2});
+    ASSERT_TRUE(r.success) << r.error;
+    const auto& rb = r.physicsData.at(0).systems.at(0).rigidBodies.at(0);
+    EXPECT_EQ(rb.material.responseType, 1);
+    EXPECT_EQ(rb.motion.type, MotionType::Fixed);
 }
 
 // A packfile with a hkpSphereShape object must produce one sphere shape with

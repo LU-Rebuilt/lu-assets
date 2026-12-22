@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <map>
@@ -266,6 +267,21 @@ enum class MotionType : uint8_t {
 	Character = 7,
 };
 
+// A file's motion.type as the 7.1 MotionType, by the item name the file's own
+// Havok version gives the value. 4.5 to 6.5 number them differently (FIXED is
+// 7 there) and have two "stabilized" kinds, which the client turns into the
+// plain ones when it loads such a file (0x00ab4c00).
+inline MotionType MotionTypeFromItemName(std::string_view item) {
+	if (item == "MOTION_DYNAMIC") return MotionType::Dynamic;
+	if (item == "MOTION_SPHERE_INERTIA" || item == "MOTION_STABILIZED_SPHERE_INERTIA") return MotionType::SphereInertia;
+	if (item == "MOTION_BOX_INERTIA" || item == "MOTION_STABILIZED_BOX_INERTIA") return MotionType::BoxInertia;
+	if (item == "MOTION_KEYFRAMED") return MotionType::Keyframed;
+	if (item == "MOTION_FIXED") return MotionType::Fixed;
+	if (item == "MOTION_THIN_BOX_INERTIA") return MotionType::ThinBoxInertia;
+	if (item == "MOTION_CHARACTER") return MotionType::Character;
+	return MotionType::Invalid;
+}
+
 // --- Rigid body ---
 
 struct MotionState {
@@ -300,7 +316,7 @@ struct MotionInfo {
 };
 
 struct MaterialInfo {
-	int8_t responseType = 0;
+	int8_t responseType = 1;  // RESPONSE_SIMPLE_CONTACT, as every LU body; 0 is RESPONSE_INVALID
 	float friction = 0.5f;
 	float restitution = 0.4f;
 	float rollingFrictionMultiplier = 0.0f;

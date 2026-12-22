@@ -419,7 +419,9 @@ RigidBodyInfo HkxTaggedReader::ConvertRigidBody(const TaggedObject& obj) {
     rb.uid = static_cast<uint32_t>(GetInt(obj, "uid"));
 
     auto& m = rb.motion;
-    m.type = static_cast<MotionType>(GetInt(obj, "motion.type"));
+    const int64_t motionType = GetInt(obj, "motion.type");
+    const std::string_view motionItem = EnumName(obj, "motion.type", motionType);
+    m.type = motionItem.empty() ? static_cast<MotionType>(motionType) : MotionTypeFromItemName(motionItem);
     m.deactivationIntegrateCounter = static_cast<uint8_t>(GetInt(obj, "motion.deactivationIntegrateCounter"));
     std::vector<int64_t> frames = GetInts(obj, "motion.deactivationNumInactiveFrames");
     for (size_t i = 0; i < 2 && i < frames.size(); i++) m.deactivationNumInactiveFrames[i] = static_cast<uint16_t>(frames[i]);

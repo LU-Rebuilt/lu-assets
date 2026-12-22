@@ -51,7 +51,8 @@ static RigidBodyInfo buildRigidBody(ShapeInfo shape, float friction, float resti
     rb.shape = std::move(shape);
     rb.material.friction = friction;
     rb.material.restitution = restitution;
-    rb.material.responseType = 0; // RESPONSE_SIMPLE_CONTACT
+    rb.material.responseType = 1; // RESPONSE_SIMPLE_CONTACT
+    rb.motion.type = MotionType::Fixed;
     rb.mass = 0.0f; // static
     // Identity transform — vertices are already in local space
     return rb;

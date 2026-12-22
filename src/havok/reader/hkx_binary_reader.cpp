@@ -564,7 +564,10 @@ RigidBodyInfo HkxFile::ReadRigidBody(uint32_t offset) {
 	rb.uid = static_cast<uint32_t>(ReadInt(F("uid"), 0xFFFFFFFF));
 
 	auto& m = rb.motion;
-	m.type = static_cast<MotionType>(ReadInt(F("motion.type")));
+	if (auto f = F("motion.type")) {
+		const char* n = f.member->enum_def ? f.member->enum_def->NameOf(static_cast<int32_t>(ReadInt(f))) : nullptr;
+		m.type = MotionTypeFromItemName(n ? n : "");
+	}
 	m.deactivationIntegrateCounter = static_cast<uint8_t>(ReadInt(F("motion.deactivationIntegrateCounter")));
 	if (auto f = F("motion.deactivationNumInactiveFrames"); Fits(f)) {
 		m.deactivationNumInactiveFrames[0] = ReadU16(m_DataSection + f.at);
