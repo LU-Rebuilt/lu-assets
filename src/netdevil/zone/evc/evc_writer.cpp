@@ -3,6 +3,7 @@
 #include "common/xml/xml_doc.h"
 
 #include <charconv>
+#include <cstdlib>
 #include <string>
 
 namespace lu::assets {
@@ -20,9 +21,9 @@ std::string fixed(float v, int decimals) {
     char buf[64];
     auto r = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, decimals);
     if (r.ec != std::errc{}) return shortest(v);
-    float back = 0.0f;
-    std::from_chars(buf, r.ptr, back);
-    return back == v ? std::string(buf, r.ptr) : shortest(v);
+    // strtof, like the reader; Apple's library has no from_chars for floats.
+    std::string text(buf, r.ptr);
+    return std::strtof(text.c_str(), nullptr) == v ? text : shortest(v);
 }
 
 std::string vec3(const std::array<float, 3>& v, int decimals) {
