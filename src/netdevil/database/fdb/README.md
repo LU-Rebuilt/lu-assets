@@ -41,7 +41,7 @@ row link:
 | 6 | INT64 | -> 8 bytes |
 | 8 | TEXT_8 | -> text |
 
-Types 2 and 7 do not occur. A field has its column's type, or 0 for NULL.
+Types 2 and 7 do not occur in any file (the client's key lookup treats 7 like 6). A field has its column's type, or 0 for NULL.
 
 **Text** is NUL-terminated Windows-1252 (`doesn\x92t`), padded to 4 bytes. The original tool
 did not clear its buffer, so the padding often holds leftovers of other texts.
@@ -57,8 +57,9 @@ A row's bucket is the hash of its first field modulo `bucket_count`:
 | TEXT | Paul Hsieh's SuperFastHash of the text (`fdb_hash`) |
 | INT64 | SuperFastHash of its 8 bytes; in 0.179.12, its low 32 bits |
 
-This holds for every row of all 16 known files. A row in the wrong bucket is one the
-client cannot find. Up to December 2026, `sqlite_to_fdb` used other hashes for text and
+The client does the same when it looks a key up (legouniverse.exe 0x00776950; the hash is
+0x007727e0), and it holds for every row of all 16 known files. A row in the wrong bucket is one the
+client cannot find by its key. Up to December 2026, `sqlite_to_fdb` used other hashes for text and
 int64 keys, so FDB files it wrote before then need to be made again.
 
 `bucket_count` is the number of different keys, rounded up to a power of two. In 8 to 10
@@ -101,6 +102,7 @@ errors.
 
 ## References
 
-- legouniverse.exe: CreateDataCache (0x00fae126), LoadFDBFile (0x00faa180)
+- legouniverse.exe: CreateDataCache (0x00fae126), LoadFDBFile (0x00faa180), key to bucket
+  (0x00776950), SuperFastHash (0x007727e0)
 - lcdr/utils fdb_to_sqlite (github.com/lcdr/utils)
 - DarkflameServer CDClient table usage (github.com/DarkflameUniverse/DarkflameServer)
