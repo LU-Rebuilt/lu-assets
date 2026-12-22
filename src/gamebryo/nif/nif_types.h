@@ -597,21 +597,25 @@ struct NifFile {
     // since NetImmerse/Gamebryo spellings and formatting vary across exporters.
     std::string header_line;
     uint8_t endian = 1; // 1 = little-endian (the only value LU ships)
-    // "Max String Length" header field, preserved as read rather than recomputed: it's
-    // informational (a preallocation hint), and exporters don't reliably keep it equal to
-    // the actual max — recomputing would break byte-identical round-trips.
+    // "Max String Length" header field. In every LU file it is the length of the longest
+    // string. nif_write raises it when an added string is longer.
     uint32_t string_table_max_len = 0;
     std::vector<uint32_t> groups;
     // Raw bytes of every block in file order, sliced via the header's block-size table
-    // (present since 20.2.0.7 — all LU-shipped versions). This is what nif_write emits, so
-    // block types without a dedicated parser/serializer still round-trip losslessly; the
-    // typed views below are parsed *from* these bytes.
+    // (present since 20.2.0.7 — all LU-shipped versions). This is what nif_write emits.
+    // `objects` holds the same blocks decoded. Change a block with nif_set_object or
+    // nif_set_block (nif_writer.h), which keep the two in step.
     std::vector<std::vector<uint8_t>> block_data;
     // Footer: root-object refs (u32 count + Ref<NiObject>[count]).
     std::vector<int32_t> roots;
     // Every block decoded field by field (gamebryo/nif/nif_object.h), indexed like
     // block_data. nif_parse only returns once every block has decoded exactly.
+    // Empty in a NifFile that was built from block_data rather than parsed.
     std::vector<NifObject> objects;
+
+    // The typed views below are read-only copies for code that uses a NIF: nif_write
+    // does not look at them, so changing one does not change the file. Edit `objects`,
+    // then nif_parse the written file to get matching views.
 
     // Parsed data -- scene graph
     std::vector<NifNode> nodes;

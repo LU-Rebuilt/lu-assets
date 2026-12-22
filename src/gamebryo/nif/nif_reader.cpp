@@ -72,10 +72,13 @@ uint32_t bounded_count(BinaryReader& r, uint32_t count, const char* what) {
 // String table resolution
 // ============================================================================
 
-// Resolve a string table index. Returns "" for -1 or out-of-range.
+// Resolve a string table index; -1 is "no string" and gives "". Any other index outside
+// the table is damage (no LU file has one) and throws.
 std::string resolve_string(const std::vector<std::string>& string_table, int32_t idx) {
+    if (idx == -1) return {};
     if (idx < 0 || static_cast<size_t>(idx) >= string_table.size()) {
-        return {};
+        throw NifError("string index " + std::to_string(idx) + " is outside the string table (" +
+                       std::to_string(string_table.size()) + " strings)");
     }
     return string_table[static_cast<size_t>(idx)];
 }
@@ -1321,6 +1324,10 @@ NifFile nif_parse(std::span<const uint8_t> data) {
                        " is not supported (LU's files are 20.2.0.8 and 20.3.0.9)");
     }
     nif.endian = r.read_u8(); // endian flag (1 = little-endian)
+    if (nif.endian != 1) {
+        throw NifError("NIF: endian flag " + std::to_string(nif.endian) +
+                       " is not supported (every LU file is little-endian, 1)");
+    }
 
     // legouniverse.exe's NiStream header reader (0x01170c20) reads the user version
     // (versions >= 10.0.1.8), range-checks it, and reads the object count straight
@@ -1364,7 +1371,7 @@ NifFile nif_parse(std::span<const uint8_t> data) {
 
     // String table: u32 count, u32 max_length, then u32-length-prefixed strings
     uint32_t num_strings = r.read_u32();
-    nif.string_table_max_len = r.read_u32(); // max string length (informational, preserved)
+    nif.string_table_max_len = r.read_u32(); // length of the longest string
     nif.string_table.resize(bounded_count(r, num_strings, "string_table"));
     for (uint32_t i = 0; i < num_strings; ++i) {
         uint32_t len = bounded_count(r, r.read_u32(), "string length");
@@ -1602,6 +1609,9 @@ NifFile nif_parse(std::span<const uint8_t> data) {
     nif.roots.resize(num_roots);
     for (uint32_t i = 0; i < num_roots; ++i) {
         nif.roots[i] = r.read_s32();
+        if (nif.roots[i] < 0 || static_cast<uint32_t>(nif.roots[i]) >= nif.num_blocks) {
+            throw NifError("NIF: footer root " + std::to_string(nif.roots[i]) + " is not a block of this file");
+        }
     }
     if (r.remaining() != 0) {
         throw NifError("NIF: " + std::to_string(r.remaining()) + " bytes follow the footer");

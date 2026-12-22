@@ -2,6 +2,8 @@
 // container-level rejections in nif_parse (non-NIF data, damaged files,
 // the skippable block-type bit).
 #include <gtest/gtest.h>
+
+#include <algorithm>
 #include "gamebryo/nif/nif_object.h"
 #include "gamebryo/nif/nif_reader.h"
 #include "gamebryo/nif/nif_types.h"
@@ -157,14 +159,19 @@ namespace {
 
 // One-block NIF around `block`, with the given raw type index (may carry 0x8000).
 std::vector<uint8_t> one_block_nif(const std::string& type, uint16_t type_index,
-                                   const std::vector<uint8_t>& block, uint32_t declared_size) {
+                                   const std::vector<uint8_t>& block, uint32_t declared_size,
+                                   const std::vector<std::string>& strings = {}) {
     Bytes b;
     b.str("Gamebryo File Format, Version 20.3.0.9\n");
     b.u32(V20_3_0_9); b.u8(1); b.u32(0); b.u32(1);
     b.u16(1); b.str32(type);
     b.u16(type_index);
     b.u32(declared_size);
-    b.u32(0); b.u32(0);          // strings
+    size_t longest = 0;
+    for (const auto& str : strings) longest = std::max(longest, str.size());
+    b.u32(static_cast<uint32_t>(strings.size()));
+    b.u32(static_cast<uint32_t>(longest));
+    for (const auto& str : strings) b.str32(str);
     b.u32(0);                    // groups
     b.d.insert(b.d.end(), block.begin(), block.end());
     b.u32(0);                    // roots
@@ -176,13 +183,80 @@ std::vector<uint8_t> one_block_nif(const std::string& type, uint16_t type_index,
 TEST(NifContainer, SkippableTypeBitIsMasked) {
     auto block = text_keys();
     auto data = one_block_nif("NiExtraTextKeyExtraData", 0x8000, block,
-                              static_cast<uint32_t>(block.size()));
+                              static_cast<uint32_t>(block.size()), {"start", "end"});
     NifFile nif = nif_parse(data);
     ASSERT_EQ(nif.objects.size(), 1u);
     EXPECT_EQ(nif.block_type_indices[0], 0x8000);   // stored as written
     EXPECT_EQ(nif.block_type(0), "NiExtraTextKeyExtraData");
     EXPECT_EQ(nif.objects[0].type, "NiExtraTextKeyExtraData");
     EXPECT_EQ(nif_write(nif), data);
+}
+
+TEST(NifContainer, ObjectEditsReachTheFile) {
+    auto block = box_emitter();
+    auto data = one_block_nif("NiPSysBoxEmitter", 0, block, static_cast<uint32_t>(block.size()));
+    auto widen = [](NifObject o) {
+        for (auto& f : o.fields)
+            if (f.name == "Width") f.value.v = 99.0f;
+        return o;
+    };
+    auto width = [](const NifFile& n) { return n.objects.at(0).find("Width")->as_float(); };
+
+    NifFile nif = nif_parse(data);
+    nif_set_object(nif, 0, widen(nif.objects[0]));
+    auto out = nif_write(nif);
+    EXPECT_NE(out, data);
+    EXPECT_FLOAT_EQ(width(nif_parse(out)), 99.0f);
+
+    // Setting the bytes keeps the object in step.
+    nif_set_block(nif, 0, block);
+    EXPECT_FLOAT_EQ(width(nif), 10.0f);
+    EXPECT_EQ(nif_write(nif), data);
+
+    // A change to only one of the two is refused, not dropped.
+    NifFile a = nif_parse(data);
+    a.objects[0] = widen(a.objects[0]);
+    expect_error([&] { nif_write(a); }, "nif_set_object");
+    NifFile b = nif_parse(data);
+    b.block_data[0].back() ^= 1;
+    expect_error([&] { nif_write(b); }, "nif_set_object");
+
+    NifObject other = nif_decode_object("NiTextKeyExtraData", text_keys(), V20_3_0_9);
+    expect_error([&] { nif_set_object(nif, 0, other); }, "not a NiTextKeyExtraData");
+    expect_error([&] { nif_set_object(nif, 1, other); }, "no block 1");
+    EXPECT_THROW(nif_set_block(nif, 0, {1, 2, 3}), NifError);
+    EXPECT_EQ(nif_write(nif), data);   // a refused change leaves the file as it was
+}
+
+TEST(NifContainer, HeaderLimits) {
+    auto block = box_emitter();
+    auto data = one_block_nif("NiPSysBoxEmitter", 0, block, static_cast<uint32_t>(block.size()));
+    const size_t endian = std::string("Gamebryo File Format, Version 20.3.0.9\n").size() + 4;
+    auto big = data;
+    big[endian] = 0;
+    expect_error([&] { nif_parse(big); }, "endian flag 0");
+
+    // The longest-string field follows an added string.
+    NifFile nif = nif_parse(data);
+    nif.string_table.push_back("Scene Root");
+    EXPECT_EQ(nif_parse(nif_write(nif)).string_table_max_len, 10u);
+
+    nif.roots = {1};
+    expect_error([&] { nif_write(nif); }, "root 1");
+    nif.roots = {};
+    nif.block_type_indices[0] = 1;
+    expect_error([&] { nif_write(nif); }, "no type");
+
+    auto root = data;
+    root[root.size() - 4] = 1;                          // one root,
+    root.insert(root.end(), {5, 0, 0, 0});              // block 5 of 1
+    expect_error([&] { nif_parse(root); }, "root 5");
+}
+
+TEST(NifContainer, RejectsAStringIndexOutsideTheTable) {
+    auto block = text_keys();                           // key texts use strings 0 and 1
+    auto data = one_block_nif("NiTextKeyExtraData", 0, block, static_cast<uint32_t>(block.size()));
+    expect_error([&] { nif_parse(data); }, "outside the string table");
 }
 
 TEST(NifContainer, RejectsTruncatedBlock) {

@@ -11,11 +11,11 @@ The LU client ships NIF/KF files in two versions:
 
 | Version | Hex | Notes |
 |---------|-----|-------|
-| **20.3.0.9** | 0x14030009 | Most files (11,093 of 12,370 distinct .nif; most .kf) |
-| **20.2.0.8** | 0x14020008 | Older assets (1,277 distinct .nif) |
+| **20.3.0.9** | 0x14030009 | 11,091 distinct .nif, 2,927 distinct .kf |
+| **20.2.0.8** | 0x14020008 | 1,277 distinct .nif, 57 distinct .kf |
 
-Every LU file has user_version 0. Other versions, and non-zero user versions, are
-rejected with an error by `nif_parse` and `nif_write`.
+Every LU file has user_version 0 and endian flag 1. Anything else is rejected with an
+error by `nif_parse` and `nif_write`.
 
 ## Binary Layout
 
@@ -35,9 +35,9 @@ Offset  Size    Type        Field
                             bit 0x8000 = skippable (see below)
 +var    4*N     u32[N]      block_sizes — per-block byte sizes (version >= 20.2.0.7)
 +var    4       u32         num_strings — string table count
-+var    4       u32         max_string_length
++var    4       u32         max_string_length — length of the longest string, exactly, in every file
 +var    var     u32+str[]   string_table — u32-length-prefixed entries
-+var    4       u32         num_groups
++var    4       u32         num_groups — 0 in every file
 +var    4*G     u32[G]      group_sizes
 ```
 
@@ -86,14 +86,16 @@ bool  has_triangles
 u16[3]*T  triangles — index triples (if has_triangles)
 ```
 
-### Block Type Frequency (across 10,051 client meshes)
+### Block Type Frequency (12,368 distinct .nif files)
 
 ```
-165,173  NiNode                  63,104  NiTriShape
- 63,104  NiTriShapeData          29,072  NiMaterialProperty
- 25,676  NiVertexColorProperty   22,173  NiTriStrips/Data
- 15,879  NiTransformController   15,547  NiCamera
- 12,430  NiTransformData         12,286  NiLODNode
+185,825  NiNode                  121,762  NiTriShape, and as many NiTriShapeData
+ 37,639  NiMaterialProperty       31,545  NiVertexColorProperty
+ 23,275  NiTriStrips, and as many NiTriStripsData
+ 21,212  NiTransformController    21,208  NiTransformInterpolator
+ 20,571  NiLODNode                20,562  NiRangeLODData
+ 19,065  NiSpecularProperty       17,673  NiCamera
+ 17,054  NiTransformData
 ```
 
 ## Header facts from the client
@@ -118,7 +120,10 @@ round-trip. Use `NifFile::block_type(i)` for the name.
 ordered, lossless field tree per block, with NifSkope's field names. A block is
 accepted only if its layout accounts for every byte of the block.
 `nif_encode_object` writes a tree back to the same bytes, so the trees can be
-edited. 67 block types have layouts, covering every type that appears in LU's
+edited. To change a file, edit a copy of `objects[i]`, pass it to `nif_set_object`
+and call `nif_write`. `nif_write` throws if `objects` and `block_data` disagree, so a
+change made to only one of them is never lost. The typed views (`nodes`, `meshes`, ...)
+are read-only copies: changing them does not change the file. 67 block types have layouts, covering every type that appears in LU's
 .nif and .kf files at both versions.
 
 The layouts were written from the public format description. Where it and LU
@@ -134,6 +139,12 @@ differ, the client's loaders settle it:
 Version gates that matter between LU's two versions: NiShadowGenerator
 near/far/frustum floats (since 20.3.0.7), NiControllerSequence accum flags
 (after 20.3.0.7), NiPixelFormat sRGB (since 20.3.0.4).
+
+## Damaged files
+
+`nif_parse` throws on a string index outside the string table, a root that is not a
+block of the file, and any block its layout does not account for to the byte. No intact
+LU file has any of these.
 
 ## Corpus results
 
