@@ -159,7 +159,7 @@ const char* sqlite_type_name(FdbDataType type) {
     }
 }
 
-std::string quoted(const std::string& name) {
+std::string sql_name(const std::string& name) {
     std::string out = "\"";
     for (char c : name) {
         if (c == '"') out += '"';
@@ -217,10 +217,10 @@ void fdb_to_sqlite_direct(std::span<const uint8_t> data, const std::string& outp
 
     exec(raw, "BEGIN TRANSACTION;");
     for (const FdbTable& table : tables) {
-        std::string create = "CREATE TABLE " + quoted(table.name) + " (";
-        std::string insert = "INSERT INTO " + quoted(table.name) + " VALUES (";
+        std::string create = "CREATE TABLE " + sql_name(table.name) + " (";
+        std::string insert = "INSERT INTO " + sql_name(table.name) + " VALUES (";
         for (size_t c = 0; c < table.columns.size(); ++c) {
-            create += (c ? ", " : "") + quoted(table.columns[c].name) + " " + sqlite_type_name(table.columns[c].type);
+            create += (c ? ", " : "") + sql_name(table.columns[c].name) + " " + sqlite_type_name(table.columns[c].type);
             insert += c ? ", ?" : "?";
         }
         exec(raw, create + ");");

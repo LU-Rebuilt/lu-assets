@@ -128,7 +128,7 @@ std::string column_text(const Stmt& st, int c) {
     return p ? std::string(p, static_cast<size_t>(sqlite3_column_bytes(st.get(), c))) : std::string();
 }
 
-std::string quoted(const std::string& name) {
+std::string sql_name(const std::string& name) {
     std::string out = "\"";
     for (char c : name) {
         if (c == '"') out += '"';
@@ -318,12 +318,12 @@ std::vector<FdbTable> fdb_tables_from_sqlite(const std::string& sqlite_path) {
     while (step(raw, names)) {
         FdbTable table;
         table.name = column_text(names, 0);
-        auto info = prepare(raw, "PRAGMA table_info(" + quoted(table.name) + ")");
+        auto info = prepare(raw, "PRAGMA table_info(" + sql_name(table.name) + ")");
         while (step(raw, info)) {
             const std::string column = column_text(info, 1);
             table.columns.push_back({column, fdb_type(column_text(info, 2), table.name + "." + column)});
         }
-        auto rows = prepare(raw, "SELECT * FROM " + quoted(table.name));
+        auto rows = prepare(raw, "SELECT * FROM " + sql_name(table.name));
         while (step(raw, rows)) {
             FdbRow row;
             for (size_t c = 0; c < table.columns.size(); ++c) {
