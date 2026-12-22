@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <type_traits>
@@ -505,6 +506,32 @@ pugi::xml_node load_project(pugi::xml_document& doc, std::string_view xml) {
     return root;
 }
 
+// Whether two values differ only in numbers, and only past their 6th digit, one of the two
+// being the rounded one.
+bool same_to_6_digits(const std::string& a, const std::string& b) {
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    size_t i = 0, j = 0;
+    bool rounded = false;
+    while (i < a.size() && j < b.size()) {
+        if (!digit(a[i]) || !digit(b[j])) {
+            if (a[i++] != b[j++]) return false;
+            continue;
+        }
+        char *end_a = nullptr, *end_b = nullptr;
+        const double x = std::strtod(a.c_str() + i, &end_a), y = std::strtod(b.c_str() + j, &end_b);
+        if (x != y) {
+            char tx[32], ty[32];
+            std::snprintf(tx, sizeof tx, "%.6g", x);
+            std::snprintf(ty, sizeof ty, "%.6g", y);
+            if (std::strcmp(tx, ty) != 0 || (std::strtod(tx, nullptr) != x && std::strtod(ty, nullptr) != y)) return false;
+            rounded = true;
+        }
+        i = static_cast<size_t>(end_a - a.c_str());
+        j = static_cast<size_t>(end_b - b.c_str());
+    }
+    return rounded && i == a.size() && j == b.size();
+}
+
 // ── comparing ───────────────────────────────────────────────────────────────
 
 void compare(const FmodNode& a, const FmodNode& b, const std::string& path, std::vector<FmodChange>& out) {
@@ -673,6 +700,7 @@ std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after)
             const size_t same = values.at(added ? c.after : c.before);
             if (same * 2 > total) c.editor_only = c.filled_in = true;
         }
+        c.rounding = c.type == FmodChange::Type::Changed && same_to_6_digits(c.before, c.after);
         out.push_back(std::move(c));
     }
     return out;

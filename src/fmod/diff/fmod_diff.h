@@ -38,6 +38,7 @@ struct FmodChange {
     std::string before, after;
     bool editor_only = false;
     std::string kind{};         // the object's kind
+    bool rounding = false;      // the numbers are the same to 6 digits, all that Designer saves
     bool filled_in = false;     // a setting only another Designer version has, at its usual value
 };
 

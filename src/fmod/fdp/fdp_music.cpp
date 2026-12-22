@@ -1,5 +1,8 @@
 #include "fmod/fdp/fdp_music.h"
 
+#include <cstdlib>
+#include <cstdio>
+#include <cmath>
 #include <algorithm>
 #include <functional>
 #include <iterator>
@@ -241,6 +244,44 @@ std::vector<FdpMusicFile> fdp_music_files(const FevFile& fev) {
                 f.length_seconds = s.sgmd.length_seconds;
                 f.beats_per_minute = s.sgmd.beats_per_minute;
             }
+        }
+    }
+    return out;
+}
+
+double fdp_segment_seconds(double file_seconds, double beats_per_minute, bool noted) {
+    if (noted) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.6g", file_seconds);
+        file_seconds = std::strtod(text, nullptr);
+    }
+    if (beats_per_minute <= 0) return file_seconds;
+    return std::floor(file_seconds * beats_per_minute / 60.0 + 0.5) * 60.0 / beats_per_minute;
+}
+
+std::vector<std::string> fdp_music_length_problems(const FevFile& fev,
+                                                   const std::map<std::string, double>& file_seconds) {
+    std::vector<std::string> out;
+    for (const auto& s : fdp_music_model(fev).segments) {
+        double longest = 0;
+        std::string file;
+        bool all = !s.files.empty();
+        for (const auto& f : s.files) {
+            const auto it = file_seconds.find(f);
+            if (it == file_seconds.end()) all = false;
+            else if (it->second > longest) { longest = it->second; file = f; }
+        }
+        if (!all) continue;
+        for (bool noted : {false, true}) {
+            const double got = fdp_segment_seconds(longest, s.sgmd.beats_per_minute, noted);
+            // The FEV's length is a float.
+            if (std::abs(got - s.sgmd.length_seconds) <= 1e-5 * std::max(1.0, got)) continue;
+            char text[160];
+            std::snprintf(text, sizeof text, "segment %u would build as %.6g s instead of %.6g s%s, from the %.9g s of ",
+                          s.sgmd.segment_id, got, static_cast<double>(s.sgmd.length_seconds),
+                          noted ? " once the project is saved in Designer" : "", longest);
+            out.push_back(text + file);
+            break;
         }
     }
     return out;

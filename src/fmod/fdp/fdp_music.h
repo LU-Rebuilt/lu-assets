@@ -1,6 +1,7 @@
 #pragma once
 #include "fmod/fev/fev_types.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -87,11 +88,26 @@ struct FdpMusicFile {
     // The tempo of the segment length_seconds comes from. Designer rounds to the
     // nearest beat, so a file up to half a beat longer gives the same length.
     float beats_per_minute = 0.0f;
-    // The longest the file can be and still give its segments their lengths.
+    // The longest the file can be and still give its segments their lengths: half a beat
+    // more, less 10 ms. Without that margin a file passes when it is measured, and fails
+    // once Designer has saved the project (see fdp_segment_seconds).
     double max_seconds() const {
-        return beats_per_minute > 0.0f ? length_seconds + 30.0 / beats_per_minute : length_seconds;
+        return beats_per_minute > 0.0f ? length_seconds + std::max(0.0, 30.0 / beats_per_minute - 0.01)
+                                       : length_seconds;
     }
 };
 std::vector<FdpMusicFile> fdp_music_files(const FevFile& fev);
+
+// The length Designer gives a segment whose longest file is this long: rounded to the
+// nearest beat. When Designer saves a project after a build, it notes each file's length to
+// 6 digits (<FileRef><Length>), and later builds start from that number; noted = true gives
+// the length they get.
+double fdp_segment_seconds(double file_seconds, double beats_per_minute, bool noted);
+
+// Checks that files of these lengths (by name) give every segment the length the FEV has,
+// both as measured and as noted by Designer. Returns a message for each segment that would
+// get another length; segments with a file missing from the list are skipped.
+std::vector<std::string> fdp_music_length_problems(const FevFile& fev,
+                                                   const std::map<std::string, double>& file_seconds);
 
 } // namespace lu::assets

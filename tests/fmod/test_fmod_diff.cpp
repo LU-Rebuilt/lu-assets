@@ -162,6 +162,20 @@ TEST(FmodDiff, SettingsOfANewerDesignerAreMarked) {
     EXPECT_FALSE(d[1].editor_only);
 }
 
+TEST(FmodDiff, MarksWhatDesignerOnlyRounded) {
+    auto rounding = [](float a, float b) {
+        auto x = small_fev(), y = small_fev();
+        x.event_groups[0].events[0].volume = a;
+        y.event_groups[0].events[0].volume = b;
+        const auto d = fmod_diff(fmod_tree(x), fmod_tree(y));
+        return d.size() == 1 && d[0].rounding;
+    };
+    EXPECT_TRUE(rounding(0.10224215f, 0.102242f));   // as in the UI project's curves
+    EXPECT_FALSE(rounding(0.10224215f, 0.102243f));
+    EXPECT_FALSE(rounding(0.10224215f, 0.10224208f));  // neither is the rounded one
+    EXPECT_FALSE(rounding(56.0f, 56.5f));
+}
+
 TEST(FmodDiff, WarnsAboutLengthsBetweenTwoBeats) {
     const auto r = fmod_length_risks(project("S", "120", "56.25"));
     ASSERT_EQ(r.size(), 1u);

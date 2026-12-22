@@ -3,6 +3,7 @@
 #include "fmod/fdp/fdp_music.h"
 #include "fmod/fdp/fdp_writer.h"
 
+#include <cmath>
 #include <cstring>
 
 using namespace lu::assets;
@@ -172,6 +173,66 @@ TEST(FdpMusic, SharedFileTakesTheShortestSegmentLength) {
     EXPECT_EQ(files[1].filename, "music/b.wav");
     EXPECT_EQ(files[1].bank_sample_index, 1u);
     EXPECT_FLOAT_EQ(files[1].length_seconds, 4.0f);   // also in the 4 s segment 2
+}
+
+TEST(FdpMusic, LongestFileStaysClearOfTheNextBeat) {
+    // At its longest, a file must give the same length measured and as Designer notes it.
+    for (double bpm : {60.0, 90.0, 97.5, 120.0, 124.0, 145.0, 174.0, 240.0})
+        for (int beats : {1, 7, 112, 243, 500, 1333, 2600}) {
+            FdpMusicFile f;
+            f.beats_per_minute = static_cast<float>(bpm);
+            f.length_seconds = static_cast<float>(beats * 60.0 / bpm);
+            for (uint32_t rate : {22050u, 44100u, 48000u}) {
+                const double seconds = std::floor(f.max_seconds() * rate) / rate;
+                for (bool noted : {false, true})
+                    EXPECT_NEAR(fdp_segment_seconds(seconds, bpm, noted), f.length_seconds, 1e-3)
+                        << bpm << " bpm, " << beats << " beats, " << rate << " Hz, noted " << noted;
+            }
+        }
+}
+
+TEST(FdpWrite, CountsPointsDesignerWouldRound) {
+    FevFile fev = music_fev();
+    FevEvent e;
+    e.event_type = FevEventType::COMPLEX;
+    e.name = "Curve";
+    FevEventParameter prm;
+    prm.name = "(distance)";
+    prm.maximum_value = 1.0f;
+    prm.envelope_count = 1;
+    e.parameters.push_back(prm);
+    FevLayer layer;
+    FevEffectEnvelope env;
+    env.name = "Volume";
+    env.control_parameter_index = 0;
+    env.points = {{0.0f, 1.0f}, {0.10224215f, 0.5f}, {0.102242f, 0.5f}, {1.0f, 0.0f}};
+    layer.effect_envelopes.push_back(env);
+    e.layers.push_back(layer);
+    FevEventGroup g;
+    g.name = "Root";
+    g.events.push_back(e);
+    fev.event_groups.push_back(g);
+    FdpWriteReport report;
+    fdp_write(fev, {}, &report);
+    EXPECT_EQ(report.points_rounded_on_save, 1u);
+}
+
+TEST(FdpMusic, FindsLengthsThatChangeWhenDesignerSaves) {
+    // Nexus_Tower_Paradox_Drone as first exported: one sample under 56.25 s, which measures
+    // as 112 beats but is noted as 56.25 and then rounds to 113.
+    EXPECT_DOUBLE_EQ(fdp_segment_seconds(2699999 / 48000.0, 120, false), 56.0);
+    EXPECT_DOUBLE_EQ(fdp_segment_seconds(2699999 / 48000.0, 120, true), 56.5);
+
+    const auto fev = music_fev();  // segments of 8 s and 4 s; b.wav is in both
+    const float bpm = fdp_music_model(fev).segments[0].sgmd.beats_per_minute;
+    const double half = 30.0 / bpm;
+    EXPECT_TRUE(fdp_music_length_problems(fev, {{"music/a.wav", 8.0}, {"music/b.wav", 4.0}}).empty());
+    auto p = fdp_music_length_problems(fev, {{"music/a.wav", 8.0 + half - 1e-6}, {"music/b.wav", 4.0}});
+    ASSERT_EQ(p.size(), 1u);
+    EXPECT_NE(p[0].find("once the project is saved"), std::string::npos) << p[0];
+    p = fdp_music_length_problems(fev, {{"music/a.wav", 8.0}, {"music/b.wav", 4.0 + half * 1.5}});
+    ASSERT_EQ(p.size(), 1u);
+    EXPECT_NE(p[0].find("segment 2"), std::string::npos) << p[0];
 }
 
 TEST(FdpMusic, UnnamedFilesSortWhereTheirSamplesSit) {

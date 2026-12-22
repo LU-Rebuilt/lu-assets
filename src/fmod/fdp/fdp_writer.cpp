@@ -40,6 +40,13 @@ std::string fstr(float v) {
     return std::string(buf, res.ptr);
 }
 
+// Whether Designer writes this number back as it is: it saves 6 digits.
+bool survives_save(float v) {
+    char buf[32];
+    snprintf(buf, sizeof buf, "%.6g", static_cast<double>(v));
+    return std::strtof(buf, nullptr) == v;
+}
+
 std::string dstr(double v) {
     if (v == 0.0) return "0";
     char buf[64];
@@ -490,6 +497,7 @@ struct Writer {
             x.tag("parentname", nm);
         }
         for (const auto& p : env.points) {
+            if (report && (!survives_save(p.position) || !survives_save(p.value))) ++report->points_rounded_on_save;
             x.tag("point", fstr(p.position) + "," + fstr(p.value) + ",0," +
                                std::to_string(static_cast<uint32_t>(p.curve_shape)));
         }

@@ -57,6 +57,10 @@ struct FdpWriteOptions {
 // accepts and each such change is listed here.
 struct FdpWriteReport {
     std::vector<std::string> changed;
+    // Effect curve points with more digits than Designer keeps. The project builds them as
+    // the FEV has them, but once Designer saves it, they are rounded to 6 digits: too little
+    // to hear, though the FEV built after that is no longer byte-identical.
+    size_t points_rounded_on_save = 0;
 };
 
 std::string fdp_write(const FevFile& fev, const FdpWriteOptions& options = {}, FdpWriteReport* report = nullptr);
