@@ -108,6 +108,8 @@ ParseResult convertNifToHkx(const lu::assets::NifFile& nif,
     std::vector<uint32_t> allIndices;
 
     for (auto& mesh : extraction.meshes) {
+        // One solid model: the most detailed level only, not every LOD on top of it.
+        if (mesh.lod_level > 0 || mesh.lod_never_drawn) continue;
         uint32_t baseVertex = static_cast<uint32_t>(allVerts.size() / 3);
         allVerts.insert(allVerts.end(), mesh.vertices.begin(), mesh.vertices.end());
         for (auto idx : mesh.indices) {

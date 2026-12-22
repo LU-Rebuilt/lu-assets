@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+
+#include <cmath>
 #include "gamebryo/nif/nif_geometry.h"
 #include "gamebryo/nif/nif_reader.h"
 #include "gamebryo/nif/nif_writer.h"
@@ -1329,6 +1331,79 @@ TEST(NIF, RenderExtractionAppliesRangeLODDataToRenderableChildren) {
     EXPECT_FLOAT_EQ(extracted.meshes[1].lod_center[0], 11.0f);
     EXPECT_FLOAT_EQ(extracted.meshes[1].lod_center[1], 2.0f);
     EXPECT_FLOAT_EQ(extracted.meshes[1].lod_center[2], 3.0f);
+}
+
+// A parent moved to x=10 and turned 90 degrees about Z, over an LOD node with one range
+// and two children.
+NifFile moved_lod_model() {
+    NifFile nif;
+    NifNode parent;
+    parent.type_name = "NiNode";
+    parent.block_index = 0;
+    parent.translation = {10.0f, 0.0f, 0.0f};
+    parent.rotation = {0.0f, 0.0f, std::sqrt(0.5f), std::sqrt(0.5f)};
+    parent.children = {1};
+    NifNode lod;
+    lod.type_name = "NiLODNode";
+    lod.block_index = 1;
+    lod.children = {2, 3};
+    lod.lod_data_ref = 6;
+    NifNode high, low;
+    high.type_name = low.type_name = "NiTriShape";
+    high.name = "High";
+    low.name = "Low";
+    high.block_index = 2;
+    low.block_index = 3;
+    high.data_ref = 4;
+    low.data_ref = 5;
+    NifMesh mesh;
+    mesh.vertices.resize(3);
+    mesh.vertices[1].position = {1.0f, 0.0f, 0.0f};
+    mesh.vertices[2].position = {0.0f, 1.0f, 0.0f};
+    for (auto& v : mesh.vertices) v.normal = {1.0f, 0.0f, 0.0f};
+    mesh.triangles = {{0, 1, 2}, {0, 1, 9}};   // the second one points past the vertices
+    mesh.block_index = 4;
+    NifMesh mesh2 = mesh;
+    mesh2.block_index = 5;
+    NifRangeLODData ranges;
+    ranges.block_index = 6;
+    ranges.ranges = {{0.0f, 100.0f}};
+    nif.nodes = {parent, lod, high, low};
+    nif.meshes = {mesh, mesh2};
+    nif.range_lod_data = {ranges};
+    return nif;
+}
+
+TEST(NIF, SimpleExtractionAppliesNodeTransforms) {
+    auto r = extractNifGeometry(moved_lod_model(), 0, 0, 5.0f, 2.0f);
+    ASSERT_EQ(r.meshes.size(), 2u);
+    const auto& m = r.meshes[0];
+    EXPECT_EQ(m.name, "High");
+    EXPECT_EQ(m.block_index, 4u);
+    ASSERT_EQ(m.vertices.size(), 9u);
+    // Vertex (1,0,0) turns to (0,1,0), moves to (10,1,0), then scale 2 and z + 5.
+    EXPECT_NEAR(m.vertices[3], 20.0f, 1e-4f);
+    EXPECT_NEAR(m.vertices[4], 2.0f, 1e-4f);
+    EXPECT_NEAR(m.vertices[5], 5.0f, 1e-4f);
+    EXPECT_NEAR(m.normals[0], 0.0f, 1e-5f);
+    EXPECT_NEAR(m.normals[1], 1.0f, 1e-5f);
+    EXPECT_EQ(m.indices.size(), 3u);
+    EXPECT_EQ(r.total_triangles, 2u);   // one good triangle in each mesh
+}
+
+TEST(NIF, ExtractionMarksLodChildrenPastTheLastRange) {
+    NifFile nif = moved_lod_model();
+    auto r = extractNifRenderGeometry(nif);
+    ASSERT_EQ(r.meshes.size(), 2u);
+    EXPECT_TRUE(r.meshes[0].has_lod_range);
+    EXPECT_FALSE(r.meshes[0].lod_never_drawn);
+    EXPECT_FALSE(r.meshes[1].has_lod_range);
+    EXPECT_TRUE(r.meshes[1].lod_never_drawn);
+    EXPECT_EQ(r.meshes[1].lod_level, 1u);
+    auto simple = extractNifGeometry(nif);
+    EXPECT_FALSE(simple.meshes[0].lod_never_drawn);
+    EXPECT_TRUE(simple.meshes[1].lod_never_drawn);
+    EXPECT_EQ(simple.meshes[1].lod_level, 1u);
 }
 
 TEST(NIF, RenderExtractionCarriesSkinInfluences) {

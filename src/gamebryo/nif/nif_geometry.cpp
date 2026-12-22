@@ -21,6 +21,7 @@ struct LodAssignment {
     uint32_t level = 0;
     float near_distance = 0.0f;
     float far_distance = 0.0f;
+    bool never_drawn = false;   // a child past the last range: no distance selects it
     Vec3 center;
 };
 
@@ -540,43 +541,30 @@ NifExtractionResult extractNifGeometry(const NifFile& nif,
                                         float pos_x, float pos_y, float pos_z,
                                         float scale) {
     NifExtractionResult result;
+    NifRenderExtractionResult render = extractNifRenderGeometry(nif);
 
-    for (const auto& mesh : nif.meshes) {
-        if (mesh.vertices.empty() || mesh.triangles.empty()) continue;
-
+    for (NifRenderMesh& mesh : render.meshes) {
         NifExtractedMesh em;
         em.vertices.reserve(mesh.vertices.size() * 3);
         em.normals.reserve(mesh.vertices.size() * 3);
         em.uvs.reserve(mesh.vertices.size() * 2);
-
-        for (const auto& v : mesh.vertices) {
-            em.vertices.push_back(v.position.x * scale + pos_x);
-            em.vertices.push_back(v.position.y * scale + pos_y);
-            em.vertices.push_back(v.position.z * scale + pos_z);
-            em.normals.push_back(v.normal.x);
-            em.normals.push_back(v.normal.y);
-            em.normals.push_back(v.normal.z);
-            em.uvs.push_back(v.u);
-            em.uvs.push_back(v.v);
+        for (const NifRenderVertex& v : mesh.vertices) {
+            em.vertices.push_back(v.position[0] * scale + pos_x);
+            em.vertices.push_back(v.position[1] * scale + pos_y);
+            em.vertices.push_back(v.position[2] * scale + pos_z);
+            em.normals.insert(em.normals.end(), v.normal, v.normal + 3);
+            em.uvs.insert(em.uvs.end(), v.uv, v.uv + 2);
         }
-
-        em.indices.reserve(mesh.triangles.size() * 3);
-        for (const auto& tri : mesh.triangles) {
-            if (tri.a < mesh.vertices.size() && tri.b < mesh.vertices.size() &&
-                tri.c < mesh.vertices.size()) {
-                em.indices.push_back(tri.a);
-                em.indices.push_back(tri.b);
-                em.indices.push_back(tri.c);
-            }
-        }
-
-        em.block_index = mesh.block_index;
+        em.indices = std::move(mesh.indices);
+        em.name = std::move(mesh.name);
+        em.lod_level = mesh.lod_level;
+        em.lod_never_drawn = mesh.lod_never_drawn;
+        em.block_index = mesh.source_mesh_block;
 
         result.total_vertices += static_cast<uint32_t>(mesh.vertices.size());
-        result.total_triangles += static_cast<uint32_t>(mesh.triangles.size());
+        result.total_triangles += static_cast<uint32_t>(em.indices.size() / 3);
         result.meshes.push_back(std::move(em));
     }
-
     return result;
 }
 
@@ -692,16 +680,18 @@ NifRenderExtractionResult extractNifRenderGeometry(const NifFile& nif) {
             lod_node, node_by_block, parent_by_block, world_by_block, visiting_transform);
         Vec3 world_center = transform_point(lod_world, center);
 
-        const size_t count = std::min(lod_node.children.size(), ranges.size());
-        for (size_t level = 0; level < count; ++level) {
+        for (size_t level = 0; level < lod_node.children.size(); ++level) {
             int32_t child_ref = lod_node.children[level];
             if (child_ref < 0) continue;
 
             LodAssignment assignment;
             assignment.parent_block = lod_node.block_index;
             assignment.level = static_cast<uint32_t>(level);
-            assignment.near_distance = ranges[level].first;
-            assignment.far_distance = ranges[level].second;
+            assignment.never_drawn = level >= ranges.size();
+            if (!assignment.never_drawn) {
+                assignment.near_distance = ranges[level].first;
+                assignment.far_distance = ranges[level].second;
+            }
             assignment.center = world_center;
 
             std::unordered_set<uint32_t> visiting_lod;
@@ -753,7 +743,8 @@ NifRenderExtractionResult extractNifRenderGeometry(const NifFile& nif) {
         out.has_vertex_colors = src.has_vertex_colors;
         auto lod_it = lod_by_node.find(node.block_index);
         if (lod_it != lod_by_node.end()) {
-            out.has_lod_range = true;
+            out.has_lod_range = !lod_it->second.never_drawn;
+            out.lod_never_drawn = lod_it->second.never_drawn;
             out.lod_parent_block = lod_it->second.parent_block;
             out.lod_level = lod_it->second.level;
             out.lod_near = lod_it->second.near_distance;

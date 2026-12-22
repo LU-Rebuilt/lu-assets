@@ -12,11 +12,15 @@
 namespace lu::assets {
 
 struct NifExtractedMesh {
-    std::vector<float> vertices;  // xyz interleaved, world space
-    std::vector<float> normals;   // xyz interleaved
+    std::vector<float> vertices;  // xyz interleaved, in model space: node transforms applied
+    std::vector<float> normals;   // xyz interleaved, likewise
     std::vector<float> uvs;       // uv interleaved, first UV set only (NifVertex::u/v)
     std::vector<uint32_t> indices;
-    std::string name;
+    std::string name;             // the NiTriShape/NiTriStrips node's name
+    // Position under the nearest NiLODNode: 0 = most detailed, or not under one. The game
+    // draws one level at a time, so code that wants the solid model takes level 0 only.
+    uint32_t lod_level = 0;
+    bool lod_never_drawn = false; // see NifRenderMesh::lod_never_drawn
     uint32_t block_index = 0;     // source NifMesh::block_index, for looking up the owning
                                    // NifNode (data_ref) e.g. to resolve its texturing property.
 };
@@ -180,6 +184,10 @@ struct NifRenderMesh {
     // LOD metadata is inherited from the closest NiLODNode parent and carries
     // the file-authored distance band without making visibility decisions here.
     bool has_lod_range = false;
+    // The NiLODNode has more children than distance ranges and this is one of the extra
+    // children. The engine picks a child by range index (NiRangeLODData::GetLODLevel), so
+    // it never draws this one. lod_level is set; lod_near and lod_far are not.
+    bool lod_never_drawn = false;
     uint32_t lod_parent_block = 0;
     uint32_t lod_level = 0;
     float lod_near = 0.0f;
@@ -201,8 +209,9 @@ struct NifRenderExtractionResult {
     uint32_t total_triangles = 0;
 };
 
-// Extract all meshes from a parsed NIF file.
-// pos/scale apply a world transform (for navmesh object placement).
+// Extract every mesh the scene graph draws, at every LOD level, with its node transforms
+// applied. pos/scale then apply a world transform (for navmesh object placement).
+// A light version of extractNifRenderGeometry, without materials.
 NifExtractionResult extractNifGeometry(const NifFile& nif,
                                         float pos_x = 0, float pos_y = 0, float pos_z = 0,
                                         float scale = 1.0f);

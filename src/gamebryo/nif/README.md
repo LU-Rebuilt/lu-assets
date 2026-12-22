@@ -146,6 +146,23 @@ near/far/frustum floats (since 20.3.0.7), NiControllerSequence accum flags
 block of the file, and any block its layout does not account for to the byte. No intact
 LU file has any of these.
 
+## Geometry extraction (`nif_geometry.h`)
+
+`extractNifRenderGeometry` walks the scene graph and returns every drawn mesh with its
+node transforms, materials, skin weights and LOD band. `extractNifGeometry` is the light
+version: positions, normals, UVs and indices. Both apply node transforms. It matters: in
+3,390 of the 12,214 .nif files with geometry, the raw vertex data alone would be in the
+wrong place.
+
+- **LOD:** 8,414 files have more than one LOD level. The game draws one at a time, so use
+  `lod_level` 0 when you want one solid model.
+- **More ranges than children** (448 LOD nodes in 142 files): past the last child, the
+  engine keeps drawing the last child (`NiLODNode::OnVisible`).
+- **More children than ranges** (212 nodes in 46 files): no distance selects the extra
+  children, so the engine never draws them. They are marked `lod_never_drawn`.
+- **Triangles past the vertices:** dropped. Only the 0.179.12 test model CafeCorner.nif
+  has any: one mesh has more vertices than the 16-bit count can hold.
+
 ## Corpus results
 
 `tests/gamebryo/nif_corpus_check` runs over every distinct .nif and .kf in

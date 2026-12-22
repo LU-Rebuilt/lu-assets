@@ -176,6 +176,8 @@ int author_nif_model(const UsdStagePtr& stage, const SdfPath& root_path,
         if (rmesh.has_lod_range) {
             lod_meshes[rmesh.lod_level].push_back(mesh_path);
             any_lod = true;
+        } else if (rmesh.lod_never_drawn) {
+            UsdGeomImageable(mesh.GetPrim()).MakeInvisible();   // the game never draws it
         }
 
         // Points, normals, uvs.
