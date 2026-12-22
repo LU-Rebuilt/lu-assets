@@ -33,14 +33,15 @@ std::vector<uint8_t> terrain_write(const TerrainFile& terrain) {
             w.write_f32(h);
         }
 
-        // Color map — version < 32 stores width*width BGRA texels with no resolution
-        // field (the client derives width-1); version >= 32 stores an explicit
-        // resolution + RGBA texels.
+        // Color map: version < 32 stores width*width RGBA texels with no resolution field
+        // (the client derives width-1); version >= 32 a resolution and BGRA texels.
         if (terrain.version < 32) {
             w.write_bytes(chunk.color_map_full.data(), chunk.color_map_full.size());
         } else {
+            std::vector<uint8_t> bgra = chunk.color_map;
+            terrain_swap_red_blue(bgra);
             w.write_u32(chunk.color_map_res);
-            w.write_bytes(chunk.color_map.data(), chunk.color_map.size());
+            w.write_bytes(bgra.data(), bgra.size());
         }
 
         // Light map: version >= 32 only (RAWReadColorandLightMaps gates size+data on
@@ -50,19 +51,11 @@ std::vector<uint8_t> terrain_write(const TerrainFile& terrain) {
             w.write_bytes(chunk.light_map.data(), chunk.light_map.size());
         }
 
-        // Texture map: present for every version. v<32 re-swizzles RGBA back to the
-        // on-disk BGRA order (inverse of the reader's swap); v>=32 writes RGBA directly.
+        // Texture map: every version, in the same texel order as the color map.
+        std::vector<uint8_t> texels = chunk.texture_map;
+        if (terrain.version >= 32) terrain_swap_red_blue(texels);
         w.write_u32(chunk.tex_map_res);
-        if (terrain.version < 32) {
-            for (size_t i = 0; i + 3 < chunk.texture_map.size(); i += 4) {
-                w.write_u8(chunk.texture_map[i + 2]); // B
-                w.write_u8(chunk.texture_map[i + 1]); // G
-                w.write_u8(chunk.texture_map[i + 0]); // R
-                w.write_u8(chunk.texture_map[i + 3]); // A
-            }
-        } else {
-            w.write_bytes(chunk.texture_map.data(), chunk.texture_map.size());
-        }
+        w.write_bytes(texels.data(), texels.size());
 
         // Texture settings byte + blend map: version >= 32 only.
         if (terrain.version >= 32) {

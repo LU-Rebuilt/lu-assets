@@ -36,9 +36,10 @@ static void parse_chunk(BinaryReader& r, uint16_t version, TerrainChunk& chunk) 
     std::memcpy(chunk.heightmap.data(), hm.data(), hm.size());
 
     // Colour map. version < 32: no resolution field; the client uses width - 1 (as a
-    // 32-bit int) and, when width > 0, reads width*width BGRA texels, keeping the inner
-    // (width-1)^2 swizzled to RGBA. version >= 32: u32 resolution, then res^2 RGBA texels
-    // (none when it is 0).
+    // 32-bit int) and, when width > 0, reads width*width RGBA texels, keeping the inner
+    // (width-1)^2. version >= 32: u32 resolution, then res^2 BGRA texels (none when it is
+    // 0). The client's texture is BGRA (0x0101a235): it copies the new files as they are
+    // and swaps red and blue of the old ones (0x0102e684).
     if (version < 32) {
         chunk.color_map_res = chunk.width - 1;  // wraps to 0xFFFFFFFF for width 0, like the client's int
         if (chunk.width > 0) {
@@ -46,24 +47,16 @@ static void parse_chunk(BinaryReader& r, uint16_t version, TerrainChunk& chunk) 
             auto raw = r.read_bytes(w * w * 4);
             chunk.color_map_full.assign(raw.begin(), raw.end());
             size_t res = w - 1;
-            chunk.color_map.resize(res * res * 4);
-            size_t out = 0;
-            for (size_t y = 0; y < res; ++y) {
-                for (size_t x = 0; x < res; ++x) {
-                    size_t src = (y * w + x) * 4;
-                    chunk.color_map[out + 0] = raw[src + 2]; // R
-                    chunk.color_map[out + 1] = raw[src + 1]; // G
-                    chunk.color_map[out + 2] = raw[src + 0]; // B
-                    chunk.color_map[out + 3] = raw[src + 3]; // A
-                    out += 4;
-                }
-            }
+            chunk.color_map.reserve(res * res * 4);
+            for (size_t y = 0; y < res; ++y)
+                chunk.color_map.insert(chunk.color_map.end(), raw.begin() + y * w * 4, raw.begin() + (y * w + res) * 4);
         }
     } else {
         chunk.color_map_res = r.read_u32();
         size_t res = chunk.color_map_res;
         auto cm = r.read_bytes(res * res * 4);
         chunk.color_map.assign(cm.begin(), cm.end());
+        terrain_swap_red_blue(chunk.color_map);
     }
 
     // Light map (a DDS file in memory): version >= 32 only.
@@ -73,22 +66,13 @@ static void parse_chunk(BinaryReader& r, uint16_t version, TerrainChunk& chunk) 
         chunk.light_map.assign(lm.begin(), lm.end());
     }
 
-    // Texture map: every version; res^2 texels, BGRA on disk before version 32.
+    // Texture map: every version; res^2 texels, stored like the colour map (0x0103ac1a).
     chunk.tex_map_res = r.read_u32();
     {
         size_t res = chunk.tex_map_res;
         auto raw = r.read_bytes(res * res * 4);
-        if (version < 32) {
-            chunk.texture_map.resize(raw.size());
-            for (size_t i = 0; i + 3 < raw.size(); i += 4) {
-                chunk.texture_map[i + 0] = raw[i + 2]; // R
-                chunk.texture_map[i + 1] = raw[i + 1]; // G
-                chunk.texture_map[i + 2] = raw[i + 0]; // B
-                chunk.texture_map[i + 3] = raw[i + 3]; // A
-            }
-        } else {
-            chunk.texture_map.assign(raw.begin(), raw.end());
-        }
+        chunk.texture_map.assign(raw.begin(), raw.end());
+        if (version >= 32) terrain_swap_red_blue(chunk.texture_map);
     }
     // Texture settings byte + blend map (a DDS file in memory): version >= 32 only.
     if (version >= 32) {
@@ -334,7 +318,7 @@ TerrainVertexColors terrain_generate_colors(const TerrainFile& terrain, TerrainC
                         float cj = (static_cast<float>(zi) / (h-1)) * (chunk.color_map_res-1);
                         uint32_t cu = std::min(static_cast<uint32_t>(ci), chunk.color_map_res-1);
                         uint32_t cv = std::min(static_cast<uint32_t>(cj), chunk.color_map_res-1);
-                        uint32_t ti = (cu * chunk.color_map_res + cv) * 4;
+                        uint32_t ti = (cv * chunk.color_map_res + cu) * 4;
                         if (ti + 3 < chunk.color_map.size()) {
                             rgb[0] = chunk.color_map[ti]/255.0f;
                             rgb[1] = chunk.color_map[ti+1]/255.0f;
@@ -350,7 +334,7 @@ TerrainVertexColors terrain_generate_colors(const TerrainFile& terrain, TerrainC
                         float cj = (static_cast<float>(zi) / (h-1)) * (chunk.color_map_res-1);
                         uint32_t cu = std::min(static_cast<uint32_t>(ci), chunk.color_map_res-1);
                         uint32_t cv = std::min(static_cast<uint32_t>(cj), chunk.color_map_res-1);
-                        uint32_t si = cu * chunk.color_map_res + cv;
+                        uint32_t si = cv * chunk.color_map_res + cu;
                         if (si < chunk.scene_map.size()) sceneIdToColor(chunk.scene_map[si], rgb);
                     }
                     break;
@@ -360,7 +344,7 @@ TerrainVertexColors terrain_generate_colors(const TerrainFile& terrain, TerrainC
                         float cj = (static_cast<float>(zi) / (h-1)) * (chunk.tex_map_res-1);
                         uint32_t cu = std::min(static_cast<uint32_t>(ci), chunk.tex_map_res-1);
                         uint32_t cv = std::min(static_cast<uint32_t>(cj), chunk.tex_map_res-1);
-                        uint32_t ti = (cu * chunk.tex_map_res + cv) * 4;
+                        uint32_t ti = (cv * chunk.tex_map_res + cu) * 4;
                         if (ti + 3 < chunk.texture_map.size()) {
                             rgb[0] = chunk.texture_map[ti]/255.0f;
                             rgb[1] = chunk.texture_map[ti+1]/255.0f;

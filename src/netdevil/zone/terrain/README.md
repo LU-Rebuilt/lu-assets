@@ -39,12 +39,12 @@ Offset  Size      Type        Field
 (version >= 32):
 +var    4         u32         color_map_res
 (version < 32): color_map_res = width
-+var    R*R*4     u8[]        color_map — RGBA per texel (R = color_map_res)
++var    R*R*4     u8[]        color_map — BGRA per texel, RGBA below version 32 (R = color_map_res)
 +var    4         u32         light_map_size
 +var    N         u8[N]       light_map — baked lighting data
 (version >= 32):
 +var    4         u32         tex_map_res
-+var    T*T*4     u8[]        texture_map — RGBA per texel (T = tex_map_res)
++var    T*T*4     u8[]        texture_map — the same (T = tex_map_res)
 +var    1         u8          texture_settings
 +var    4         u32         blend_map_size
 +var    B         u8[B]       blend_map — DDS texture splatting data
@@ -103,7 +103,11 @@ chunk, not one byte.
 - Little-endian byte order
 - No magic number; version field is the first 2 bytes
 - Heightmap values are raw float elevations
-- Color maps are RGBA at configurable resolution
+- The client's color and texture maps are BGRA textures (`0x0101a235`). It copies those of
+  version 32 as they are and swaps red and blue of older ones (`0x0102e684`, `0x0103ac1a`).
+  `terrain_parse` gives RGBA for both
+- The maps are stored like the heights, `map[x * R + z]`: neighbouring chunks only match
+  at their edges that way round
 - Blend maps contain embedded DDS data for texture splatting
 - Flairs are terrain decorations (rocks, plants, etc.) with transform and tint
 - Version 32+ adds separate texture map, blend map, and scene map per chunk

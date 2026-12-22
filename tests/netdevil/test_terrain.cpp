@@ -60,17 +60,17 @@ std::vector<uint8_t> build_one_chunk_terrain() {
     }
 
     // Color map: version < 32 has no on-disk resolution field — the client reads
-    // width*width BGRA texels directly (color_map_res = width - 1 = 3, inner-cropped).
+    // width*width RGBA texels directly (color_map_res = width - 1 = 3, inner-cropped).
     for (int i = 0; i < 4 * 4; ++i) {
-        b.u8(0); b.u8(0); b.u8(255); b.u8(255); // BGRA on disk -> RGBA {255,0,0,255} in view
+        b.u8(255); b.u8(0); b.u8(0); b.u8(255); // red
     }
 
     // No light map for version < 32 (RAWReadColorandLightMaps gates it on version >= 32).
 
-    // Texture map: tex_map_res(u32) + tex_map_res^2 BGRA texels (no crop, unlike color map).
+    // Texture map: tex_map_res(u32) + tex_map_res^2 RGBA texels (no crop, unlike color map).
     b.u32(2);
     for (int i = 0; i < 2 * 2; ++i) {
-        b.u8(10); b.u8(20); b.u8(30); b.u8(255); // BGRA -> RGBA {30,20,10,255}
+        b.u8(30); b.u8(20); b.u8(10); b.u8(255);
     }
     // No texture_settings/blend_map for version < 32.
 
@@ -148,16 +148,15 @@ TEST(Terrain, RoundTripByteIdentical) {
 }
 
 TEST(Terrain, V31ColorMapFullPreservesCroppedTexels) {
-    // version < 32 stores width*width BGRA texels; the client's in-memory view crops to
-    // (width-1)^2 and swizzles to RGBA. color_map_full must keep every on-disk byte.
+    // version < 32 stores width*width RGBA texels; the client's in-memory view crops to
+    // (width-1)^2. color_map_full must keep every on-disk byte.
     auto data = build_one_chunk_terrain();
     auto terrain = terrain_parse(data);
     ASSERT_EQ(terrain.chunks.size(), 1u);
     const auto& chunk = terrain.chunks[0];
     EXPECT_EQ(chunk.color_map_full.size(), 4u * 4u * 4u); // full width^2 grid
     EXPECT_EQ(chunk.color_map.size(), 3u * 3u * 4u);      // cropped view
-    // Builder wrote BGRA {0,0,255,255} -> view is RGBA {255,0,0,255}
-    EXPECT_EQ(chunk.color_map_full[0], 0);   // B on disk
+    EXPECT_EQ(chunk.color_map_full[0], 255); // R on disk
     EXPECT_EQ(chunk.color_map[0], 255);      // R in view
     EXPECT_EQ(chunk.color_map[2], 0);        // B in view
 }
@@ -170,11 +169,41 @@ TEST(Terrain, V31TextureMapNoCropUnlikeColorMap) {
     const auto& chunk = terrain.chunks[0];
     EXPECT_EQ(chunk.tex_map_res, 2u);
     ASSERT_EQ(chunk.texture_map.size(), 2u * 2u * 4u);
-    // Builder wrote BGRA {10,20,30,255} -> RGBA {30,20,10,255}
     EXPECT_EQ(chunk.texture_map[0], 30);
     EXPECT_EQ(chunk.texture_map[1], 20);
     EXPECT_EQ(chunk.texture_map[2], 10);
     EXPECT_EQ(chunk.texture_map[3], 255);
+}
+
+TEST(Terrain, V32MapsAreBgraOnDisk) {
+    TerrainFile t;
+    t.version = 32;
+    t.chunk_count = t.chunks_width = t.chunks_height = 1;
+    TerrainChunk c;
+    c.width = c.height = 2;
+    c.heightmap.assign(4, 0.0f);
+    c.color_map_res = 2;
+    // map[x * 2 + z]: red at x 0, z 1
+    c.color_map = {0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255};
+    c.tex_map_res = 1;
+    c.texture_map = {1, 2, 3, 4};
+    c.scene_map.assign(4, 0);
+    t.chunks.push_back(c);
+
+    const auto bytes = terrain_write(t);
+    const size_t colors = 15 + 20 + 16 + 4 + 16 + 4;
+    EXPECT_EQ(bytes[colors + 4], 0);
+    EXPECT_EQ(bytes[colors + 6], 255);  // red is the third byte
+    const auto back = terrain_parse(bytes);
+    EXPECT_EQ(back.chunks[0].color_map, c.color_map);
+    EXPECT_EQ(back.chunks[0].texture_map, c.texture_map);
+    EXPECT_EQ(terrain_write(back), bytes);
+
+    // Vertices are in height order: row 0 (x 0), column 1 (z 1) is the red one.
+    const auto shown = terrain_generate_colors(back, TerrainColorMode::ColorMap);
+    ASSERT_GE(shown.colors.size(), 12u);
+    EXPECT_FLOAT_EQ(shown.colors[3], 1.0f);
+    EXPECT_FLOAT_EQ(shown.colors[6], 0.0f);
 }
 
 TEST(Terrain, V31HasNoLightMapOrMeshSection) {
