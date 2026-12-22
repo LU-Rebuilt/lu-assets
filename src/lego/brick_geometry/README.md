@@ -87,7 +87,7 @@ per part:
       u32  size (12 + 16 * points)
       u32  connector: index among the children of <Connectivity> in the brick's XML
       u32  point count
-      per point: u32 point, u32 value (1 or 2), u32 0, u32 flag (0 or 1)
+      per point: u32 point, u32 shown[3]
   replacement mesh, if any:
     u32  vertex count, u32 index count
     f32x3 positions, f32x3 normals, f32x2 UVs (only if the file has UVs), one array each
@@ -96,9 +96,11 @@ per part:
 ```
 `point` is an index into the comma-separated values of the connector's `Custom2DField`.
 
-This comes from the files, not from the client's code. All 28,186 BG01 files decode to the last byte. In a full LOD 0 brick database, all 8,931 references name a `Custom2DField` and a point inside it. The kinds are named after what they point at: kind 1 always refers to a stud field (type 23), kind 8 always to an underside field (type 22) and nearly always with two groups. Most files' replacement meshes (20,042 of 20,257) belong to kind 4.
+**How the client uses it** (`0x00945480`, `0x0098e120`). When another brick's point is attached, the low two bits of that point's flags pick one of the three `shown` values: 0 hides the part, 1 draws its replacement mesh, 2 or more draws it in full. A point with nothing attached draws it in full. Within a group, the point that shows the most counts. Between groups, the group that shows the least counts. `brick_part_shown` does the same. For some attached points that would hide a part, the client also compares how the two bricks are turned, and may use the replacement mesh instead; `brick_part_shown` leaves that out.
 
-Not known: what `value` and `flag` tell the client, and how it combines several groups. For studs they are always 2 and 0. For undersides the flag is always 1.
+Studs always have 2, 0, 0: they stay under a kind 0 point and vanish under the others. The middle value is 0 in every file.
+
+The layout comes from the files. All 28,186 BG01 files decode to the last byte. In a full LOD 0 brick database, all 8,931 references name a `Custom2DField` and a point inside it. The kinds are named after what they point at: kind 1 always refers to a stud field (type 23), kind 8 always to an underside field (type 22) and nearly always with two groups. Most files' replacement meshes (20,042 of 20,257) belong to kind 4.
 
 ## Versions
 

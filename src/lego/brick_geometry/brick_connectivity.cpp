@@ -3,6 +3,7 @@
 #include "common/binary_reader/binary_reader.h"
 #include "common/binary_writer/binary_writer.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace lu::assets {
@@ -41,9 +42,7 @@ BrickFacePart read_part(BinaryReader& r, bool uvs, size_t index) {
             for (uint32_t i = 0; i < points; ++i) {
                 BrickConnectionPoint c;
                 c.point = r.read_u32();
-                c.value = r.read_u32();
-                c.zero = r.read_u32();
-                c.flag = r.read_u32();
+                for (auto& v : c.shown) v = r.read_u32();
                 ref.points.push_back(c);
             }
             group.push_back(std::move(ref));
@@ -88,6 +87,21 @@ std::vector<BrickFacePart> brick_connectivity_faces(const BrickGeometry& g) {
     return out;
 }
 
+BrickPartShown brick_part_shown(const BrickFacePart& part,
+                                const std::function<int(uint32_t, uint32_t)>& attached) {
+    uint32_t least = 2;
+    for (const auto& group : part.groups) {
+        uint32_t most = 0;
+        for (const auto& ref : group)
+            for (const auto& p : ref.points) {
+                const int kind = attached(ref.connector, p.point);
+                most = std::max(most, kind < 0 ? 2u : kind > 2 ? 0u : std::min(p.shown[kind], 2u));
+            }
+        least = std::min(least, most);
+    }
+    return static_cast<BrickPartShown>(least);
+}
+
 void brick_set_connectivity_faces(BrickGeometry& g, const std::vector<BrickFacePart>& parts) {
     BinaryWriter w;
     for (const auto& p : parts) {
@@ -110,9 +124,7 @@ void brick_set_connectivity_faces(BrickGeometry& g, const std::vector<BrickFaceP
                 w.write_u32(static_cast<uint32_t>(ref.points.size()));
                 for (const auto& c : ref.points) {
                     w.write_u32(c.point);
-                    w.write_u32(c.value);
-                    w.write_u32(c.zero);
-                    w.write_u32(c.flag);
+                    for (uint32_t v : c.shown) w.write_u32(v);
                 }
             }
             w.patch_u32(group_start, static_cast<uint32_t>(w.pos() - group_start));

@@ -398,7 +398,7 @@ TEST(BrickConnectivity, EncodeThenDecode) {
         BrickFacePart under;
         under.kind = BrickPartKind::Underside;
         under.first_vertex = 3;
-        under.groups = {{{1, {{8, 1, 0, 1}}}, {1, {{6, 1, 0, 1}, {4, 2, 0, 1}}}}, {}};
+        under.groups = {{{1, {{8, {1, 0, 1}}}}, {1, {{6, {1, 0, 1}}, {4, {2, 0, 1}}}}}, {}};
         under.has_replacement = true;
         under.replacement.vertices.resize(3);
         under.replacement.vertices[1].position.x = 1.5f;
@@ -428,4 +428,23 @@ TEST(BrickConnectivity, EncodeThenDecode) {
         g.connectivity_face_count = 3;
         EXPECT_THROW(brick_connectivity_faces(g), BrickGeometryError);
     }
+}
+
+TEST(BrickConnectivity, WhatIsShown) {
+    BrickFacePart part;
+    auto none = [](uint32_t, uint32_t) { return -1; };
+    EXPECT_EQ(brick_part_shown(part, none), BrickPartShown::Full);
+    // A stud: hidden under kinds 1 and 2, kept under kind 0.
+    part.groups = {{{0, {{4, {2, 0, 0}}}}}};
+    EXPECT_EQ(brick_part_shown(part, none), BrickPartShown::Full);
+    EXPECT_EQ(brick_part_shown(part, [](uint32_t, uint32_t) { return 1; }), BrickPartShown::Hidden);
+    EXPECT_EQ(brick_part_shown(part, [](uint32_t, uint32_t) { return 0; }), BrickPartShown::Full);
+    // Two groups: the one that shows less decides.
+    part.groups = {{{1, {{6, {1, 0, 1}}, {8, {1, 0, 1}}}}}, {{1, {{9, {1, 0, 0}}}}}};
+    auto on = [](int six, int eight, int nine) {
+        return [=](uint32_t, uint32_t p) { return p == 6 ? six : p == 8 ? eight : nine; };
+    };
+    EXPECT_EQ(brick_part_shown(part, on(1, 2, -1)), BrickPartShown::Replacement);
+    EXPECT_EQ(brick_part_shown(part, on(1, 1, -1)), BrickPartShown::Hidden);
+    EXPECT_EQ(brick_part_shown(part, on(1, -1, 0)), BrickPartShown::Replacement);
 }
