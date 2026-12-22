@@ -154,6 +154,36 @@ TEST(PsbSimulator, PathVolume) {
     }
 }
 
+TEST(PsbSimulator, EmitterMovesOnThePath) {
+    auto psb = make_test_psb();
+    psb.flags = 0x200;
+    psb.path_flags = 1;
+    psb.path_speed = 10.0f;
+    PsbPathCurve path;
+    path.length = 20.0f;
+    path.points = {{0, 0, 0}, {10, 0, 0}, {20, 0, 0}};
+    path.segments = {{0, 0, 0}, {10, 0, 0}, {10, 0, 0}};
+    psb.path_curve = path;
+    std::mt19937 rng(7);
+    float m[16];
+    std::copy(IDENTITY, IDENTITY + 16, m);
+    m[12] = 5.0f;  // the path replaces it
+    PsbEmitter em;
+    em.update(psb, m, frame(1, 0.2f), rng);
+    ASSERT_TRUE(em.pathPlace.has_value());
+    EXPECT_FLOAT_EQ((*em.pathPlace)[0], 1.5f);  // 1 of 20, times 3 points, 10 apart
+    em.update(psb, m, frame(1, 0.2f), rng);
+    EXPECT_FLOAT_EQ((*em.pathPlace)[0], 4.5f);
+    EXPECT_FLOAT_EQ((*em.lastPlace)[0], 4.5f);
+
+    psb.flags |= 0x400 | 0x1000;  // around the X axis
+    psb.path_dist_var = 2.0f;
+    PsbEmitter round;
+    round.update(psb, m, frame(1, 0.2f), rng);
+    EXPECT_FLOAT_EQ((*round.pathPlace)[1], 0.0f);
+    EXPECT_FLOAT_EQ((*round.pathPlace)[2], 2.0f);
+}
+
 TEST(PsbSimulator, GravityShowsInTheNextStep) {
     auto psb = make_test_psb();
     psb.gravity = -10.0f;
@@ -210,10 +240,10 @@ TEST(PsbSimulator, ClockRunsWholeSteps) {
     EXPECT_EQ(c.steps, 0);
     c.advance(0.010f);  // one step is run as two halves
     EXPECT_EQ(c.steps, 2);
-    EXPECT_FLOAT_EQ(c.step, 1.0f / 120.0f);
-    c.advance(0.100f);
+    EXPECT_FLOAT_EQ(c.step, 1.0f / 240.0f);
+    c.advance(0.100f);  // each 1/60 s is a step of half that
     EXPECT_EQ(c.steps, 6);
-    EXPECT_FLOAT_EQ(c.step, 1.0f / 60.0f);
+    EXPECT_FLOAT_EQ(c.step, 1.0f / 120.0f);
 }
 
 TEST(PsbSimulator, EmitterRateAndCap) {

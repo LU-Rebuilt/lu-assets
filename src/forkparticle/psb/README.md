@@ -375,6 +375,7 @@ and shape: the largest difference was 0.000006.
 | 0x40000 | Play once | With 0x2: the flipbook stops at its last frame |
 | 0x20000 | Go along | Particles move with the emitter, see [Child emitters](#child-emitters) |
 | 0x8000 | Emit on the path | Overrules the emission volume, see [Emission volumes](#emission-volumes) |
+| 0x200 | The emitter moves along the path | See [Emitters on a path](#emitters-on-a-path) |
 | 0x100 | Follow the path | No drag, forces or gravity, see [Path followers](#path-followers) |
 | 0x100000 | Immortal | Particle resets age at maxLife instead of dying |
 | 0x200000 | Always positive spin | Spin rate never negated |
@@ -407,9 +408,12 @@ and shape: the largest difference was 0.000006.
 Read from the 1.10.64 client. `sub_010d3260` updates every emitter, using a
 fixed step:
 
-- The frame time is capped at 5 s and added to an accumulator. The step is
-  1/60 s (0x0188c88c), and `n` is the number of whole steps. When `n` is 1,
-  it runs two half steps instead. When it is 0, nothing advances.
+- The frame time is capped at 5 s and added to an accumulator. `n` is the
+  number of whole 1/60 s (0x0188c88c) in it. Each one is run as a step of
+  1/120 s (0x0188c504, set to half of the other at 0x01315370), so **effects
+  play at half the pace their files give**. When `n` is 1, it runs two steps of
+  1/240 s instead. When it is 0, nothing advances. Whether the frame time LU
+  passes in is in real seconds was not traced.
 - `dt` below is the step times time_delta_mult. The animation track advances
   by the plain step, without time_delta_mult.
 
@@ -419,6 +423,8 @@ For each emitter:
 2. **Spawn** (`sub_010d2f90`). For each of the `n` steps:
    - `emit_rate * dt` particles are spawned, with the fraction carried over,
      capped so that the live count stays within max_particles.
+   - With flags & 0x200 the emitter moves along the path, see
+     [Emitters on a path](#emitters-on-a-path).
    - After every step but the last, all particles' age and rotation advance
      by `dt`.
 3. **Update** (`sub_0109bb30`), once. For each particle:
@@ -533,5 +539,23 @@ but the frame's last.
      first one set wins). With none of them, no offset is added.
 3. The emitter's matrix is applied, and the velocity turns to point the way
    the particle went, at the same speed.
+
+### Emitters on a path
+
+With flags & 0x200 and path_flags & 3, `sub_0109c210` moves the emitter along the
+path curve in every step, after that step's particles are spawned. 194 files use it.
+
+1. The distance grows by `path_speed * dt / 2`, and by as much again at the end.
+2. `s = distance / length`, wrapped to 0..1, times the point count. With
+   path_flags & 4 the distance is `s` itself. The place is
+   `points[i] + segments[i+1] * t`, as for particles, but `i` goes back to 0 at
+   the last point, not after it.
+3. With 0x400, the emitter circles the path at path_dist_var, by an angle that
+   grows by `path_speed * dt / 2`: 0x800 around the segment, 0x1000 in YZ, 0x2000
+   in XZ, 0x4000 in XY.
+4. The place is turned by the emitter's matrix and replaces the matrix's own
+   place (+0xa0). The curve's origin is not used.
+
+path_speed and path_dist_var come from the current animation track key.
 
 `psb_simulator` implements all of the above, for tools that preview effects.

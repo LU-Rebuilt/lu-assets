@@ -20,7 +20,7 @@ namespace lu::assets {
 
 // The client's 0x5c-byte per-emitter record. Defaults are sub_0045ca40's.
 struct EffectClientRecord {
-    float transform[16] = {};     // +0x00
+    float transform[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};  // +0x00
     uint8_t prio = 1;             // +0x40, capped at 10
     float dist_sq = 62500.0f;     // +0x44, DIST squared (250^2)
     float dmin_sq = 0.0f;         // +0x48, DMIN squared

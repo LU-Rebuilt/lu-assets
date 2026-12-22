@@ -18,8 +18,7 @@ configures each emitter. All addresses are legouniverse.exe 1.10.64.
 `ParticleSystem::ProcessLoadedEffectData` (0x010db000) parses the `.txt` for
 the current zone (`LevelGetZoneID`). It then looks up each loaded `.psb` by
 its lowercased file name:
-- A `.psb` with no matching record gets the defaults below, including an
-  all-zero TRANSFORM.
+- A `.psb` with no matching record gets the defaults below.
 - A record with no `.psb` is unused.
 
 ## Parser
@@ -55,7 +54,7 @@ EMITTERNAME starts a record:
 
 | Off | Tag | Parse | Default | Meaning |
 |-----|-----|-------|---------|---------|
-| 0x00 | TRANSFORM | 16 × atof | all 0 | Row-major with row vectors (D3D): elements 12–14 are the position, element 15 is w (1) |
+| 0x00 | TRANSFORM | 16 × atof | identity (0x0045cb04) | Row-major with row vectors (D3D): elements 12–14 are the position, element 15 is w (1) |
 | 0x40 | PRIO | see below; capped (unsigned) at 10 | 1 | Detail level and draw bucket |
 | 0x44 | DIST | atof, squared | 250² | Fade-out distance from the camera |
 | 0x48 | DMIN | atof, squared | 0 | Fade out nearer than this (0 = off) |

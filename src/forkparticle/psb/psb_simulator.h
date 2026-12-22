@@ -83,12 +83,14 @@ struct PsbParticle {
     float pathSpin = 0;               // angle around it (flags & 0x400)
 };
 
-// The shared fixed step (sub_010d3260). advance() takes a frame's time in seconds.
+// The shared fixed step (sub_010d3260). advance() takes a frame's time in seconds. Every
+// 1/60 s that passes is run as a step of only 1/120 s, so effects play at half the pace
+// their files give. (That LU's own frame time is in real seconds was not traced.)
 struct PsbClock {
-    static constexpr float kStep = 1.0f / 60.0f;  // 0x0188c88c
+    static constexpr float kStep = 1.0f / 60.0f;  // 0x0188c88c. Half of it: 0x0188c504
     float pending = 0.0f;
     int steps = 0;         // steps to run this frame; 0 = nothing moves
-    float step = kStep;    // their length: one whole step is run as two halves
+    float step = kStep * 0.5f;  // their length: a single step is run as two halves
 
     void advance(float seconds);
 };
@@ -127,6 +129,12 @@ struct PsbEmitter {
     float carry = 0.0f;           // fraction of a particle not spawned yet
     float trackFrame = 0.0f;
     std::optional<PsbEmitterInfo> trackInfo;
+    float pathAlong = 0.0f;       // flags & 0x200: how far along the path curve
+    float pathAngle = 0.0f;       // flags & 0x400: angle around it
+    std::optional<std::array<float, 3>> pathPlace;  // where that put the emitter
+
+private:
+    void move_on_path(const PsbFile& psb, const PsbEmitterInfo& now, float m[16], float dt);
 };
 
 // The emission volume a file uses: the low byte of 0xe8, or 12 (path) with flags & 0x8000.

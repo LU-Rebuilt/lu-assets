@@ -148,6 +148,12 @@ void emission_place(const PsbFile& psb, const PsbEmitterInfo& info, std::mt19937
     }
 }
 
+// A place on the curve: `along` counts points, its fraction is the way to the next one.
+V3 on_curve(const PsbPathCurve& path, size_t i, float t) {
+    const V3 point = at(path.points, i), seg = at(path.segments, i + 1);
+    return {point.x + seg.x * t, point.y + seg.y * t, point.z + seg.z * t};
+}
+
 // sub_010a1c80: put a particle on the path curve, at the distance it has travelled.
 void follow_path(PsbParticle& p, const PsbFile& psb, const PsbEmitterInfo& info,
                  const float m[16], float dt) {
@@ -162,8 +168,8 @@ void follow_path(PsbParticle& p, const PsbFile& psb, const PsbEmitterInfo& info,
     size_t i = static_cast<size_t>(std::max(along, 0.0f));
     const float t = along - static_cast<float>(i);
     if (i >= path.points.size()) i = 0;
-    const V3 point = at(path.points, i), seg = at(path.segments, i + 1);
-    V3 pos{point.x + seg.x * t, point.y + seg.y * t, point.z + seg.z * t};
+    const V3 seg = at(path.segments, i + 1);
+    V3 pos = on_curve(path, i, t);
 
     V3 off{p.pathOffset[0], p.pathOffset[1], p.pathOffset[2]};
     if (info.flags & 0x400) {  // turn around the path
@@ -296,14 +302,14 @@ void psb_physics_step(PsbParticle& p, const PsbEmitterInfo& info, const float em
 void PsbClock::advance(float seconds) {
     pending += std::min(seconds, 5.0f);
     steps = 0;
-    step = kStep;
+    step = kStep * 0.5f;
     if (pending > kStep) {
         steps = static_cast<int>(pending / kStep);
         pending -= static_cast<float>(steps) * kStep;
     }
     if (steps == 1) {
         steps = 2;
-        step = kStep * 0.5f;
+        step = kStep * 0.25f;
     }
 }
 
@@ -316,13 +322,55 @@ void PsbEmitter::restart() {
     carry = 0.0f;
     trackFrame = 0.0f;
     trackInfo.reset();
+    pathAlong = pathAngle = 0.0f;
 }
 
-void PsbEmitter::update(const PsbFile& psb, const float m[16], const PsbClock& clock,
+// sub_0109c210
+void PsbEmitter::move_on_path(const PsbFile& psb, const PsbEmitterInfo& now, float m[16], float dt) {
+    if (!(now.flags & 0x200) || !(psb.path_flags & 3) || !psb.path_curve || psb.path_curve->points.empty()) return;
+    const PsbPathCurve& path = *psb.path_curve;
+    const float count = static_cast<float>(path.points.size());
+    const float half = dt * 0.5f * now.path_speed;  // added before and after
+
+    pathAlong += half;
+    float along = pathAlong;
+    if (!(psb.path_flags & 4)) {  // a distance; with 4 it counts points
+        along = path.length == 0.0f ? 0.0f : along / path.length;
+        if (along > 1.0f) along -= std::trunc(along);
+        along *= count;
+    }
+    const float t = along - std::trunc(along);
+    // The last point goes back to the first.
+    const bool past = !(along >= 0.0f && along < count - 1.0f);
+    const size_t i = past ? 0 : static_cast<size_t>(along);
+    if (past && (psb.path_flags & 4)) pathAlong = 0.0f;
+
+    V3 pos = on_curve(path, i, t);
+    if (now.flags & 0x400) {  // circle the path
+        const float r = now.path_dist_var, s = std::sin(pathAngle) * r, c = std::cos(pathAngle) * r;
+        V3 off;
+        if (now.flags & 0x800) off = rotate_axis({r, 0.0f, 0.0f}, at(path.segments, i + 1), pathAngle);
+        else if (now.flags & 0x1000) off = {0.0f, s, c};
+        else if (now.flags & 0x2000) off = {s, 0.0f, c};
+        else if (now.flags & 0x4000) off = {s, c, 0.0f};
+        pos = {pos.x + off.x, pos.y + off.y, pos.z + off.z};
+        pathAngle += half;
+    }
+    // Only turned by the emitter's matrix: it replaces the emitter's own place.
+    pos = rotate(m, pos);
+    m[12] = pos.x; m[13] = pos.y; m[14] = pos.z;
+    pathPlace = {pos.x, pos.y, pos.z};
+    pathAlong += half;
+}
+
+void PsbEmitter::update(const PsbFile& psb, const float transform[16], const PsbClock& clock,
                         std::mt19937& rng) {
     born.clear();
     bornAt.clear();
     if (dead) return;
+    float m[16];
+    std::copy(transform, transform + 16, m);
+    if (pathPlace) std::copy(pathPlace->begin(), pathPlace->end(), m + 12);
     const std::array<float, 3> place{m[12], m[13], m[14]};
     if (!lastPlace) lastPlace = place;
 
@@ -343,9 +391,9 @@ void PsbEmitter::update(const PsbFile& psb, const float m[16], const PsbClock& c
     if (clock.steps == 0) return;
 
     const PsbEmitterInfo& now = info(psb);
-    const float moved[3] = {place[0] - (*lastPlace)[0], place[1] - (*lastPlace)[1], place[2] - (*lastPlace)[2]};
+    // Since the last update; a path adds to it.
+    float moved[3] = {place[0] - (*lastPlace)[0], place[1] - (*lastPlace)[1], place[2] - (*lastPlace)[2]};
     const bool goes_along = (now.flags & 0x20000) != 0;
-    lastPlace = place;
     const float dt = clock.step * now.time_delta_mult;
     const bool follows_path = (now.flags & 0x100) != 0;
 
@@ -362,6 +410,8 @@ void PsbEmitter::update(const PsbFile& psb, const float m[16], const PsbClock& c
             bornAt.push_back({particles.back().x, particles.back().y, particles.back().z});
             particles.back().mirrored = rsx && rand01(rng) < 0.5f;
         }
+        move_on_path(psb, now, m, dt);
+        for (int k = 0; k < 3; ++k) moved[k] = m[12 + k] - (*lastPlace)[k];
 
         if (s == clock.steps) break;  // the last step is the update below
         for (PsbParticle& p : particles) {
@@ -385,6 +435,7 @@ void PsbEmitter::update(const PsbFile& psb, const float m[16], const PsbClock& c
                 if (goes_along) { p.x += moved[0]; p.y += moved[1]; p.z += moved[2]; }
             }
     }
+    lastPlace = {m[12], m[13], m[14]};
     if (stopping && particles.empty()) dead = true;
 }
 

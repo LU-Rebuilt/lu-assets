@@ -51,9 +51,6 @@ EffectFile effect_parse(const std::string& text) {
             if (effect_line_key(client_line) == 0) {
                 ef.emitters.push_back({});
                 current = &ef.emitters.back();
-                // The client defaults, which differ from a new emitter's only in
-                // the all-zero TRANSFORM.
-                std::fill(std::begin(current->transform), std::end(current->transform), 0.0f);
                 current->key = effect_client_key(client_line);
                 current->loaded = line.size() >= 13 &&
                     std::equal(line.begin(), line.begin() + 13, "EMITTERNAME: ",

@@ -84,7 +84,7 @@ TEST(EffectClient, Defaults) {
     auto v = effect_client_records("EMITTERNAME: Fire\n");
     ASSERT_EQ(v.records.count("fire"), 1u);
     const auto& r = v.records.at("fire");
-    for (float f : r.transform) EXPECT_EQ(f, 0.0f);
+    for (int i = 0; i < 16; ++i) EXPECT_EQ(r.transform[i], i % 5 == 0 ? 1.0f : 0.0f);
     EXPECT_EQ(r.prio, 1);
     EXPECT_EQ(r.dist_sq, 62500.0f);
     EXPECT_EQ(r.dmin_sq, 0.0f);
@@ -93,7 +93,7 @@ TEST(EffectClient, Defaults) {
 
     auto ef = effect_parse("EMITTERNAME: Fire\n");
     ASSERT_EQ(ef.emitters.size(), 1u);
-    EXPECT_EQ(ef.emitters[0].transform[0], 0.0f);
+    EXPECT_EQ(ef.emitters[0].transform[0], 1.0f);
     EXPECT_EQ(ef.emitters[0].rot, 1);
     EXPECT_EQ(ef.emitters[0].dist, 250.0f);
     EXPECT_EQ(ef.emitters[0].prio, 1);
@@ -153,7 +153,7 @@ TEST(EffectClient, NameKeyDropsAllWhitespace) {
     auto v = effect_client_records("EMITTERNAME: Floor Glow \n");
     EXPECT_EQ(v.records.count("floorglow"), 1u);
     // The .psb "floor glow" finds no record and runs on the defaults.
-    EXPECT_EQ(effect_client_record_for(v, "Floor Glow.psb").transform[0], 0.0f);
+    EXPECT_EQ(effect_client_record_for(v, "Floor Glow.psb").transform[0], 1.0f);
     EXPECT_EQ(effect_client_record_for(v, "FloorGlow.psb").flags, EffectClientRecord::ROT);
 }
 

@@ -44,9 +44,8 @@ struct EffectEmitter {
     bool loaded = true;
 
     // 4x4 matrix, row-major with row vectors (D3D style): elements 12-14 are
-    // the translation, element 15 is w (1). A parsed emitter without a
-    // TRANSFORM line gets the client default, all zeros; a new emitter built
-    // in code starts as identity.
+    // the translation, element 15 is w (1). Without a
+    // TRANSFORM line it is the identity (0x0045cb04).
     float transform[16] = {
         1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
     };
