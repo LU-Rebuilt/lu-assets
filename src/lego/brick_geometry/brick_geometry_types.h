@@ -19,7 +19,7 @@ namespace lu::assets {
 //   - lu-toolbox (github.com/Squareville/lu-toolbox) and lcdr/lu_formats g.ksy: Blender
 //     import and Kaitai references. Both had the UV and normal bits swapped or combined.
 
-// Brick geometry (.g) file format. Every shipped .g/.g1-.g6 (28,186 distinct BG01 files
+// Brick geometry (.g) file format. Every shipped .g/.g1-.g8 (28,186 distinct BG01 files
 // across the client history) round-trips byte for byte.
 //
 // Binary format:

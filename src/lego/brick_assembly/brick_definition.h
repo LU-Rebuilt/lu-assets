@@ -27,11 +27,15 @@ struct BrickCollider {
     float radius{};
 };
 
-// Axles and half-stud attachment sites used by the LU client.
+// Attachment sites, as the LU client uses them. type 6: a holder for a 3.2 mm bar; 7: a bar.
+// type 23: a stud, code 0-3. type 22: a place that takes studs. By the client's table of codes
+// (0x98ce70): 5, 6, 7, 8, 14, 15 and 17 take every stud, 9 and 11 take 1 and 3 only (hollow
+// studs), 16 takes 2 and 3 only.
 struct BrickConnector {
     int type;
     BrickVector position, axis;
     float length;
+    int code = -1;  // types 22 and 23
 };
 
 std::vector<uint8_t> brick_definition(std::span<const uint8_t> archive, int design, size_t max_bytes);

@@ -1,13 +1,15 @@
 # Brick Geometry (.g) Format
 
-**Extension:** `.g`, `.g1`–`.g6` (`.g0`–`.g4` in the pre-BG01 database)
+**Extension:** `.g`, `.g1`–`.g8` (`.g0`–`.g4` in the pre-BG01 database)
 **Used by:** LEGO Universe client for brick primitive meshes at multiple LOD levels
 
 ## Overview
 
 Each `.g` file contains the geometry for a single LEGO brick primitive — vertex positions, optional normals/UVs, triangle indices, and optional trailing blocks: skinning weights, connectivity-dependent faces, packed round-edge data and packed average normals. The client stores geometry files across 3 LOD levels in `res/brickprimitives/lod0/`, `lod1/`, and `lod2/`.
 
-File naming: `<designID>.g` (LOD 0), `<designID>.g1` (LOD 1), `<designID>.g2` (LOD 2).
+File naming: `BrickPrimitives/LOD<n>/<designID>.g<part>` (`0xb60cb0`). The folder is the LOD. The
+number is the brick's part, and part 0 has none: `.g`, `.g1`, `.g2`. The client asks for every part at
+all three levels at once (`0xb60ea0`).
 
 ## Binary Layout
 

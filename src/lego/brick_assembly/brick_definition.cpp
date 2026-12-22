@@ -197,9 +197,9 @@ std::vector<BrickConnector> brick_connectors(std::span<const uint8_t> xml) {
             int code;
             if(!(std::istringstream(cell)>>code)) continue;
             bool stud=type==23 && code>=0 && code<=3;
-            bool receiver=type==22 && (code==5 || code==7 || code==9 || code==15 || code==17);
+            bool receiver=type==22 && ((code>=5 && code<=9) || code==11 || (code>=14 && code<=17));
             if(stud || receiver)
-                out.push_back({type,transform.point({.4f*(i%width),0,.4f*(i/width)}),axis,0});
+                out.push_back({type,transform.point({.4f*(i%width),0,.4f*(i/width)}),axis,0,code});
         }
     }
     return out;

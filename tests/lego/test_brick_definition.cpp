@@ -25,7 +25,13 @@ int main() {
     auto p=combined.point({1,0,0});
     require(std::abs(p[0])<1e-5f && std::abs(p[1]-5)<1e-5f);
     auto sites=brick_connectors(xml);
-    require(sites.size()==3 && sites[0].axis[0]<-.99f && sites[2].position[0]==.4f);
+    require(sites.size()==3 && sites[0].axis[0]<-.99f && sites[2].position[0]==.4f && sites[2].code==1);
+    auto places=brick_connectors(bytes(R"(<LEGOPrimitive><Connectivity>
+        <Custom2DField type="22" width="19">4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,29,0,1,2,3</Custom2DField>
+        </Connectivity></LEGOPrimitive>)"));
+    std::vector<int> codes;
+    for (auto& place:places) codes.push_back(place.code);
+    require(codes==std::vector<int>{5,6,7,8,9,11,14,15,16,17});
     for (auto invalid:{"<Box/>","<Sphere radius='-1'/>","<Capsule/>"}) {
         try {
             brick_colliders(bytes(std::string("<LEGOPrimitive><Collision>")+invalid+"</Collision></LEGOPrimitive>"));

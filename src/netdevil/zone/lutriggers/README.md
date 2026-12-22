@@ -1,11 +1,11 @@
 # LU Triggers Format
 
 **Extension:** `.lutriggers`
-**Used by:** Zone trigger volumes in the LEGO Universe client to define enter/exit events and their associated commands
+**Used by:** Zone trigger volumes: their events and the commands these run
 
 ## Overview
 
-LU Triggers files are XML documents that define trigger volumes and their event handlers. When a player enters, exits, or interacts with a trigger volume, the associated commands execute (updating missions, playing effects, etc.).
+LU Triggers files are XML documents that define trigger volumes and their event handlers. When a player enters, exits, or interacts with a trigger volume, its commands run (updating missions, playing effects, etc.). The server does that: the 1.10.64 client loads the triggers, but nothing in it sends the message that looks one up (0x1c5b, handled at `0x108d500`).
 
 ## XML Structure
 
