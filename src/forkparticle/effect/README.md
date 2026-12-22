@@ -59,7 +59,7 @@ EMITTERNAME starts a record:
 | 0x40 | PRIO | see below; capped (unsigned) at 10 | 1 | Detail level and draw bucket |
 | 0x44 | DIST | atof, squared | 250² | Fade-out distance from the camera |
 | 0x48 | DMIN | atof, squared | 0 | Fade out nearer than this (0 = off) |
-| 0x4c | TIME | atof | 0 | With TRAIL: particle age at which a particle detaches. **Not a start delay** |
+| 0x4c | TIME | atof | 0 | With TRAIL: how long a particle must live to detach. **Not a start delay** |
 | 0x50 | CR | atof | 50 | Stored only (see below) |
 | 0x54 | FACING | atol | 0 | Only the sign is used (see below) |
 | 0x58 | flags | atoi > 0 per tag | ROT | bit0 ROT, bit1 TRAIL, bit2 DS, bit3 SE, bit4 MT, bit5 LOOP, bit6 RSX |
@@ -79,8 +79,11 @@ Emitter instances are built in `sub_010ce480` → `sub_010ce390` →
   level (ParticleSystem+0x1c) **and SE is 0**. SE disables the emitter.
 - **TRANSFORM.** Copied to the instance (+0x70); its 4th row is the position
   (+0xb0).
-  - ROT applies the rotation (`UpdateEmitterTransform` 0x010a32e0 →
-    `sub_01094910`). With ROT 0 only the position is used.
+  - Its rotation always applies: new particles are placed with the whole
+    matrix (`sub_01097c60`).
+- **ROT.** The emitter also turns with the object the effect is attached to
+  (`UpdateEmitterTransform` 0x010a32e0 → `sub_01094910`). With ROT 0 it only
+  follows that object's position.
 - **MT.** Snaps the emitter to the terrain height
   (`LWOPhysicsGetTerrainHeight`, objects included) and flattens its rotation.
 - **FACING.**
@@ -95,9 +98,10 @@ Emitter instances are built in `sub_010ce480` → `sub_010ce390` →
 - **PRIO.**
   - Also the draw bucket index: 5 buckets, with overflow going to higher ones.
   - Values above 4 index past the buckets, although the parser allows 10.
-- **TRAIL + TIME** (`sub_01098560`). Once a particle's age reaches TIME, its
-  position is moved once into world space by the emitter matrix. From then on
-  it no longer follows the emitter.
+- **TRAIL + TIME** (`sub_01098560`). A particle whose lifetime (not its
+  age) is at least TIME is moved into world space on its first update, by the
+  matrix of the object the effect is attached to. From then on it no longer
+  follows that object. Shorter-lived ones keep following it.
 - **LOOP** (`sub_010a1a30`). The emitter restarts when its timeline ends;
   otherwise it dies.
 - **RSX** (`sub_01097c60`). Each particle has a 50% chance to be mirrored in X

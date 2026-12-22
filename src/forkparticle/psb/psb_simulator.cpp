@@ -5,257 +5,411 @@
 
 namespace lu::assets {
 
-// Client spawn function: FUN_01097c60 (legouniverse.exe)
-// All randomized values use lerp(min, max, random01), NOT min + random * variance.
-PsbParticle psb_spawn_particle(const PsbFile& psb, const float m[16],
-                                std::mt19937& rng) {
+namespace {
+
+struct V3 { float x = 0, y = 0, z = 0; };
+
+float rand01(std::mt19937& rng) {
+    return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng);
+}
+float lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+V3 normalized(V3 v) {
+    const float len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    if (len <= 0.0f) return {};
+    return {v.x / len, v.y / len, v.z / len};
+}
+V3 rotate(const float m[16], V3 v) {
+    return {m[0] * v.x + m[4] * v.y + m[8] * v.z, m[1] * v.x + m[5] * v.y + m[9] * v.z,
+            m[2] * v.x + m[6] * v.y + m[10] * v.z};
+}
+V3 transform_point(const float m[16], V3 v) {
+    const V3 r = rotate(m, v);
+    return {r.x + m[12], r.y + m[13], r.z + m[14]};
+}
+
+// frkVec3 * the matrix sub_007c6c10 builds from three angles. sub_010a1c80 has the same
+// matrix written out.
+V3 rotate_euler(V3 v, float ax, float ay, float az) {
+    const float cx = std::cos(ax), sx = std::sin(ax);
+    const float cy = std::cos(ay), sy = std::sin(ay);
+    const float cz = std::cos(az), sz = std::sin(az);
+    return {v.x * (cy * cz) + v.y * (cx * sz + sx * sy * cz) + v.z * (sx * sz - cx * sy * cz),
+            v.x * (-cy * sz) + v.y * (cx * cz - sx * sy * sz) + v.z * (sx * cz + cx * sy * sz),
+            v.x * sy + v.y * (-sx * cy) + v.z * (cx * cy)};
+}
+
+// v * the axis-angle matrix of sub_007c6a80: a turn by -angle.
+V3 rotate_axis(V3 v, V3 axis, float angle) {
+    const V3 k = normalized(axis);
+    const float c = std::cos(angle), s = -std::sin(angle);
+    const float d = (k.x * v.x + k.y * v.y + k.z * v.z) * (1.0f - c);
+    return {v.x * c + (k.y * v.z - k.z * v.y) * s + k.x * d,
+            v.y * c + (k.z * v.x - k.x * v.z) * s + k.y * d,
+            v.z * c + (k.x * v.y - k.y * v.x) * s + k.z * d};
+}
+
+// A random place around the path, in the XZ plane, between the two distances.
+V3 path_offset(const PsbEmitterInfo& info, std::mt19937& rng) {
+    const float angle = rand01(rng) * 6.282f;
+    float dist = lerp(info.path_dist_min, info.path_dist_var, rand01(rng));
+    if (static_cast<int>(dist * 100.0f) % 2 == 0) dist = -dist;
+    return {std::sin(angle) * dist, 0.0f, std::cos(angle) * dist};
+}
+
+V3 at(const std::vector<std::array<float, 3>>& v, size_t i) {
+    // LU reads segment i + 1, one past the end for the last point.
+    if (i >= v.size()) return {};
+    return {v[i][0], v[i][1], v[i][2]};
+}
+
+// sub_01097af0: a place in the emission volume, and a direction.
+void emission_place(const PsbFile& psb, const PsbEmitterInfo& info, std::mt19937& rng,
+                    V3& pos, V3& dir) {
+    auto r = [&] { return rand01(rng); };
+    const float w = info.plane_w, h = info.plane_h, d = info.plane_d;
+    const float two_pi = 2.0f * PSB_PI;
+
+    // Around +Y, with cone_radius the spread at a distance of 10.
+    auto cone = [&] {
+        const float a = r() * two_pi, q = r() * info.cone_radius;
+        dir = normalized({q * std::cos(a), 10.0f, q * std::sin(a)});
+    };
+    auto ellipsoid = [&](float ew, float eh, float ed, float theta, float phi) {
+        pos = {ew * std::sin(theta) * std::cos(phi), ed * std::cos(theta),
+               eh * std::sin(theta) * std::sin(phi)};
+        dir = normalized(pos);
+    };
+
+    const int volume = psb_emission_volume(psb);
+    switch (volume) {
+        case 0:    // box
+        case 4:
+            pos.x = (r() - 0.5f) * w;
+            pos.z = (r() - 0.5f) * h;
+            pos.y = (r() - 0.5f) * d;
+            cone();
+            break;
+        case 1:    // ellipsoid surface
+        case 5: {  // filled
+            const bool fill = volume == 5;
+            const float ew = fill ? r() * w : w, eh = fill ? r() * h : h, ed = fill ? r() * d : d;
+            const float phi = r() * PSB_PI, theta = r() * two_pi;
+            ellipsoid(ew, eh, ed, theta, phi);
+            break;
+        }
+        case 2:    // cone surface, narrowing upwards
+        case 6: {  // filled
+            const bool fill = volume == 6;
+            const float cw = fill ? r() * w : w, cd = fill ? r() * d : d, ch = fill ? r() * h : h;
+            const float up = r(), a = r() * two_pi;
+            pos = {cw * (1.0f - up) * std::cos(a), up * ch, cd * (1.0f - up) * std::sin(a)};
+            cone();
+            break;
+        }
+        case 3:    // cylinder surface
+        case 7: {  // filled
+            const bool fill = volume == 7;
+            const float cw = fill ? r() * w : w, cd = fill ? r() * d : d, ch = fill ? r() * h : h;
+            const float up = r(), a = r() * two_pi;
+            pos = {cw * std::cos(a), up * ch, cd * std::sin(a)};
+            dir = normalized(pos);
+            break;
+        }
+        case 8:    // point
+            cone();
+            break;
+        case 10:   // arc surface
+        case 11: { // filled
+            const bool fill = volume == 11;
+            const float rx = fill ? r() * w : w, rz = fill ? r() * w : w, ry = fill ? r() * w : w;
+            const float phi = r() * h * PSB_DEG_TO_RAD, theta = r() * d * PSB_DEG_TO_RAD;
+            ellipsoid(rx, rz, ry, theta, phi);
+            break;
+        }
+        case 12: { // along the path curve
+            if (!(psb.path_flags & 3) || !psb.path_curve || psb.path_curve->points.empty()) break;
+            const auto& path = *psb.path_curve;
+            const size_t i = rng() % path.points.size();
+            const float t = r();
+            const V3 point = at(path.points, i), seg = at(path.segments, i + 1);
+            V3 off;
+            if (psb.path_flags & 1)
+                off = rotate_euler(path_offset(info, rng), seg.y, seg.z, seg.x);
+            pos = {off.x + point.x + seg.x * t, off.y + point.y + seg.y * t,
+                   off.z + point.z + seg.z * t};
+            dir = {0.0f, info.vel_min * 0.1f + (info.vel_var - info.vel_min) * r(), 0.0f};
+            break;
+        }
+        default:   // LU's switch does nothing
+            break;
+    }
+}
+
+// sub_010a1c80: put a particle on the path curve, at the distance it has travelled.
+void follow_path(PsbParticle& p, const PsbFile& psb, const PsbEmitterInfo& info,
+                 const float m[16], float dt) {
+    if (!(psb.path_flags & 3) || !psb.path_curve || psb.path_curve->points.empty()) return;
+    const auto& path = *psb.path_curve;
+    const float speed = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
+    const V3 old{p.x, p.y, p.z};
+
+    float along = path.length == 0.0f ? 0.0f : p.age * speed / path.length;
+    if (along > 1.0f) along -= std::floor(along);
+    along *= static_cast<float>(path.points.size());
+    size_t i = static_cast<size_t>(std::max(along, 0.0f));
+    const float t = along - static_cast<float>(i);
+    if (i >= path.points.size()) i = 0;
+    const V3 point = at(path.points, i), seg = at(path.segments, i + 1);
+    V3 pos{point.x + seg.x * t, point.y + seg.y * t, point.z + seg.z * t};
+
+    V3 off{p.pathOffset[0], p.pathOffset[1], p.pathOffset[2]};
+    if (info.flags & 0x400) {  // turn around the path
+        p.pathSpin += speed * dt;
+        const float s = std::sin(p.pathSpin), c = std::cos(p.pathSpin);
+        if (info.flags & 0x800) off = rotate_axis(off, seg, p.pathSpin);
+        else if (info.flags & 0x1000) off = {0.0f, s * off.y, c * off.z};
+        else if (info.flags & 0x2000) off = {s * off.x, 0.0f, c * off.z};
+        else if (info.flags & 0x4000) off = {s * off.x, c * off.y, 0.0f};
+        else off = {};
+    } else {
+        off = rotate_euler(off, seg.x, seg.y, seg.z);
+    }
+    pos = transform_point(m, {pos.x + off.x, pos.y + off.y, pos.z + off.z});
+    p.x = pos.x; p.y = pos.y; p.z = pos.z;
+
+    // The velocity turns to where it went, at the same speed.
+    const V3 dir = normalized({pos.x - old.x, pos.y - old.y, pos.z - old.z});
+    p.vx = dir.x * speed; p.vy = dir.y * speed; p.vz = dir.z * speed;
+}
+
+} // namespace
+
+int psb_emission_volume(const PsbEmitterInfo& file) {
+    return (file.flags & 0x8000) ? 12 : static_cast<int>(file.volume_type & 0xff);
+}
+
+PsbEmitterInfo psb_track_info(const PsbAnimTrack& track, float frame) {
+    if (track.keys.empty()) return {};
+    size_t i = 0;
+    while (i + 2 < track.keys.size() &&
+           static_cast<uint32_t>(std::max(frame, 0.0f)) >= track.keys[i + 1].frame)
+        ++i;
+    PsbEmitterInfo out = track.keys[i].info;
+    if ((track.flags & 0xffff00) == 0 || i + 1 >= track.keys.size()) return out;
+
+    const PsbEmitterInfo& a = track.keys[i].info;
+    const PsbEmitterInfo& b = track.keys[i + 1].info;
+    const float span = static_cast<float>(track.keys[i + 1].frame) - static_cast<float>(track.keys[i].frame);
+    const float t = span > 0.0f ? (frame - static_cast<float>(track.keys[i].frame)) / span : 0.0f;
+    auto mix = [&](uint32_t bit, auto... fields) {
+        if (track.flags & bit) ((out.*fields = lerp(a.*fields, b.*fields, t)), ...);
+    };
+    using I = PsbEmitterInfo;
+    mix(0x100, &I::cone_radius);
+    mix(0x200, &I::gravity);
+    mix(0x400, &I::plane_w, &I::plane_h, &I::plane_d);
+    mix(0x800, &I::emit_rate);
+    mix(0x1000, &I::life_min, &I::life_var);
+    mix(0x2000, &I::rot_min, &I::rot_var);
+    mix(0x4000, &I::drag);
+    mix(0x8000, &I::max_particles);
+    for (size_t k = 0; k < 3; ++k) {
+        if (track.flags & 0x10000) out.rotation[k] = lerp(a.rotation[k], b.rotation[k], t);
+        if (track.flags & 0x20000) out.scale[k] = lerp(a.scale[k], b.scale[k], t);
+    }
+    if (track.flags & 0x40000)
+        out.tint = {lerp(a.tint.r, b.tint.r, t), lerp(a.tint.g, b.tint.g, t),
+                    lerp(a.tint.b, b.tint.b, t), lerp(a.tint.a, b.tint.a, t)};
+    return out;
+}
+
+PsbParticle psb_spawn_particle(const PsbFile& psb, const PsbEmitterInfo& info,
+                               const float m[16], std::mt19937& rng) {
     PsbParticle p{};
+    V3 pos, dir;
+    emission_place(psb, info, rng, pos, dir);
 
-    std::uniform_real_distribution<float> dist01(0.0f, 1.0f);
+    const float speed = lerp(info.vel_min, info.vel_var, rand01(rng));
+    const V3 vel = rotate(m, {dir.x * speed, dir.y * speed, dir.z * speed});
+    p.vx = vel.x; p.vy = vel.y; p.vz = vel.z;
 
-    // Lifetime: lerp(life_min, life_var, random) — FUN_01097c60
-    // life_min = PLIFEMIN (minimum), life_var = PLIFEVAR (maximum)
-    // Client: maxLife = (life_var - life_min) * random + life_min
-    float r = dist01(rng);
-    p.maxLife = psb.life_min + (psb.life_var - psb.life_min) * r;
-    if (p.maxLife <= 0.0f) p.maxLife = -p.maxLife; // Client: flip sign if <= 0
-    if (p.maxLife < 0.001f) p.maxLife = 0.001f;
-    p.age = 0.0f; // Client: age starts at 0, increases to maxLife
-
-    // Per-particle size randomization — FUN_01097c60
-    // Each size phase: lerp(variation, base, random)
-    // iscale_var/tscale_var/fscale_var are the MINIMUM bounds
-    // initial_scale/trans_scale/final_scale are the MAXIMUM bounds
-    p.sizeStart = psb.iscale_var + (psb.initial_scale - psb.iscale_var) * dist01(rng);
-    p.sizeMid   = psb.tscale_var + (psb.trans_scale   - psb.tscale_var) * dist01(rng);
-    p.sizeEnd   = psb.fscale_var + (psb.final_scale   - psb.fscale_var) * dist01(rng);
-
-    // Emission position — generate within volume then transform
-    // Volume-based position (simplified: point emitter + offset)
-    float lx = 0, ly = 0, lz = 0;
-
-    // Emission volume: FUN_01097af0
-    uint32_t volType = psb.volume_type & 0xFF;
-    switch (volType) {
-        case 0: // Point — emit from origin
-            break;
-        case 1: { // Box — random within plane_w × plane_h × plane_d
-            lx = (dist01(rng) - 0.5f) * psb.plane_w;
-            ly = (dist01(rng) - 0.5f) * psb.plane_h;
-            lz = (dist01(rng) - 0.5f) * psb.plane_d;
-            break;
-        }
-        case 3: { // Sphere — random inside sphere of radius cone_radius
-            float u = dist01(rng);
-            float theta = dist01(rng) * 2.0f * PSB_PI;
-            float phi = std::acos(1.0f - 2.0f * dist01(rng));
-            float radius = psb.cone_radius * std::cbrt(u);
-            lx = radius * std::sin(phi) * std::cos(theta);
-            ly = radius * std::cos(phi);
-            lz = radius * std::sin(phi) * std::sin(theta);
-            break;
-        }
-        case 4: { // Cone surface — random on cone
-            float angle = dist01(rng) * 2.0f * PSB_PI;
-            float h = dist01(rng);
-            float rad = psb.cone_radius * h;
-            lx = rad * std::cos(angle);
-            lz = rad * std::sin(angle);
-            ly = h * psb.plane_h;
-            break;
-        }
-        case 5: { // Cylinder — random inside cylinder
-            float angle = dist01(rng) * 2.0f * PSB_PI;
-            float rad = psb.cone_radius * std::sqrt(dist01(rng));
-            lx = rad * std::cos(angle);
-            lz = rad * std::sin(angle);
-            ly = (dist01(rng) - 0.5f) * psb.plane_h;
-            break;
-        }
-        default: // Arc and others — fall through to point
-            break;
-    }
-
-    // Add emitter offset (*OFFSET at PSB+0x140-0x148)
-    lx += psb.emitter_offset_x;
-    ly += psb.emitter_offset_y;
-    lz += psb.emitter_offset_z;
-
-    // Transform position to world space
-    p.x = m[0]*lx + m[4]*ly + m[8]*lz  + m[12];
-    p.y = m[1]*lx + m[5]*ly + m[9]*lz  + m[13];
-    p.z = m[2]*lx + m[6]*ly + m[10]*lz + m[14];
-
-    // Velocity: lerp(vel_min, vel_var, random) — FUN_01097c60
-    // vel_min = PVELMIN, vel_var = PVELVAR
-    float speed = psb.vel_min + (psb.vel_var - psb.vel_min) * dist01(rng);
-
-    // Direction from emission cone (*ECONERAD)
-    float coneRad = psb.cone_radius * PSB_DEG_TO_RAD;
-    float theta = dist01(rng) * coneRad;
-    float phi = dist01(rng) * 2.0f * PSB_PI;
-    float sinT = std::sin(theta);
-
-    float lvx = sinT * std::cos(phi) * speed;
-    float lvy = std::cos(theta) * speed;
-    float lvz = sinT * std::sin(phi) * speed;
-
-    // Transform velocity by emitter rotation (3x3 part of matrix)
-    p.vx = m[0]*lvx + m[4]*lvy + m[8]*lvz;
-    p.vy = m[1]*lvx + m[5]*lvy + m[9]*lvz;
-    p.vz = m[2]*lvx + m[6]*lvy + m[10]*lvz;
-
-    // Spin: lerp(rot_min, rot_var, random) — FUN_01097c60
-    float spin = psb.rot_min + (psb.rot_var - psb.rot_min) * dist01(rng);
-
-    // Spin direction from flags — FUN_01097c60
-    // flags & 0x400000: always negative spin
-    // flags & 0x200000: always positive spin (no negate)
-    // otherwise: 50% random negate
-    if ((psb.flags & 0x400000) != 0) {
-        spin = -spin;
-    } else if ((psb.flags & 0x200000) == 0) {
-        // 50% chance negate (client: random % 1000 >= 500)
-        if (dist01(rng) >= 0.5f) spin = -spin;
-    }
-
-    // Decode particle rendering mode from flags — FUN_010cdbf0
-    auto mode = decode_particle_mode(psb.flags);
-
-    // For velocity-aligned modes (2, 5): negate spin — FUN_01097c60
+    // Every "variation" is the other end of the range, not an amount to add.
+    float spin = lerp(info.rot_min, info.rot_var, rand01(rng));
+    if (info.flags & 0x400000) spin = -spin;                              // always negative
+    else if (!(info.flags & 0x200000) && rand01(rng) >= 0.5f) spin = -spin;  // either way
+    const auto mode = decode_particle_mode(psb.flags);
     if (mode == ParticleMode::VelocityStreak || mode == ParticleMode::VelocityStreakNoDrag)
         spin = -spin;
+    p.spinRate = p.rotation = spin;
 
-    p.spinRate = spin * PSB_DEG_TO_RAD;
-    // Client: initial rotation = spinRate (FUN_01097c60: particle[0x14] = particle[0x15])
-    p.rotation = p.spinRate;
+    p.maxLife = lerp(info.life_min, info.life_var, rand01(rng));
+    if (p.maxLife <= 0.0f) p.maxLife = -p.maxLife;
 
-    // Texture start index: if flags & 1, random start frame
-    if ((psb.flags & 1) != 0 && psb.num_assets > 0) {
-        p.texStartIdx = static_cast<int>(dist01(rng) * psb.num_assets);
-        if (p.texStartIdx >= static_cast<int>(psb.num_assets))
-            p.texStartIdx = static_cast<int>(psb.num_assets) - 1;
+    p.sizeStart = lerp(info.iscale_var, info.initial_scale, rand01(rng));
+    p.sizeMid = lerp(info.tscale_var, info.trans_scale, rand01(rng));
+    p.sizeEnd = lerp(info.fscale_var, info.final_scale, rand01(rng));
+
+    const V3 world = transform_point(m, pos);
+    p.x = world.x; p.y = world.y; p.z = world.z;
+
+    // A random texture (0x1), or a flipbook (0x2) with a random first frame (0x4).
+    if ((info.flags & 1) || (info.flags & 6) == 6)
+        p.texStartIdx = static_cast<int>(rand01(rng) * static_cast<float>(info.num_assets));
+
+    if (info.flags & 0x100) {
+        const V3 off = path_offset(info, rng);
+        p.pathOffset[0] = off.x; p.pathOffset[1] = off.y; p.pathOffset[2] = off.z;
     }
-    p.texIndex = p.texStartIdx;
-
     return p;
 }
 
-// Client update: FUN_01093fc0 + FUN_0109bb30 (legouniverse.exe)
-int psb_tick_particles(std::vector<PsbParticle>& particles,
-                       const PsbFile& psb, float dt) {
-    // flags & 0x100: skip drag/force physics — FUN_0109bb30
-    bool skipDragForces = (psb.flags & 0x100) != 0;
-
-    for (auto& p : particles) {
-        // Advance age (client: age goes UP from 0 to maxLife)
-        p.age += dt;
-
-        if (!skipDragForces) {
-            // Drag: vel += vel * drag * dt — FUN_01093fc0
-            if (psb.drag != 0.0f) {
-                p.vx += p.vx * psb.drag * dt;
-                p.vy += p.vy * psb.drag * dt;
-                p.vz += p.vz * psb.drag * dt;
-            }
-
-            // Gravity: vel.y += gravity * dt — FUN_01093fc0
-            p.vy += psb.gravity * dt;
+void psb_physics_step(PsbParticle& p, const PsbEmitterInfo& info, const float emitter[3],
+                      float dt, std::mt19937& rng) {
+    float ax = p.vx * info.drag, ay = p.vy * info.drag, az = p.vz * info.drag;
+    for (const PsbForce& f : info.forces) {
+        if (f.strength == 0.0f) continue;
+        const float dx = f.position[0] - (p.x - emitter[0]);
+        const float dy = f.position[1] - (p.y - emitter[1]);
+        const float dz = f.position[2] - (p.z - emitter[2]);
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > f.radius * f.radius || d2 == 0.0f) continue;
+        if (f.type == 0.0f || f.type == 1.0f) {  // repel, attract
+            const float k = (f.type == 0.0f ? -f.strength : f.strength) / d2;
+            ax += dx * k; ay += dy * k; az += dz * k;
+        } else if (f.type == 2.0f) {             // turbulence
+            ax += (rand01(rng) * 2.0f - 1.0f) * f.strength;
+            ay += (rand01(rng) * 2.0f - 1.0f) * f.strength;
+            az += (rand01(rng) * 2.0f - 1.0f) * f.strength;
         }
+    }
+    p.vx += ax * dt; p.vy += ay * dt; p.vz += az * dt;
+    const float mx = p.vx * dt, my = p.vy * dt, mz = p.vz * dt;
+    p.vy += info.gravity * dt;  // after the move is worked out: it shows in the next step
+    p.x += mx; p.y += my; p.z += mz;
+}
 
-        // Position: pos += vel * dt — FUN_01093fc0
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.z += p.vz * dt;
+void PsbClock::advance(float seconds) {
+    pending += std::min(seconds, 5.0f);
+    steps = 0;
+    step = kStep;
+    if (pending > kStep) {
+        steps = static_cast<int>(pending / kStep);
+        pending -= static_cast<float>(steps) * kStep;
+    }
+    if (steps == 1) {
+        steps = 2;
+        step = kStep * 0.5f;
+    }
+}
 
-        // Rotation: rotation += spinRate * dt — FUN_0109bb30
-        p.rotation += p.spinRate * dt;
+void PsbEmitter::restart() {
+    particles.clear();
+    dead = false;
+    carry = 0.0f;
+    trackFrame = 0.0f;
+    trackInfo.reset();
+}
+
+void PsbEmitter::update(const PsbFile& psb, const float m[16], const PsbClock& clock,
+                        std::mt19937& rng) {
+    if (dead) return;
+
+    if (psb.anim_track.empty() || psb.anim_track[0].keys.empty()) {
+        trackInfo.reset();
+    } else {
+        // The track runs in plain time, without time_delta_mult.
+        const PsbAnimTrack& track = psb.anim_track[0];
+        trackFrame += static_cast<float>(clock.steps) * clock.step * track.fps;
+        if (trackFrame >= static_cast<float>(track.keys.back().frame)) {
+            restart();
+            dead = !loop;
+            if (dead) return;
+        }
+        trackInfo = psb_track_info(track, trackFrame);
+    }
+    if (clock.steps == 0) return;
+
+    const PsbEmitterInfo& now = info(psb);
+    const float dt = clock.step * now.time_delta_mult;
+    const bool follows_path = (now.flags & 0x100) != 0;
+
+    for (int s = 1; s <= clock.steps; ++s) {
+        const float wanted = now.emit_rate * emissionScale * dt;
+        int count = static_cast<int>(wanted);
+        carry += wanted - static_cast<float>(count);
+        if (carry >= 1.0f) { carry -= 1.0f; ++count; }
+        count = std::min(count, static_cast<int>(now.max_particles) - static_cast<int>(particles.size()));
+        for (int i = 0; i < count; ++i) particles.push_back(psb_spawn_particle(psb, now, m, rng));
+
+        if (s == clock.steps) break;  // the last step is the update below
+        for (PsbParticle& p : particles) {
+            p.age += dt;
+            if (follows_path) follow_path(p, psb, now, m, dt);
+            else p.rotation += p.spinRate * dt;
+        }
     }
 
-    // Remove dead particles (age >= maxLife) — FUN_0109bb30
-    particles.erase(
-        std::remove_if(particles.begin(), particles.end(),
-                        [](const PsbParticle& p) { return p.age >= p.maxLife; }),
-        particles.end());
-    return static_cast<int>(particles.size());
+    std::erase_if(particles, [&](const PsbParticle& p) { return p.age + dt >= p.maxLife; });
+    const float centre[3] = {m[12], m[13], m[14]};
+    for (PsbParticle& p : particles) {
+        p.rotation += p.spinRate * dt;
+        p.shownAge = p.age;
+        p.age += dt;
+        if ((now.flags & 0x100000) && p.age + dt >= p.maxLife) p.age = 0.0f;  // immortal
+        if (!follows_path)
+            for (int s = 0; s < clock.steps; ++s) psb_physics_step(p, now, centre, dt, rng);
+    }
 }
 
 // Client color interpolation: FUN_0109bb30 (legouniverse.exe)
-// Uses precomputed inverse denominators for each phase.
-PsbColor psb_lerp_color(const PsbFile& psb, float t) {
+PsbColor psb_lerp_color(const PsbEmitterInfo& psb, float t) {
     float cr1 = psb.color_ratio_1;
     float cr2 = psb.color_ratio_2;
     if (cr1 <= 0.0f) cr1 = 0.001f;
     if (cr2 <= cr1) cr2 = cr1 + 0.001f;
 
-    PsbColor c;
-    if (t < cr1) {
-        // Phase 1: initial → transitional 1
-        float s = t / cr1;
-        c.r = psb.initial_color.r + (psb.trans_color_1.r - psb.initial_color.r) * s;
-        c.g = psb.initial_color.g + (psb.trans_color_1.g - psb.initial_color.g) * s;
-        c.b = psb.initial_color.b + (psb.trans_color_1.b - psb.initial_color.b) * s;
-        c.a = psb.initial_color.a + (psb.trans_color_1.a - psb.initial_color.a) * s;
-    } else if (t < cr2) {
-        // Phase 2: transitional 1 → transitional 2
-        float s = (t - cr1) / (cr2 - cr1);
-        c.r = psb.trans_color_1.r + (psb.trans_color_2.r - psb.trans_color_1.r) * s;
-        c.g = psb.trans_color_1.g + (psb.trans_color_2.g - psb.trans_color_1.g) * s;
-        c.b = psb.trans_color_1.b + (psb.trans_color_2.b - psb.trans_color_1.b) * s;
-        c.a = psb.trans_color_1.a + (psb.trans_color_2.a - psb.trans_color_1.a) * s;
-    } else {
-        // Phase 3: transitional 2 → final
-        float denom = 1.0f - cr2;
-        if (denom < 0.001f) denom = 0.001f;
-        float s = std::min((t - cr2) / denom, 1.0f);
-        c.r = psb.trans_color_2.r + (psb.final_color.r - psb.trans_color_2.r) * s;
-        c.g = psb.trans_color_2.g + (psb.final_color.g - psb.trans_color_2.g) * s;
-        c.b = psb.trans_color_2.b + (psb.final_color.b - psb.trans_color_2.b) * s;
-        c.a = psb.trans_color_2.a + (psb.final_color.a - psb.trans_color_2.a) * s;
-    }
-
-    // Modulate by tint — FUN_0109bb30 uses emitter tint (PSB+0xA8)
-    c.r *= psb.tint.r; c.g *= psb.tint.g;
-    c.b *= psb.tint.b; c.a *= psb.tint.a;
-    return c;
+    auto mix = [&](const PsbColor& a, const PsbColor& b, float s) {
+        return PsbColor{lerp(a.r, b.r, s) * psb.tint.r, lerp(a.g, b.g, s) * psb.tint.g,
+                        lerp(a.b, b.b, s) * psb.tint.b, lerp(a.a, b.a, s) * psb.tint.a};
+    };
+    if (t < cr1) return mix(psb.initial_color, psb.trans_color_1, t / cr1);
+    if (t < cr2) return mix(psb.trans_color_1, psb.trans_color_2, (t - cr1) / (cr2 - cr1));
+    return mix(psb.trans_color_2, psb.final_color,
+               std::min((t - cr2) / std::max(1.0f - cr2, 0.001f), 1.0f));
 }
 
 // Client size interpolation: FUN_0109bb30
-// Uses per-particle randomized sizes and scale_ratio threshold.
-float psb_lerp_size(const PsbParticle& p, const PsbFile& psb, float t) {
-    float ratio = psb.scale_ratio;
-    if (ratio <= 0.0f) ratio = 0.5f;
+float psb_lerp_size(const PsbParticle& p, const PsbEmitterInfo& psb, float t) {
+    const float ratio = psb.scale_ratio;
+    const float size = t < ratio
+        ? lerp(p.sizeStart, p.sizeMid, t / ratio)
+        : lerp(p.sizeMid, p.sizeEnd, ratio < 1.0f ? (t - ratio) / (1.0f - ratio) : 0.0f);
+    return size * PSB_SIZE_SCALE;
+}
 
-    float sz;
-    if (t < ratio) {
-        // Phase 1: sizeStart → sizeMid
-        float s = t / ratio;
-        sz = p.sizeStart + (p.sizeMid - p.sizeStart) * s;
-    } else {
-        // Phase 2: sizeMid → sizeEnd
-        float denom = 1.0f - ratio;
-        if (denom < 0.001f) denom = 0.001f;
-        float s = (t - ratio) / denom;
-        sz = p.sizeMid + (p.sizeEnd - p.sizeMid) * s;
+float psb_emitter_rotation(const PsbEmitterInfo& info) {
+    const float angle = info.rotation[0] * PSB_DEG_TO_RAD;
+    switch (decode_particle_mode(info.flags)) {
+        case ParticleMode::Billboard:
+        case ParticleMode::BillboardNeg:
+        case ParticleMode::BillboardNeg2:
+        case ParticleMode::Model3:
+            return -angle;
+        default:
+            return angle;
     }
-
-    return std::max(sz * PSB_SIZE_SCALE, 0.001f);
 }
 
 // Client texture animation: FUN_0109bb30
-// texIndex = (startIdx + (int)(anim_speed * age)) % num_assets
-int psb_texture_index(const PsbFile& psb, const PsbParticle& p) {
-    int numTex = static_cast<int>(psb.texture_uv_rects.size());
-    if (numTex <= 1) return 0;
-
-    if ((psb.flags & 2) != 0 && psb.anim_speed > 0) {
-        // Animated texture (flags & 2): cycle through frames
-        int frame = static_cast<int>(psb.anim_speed * p.age);
-        return (p.texStartIdx + frame) % numTex;
+int psb_texture_index(const PsbEmitterInfo& info, const PsbParticle& p, int frames) {
+    if (frames <= 1) return 0;
+    int frame = p.texStartIdx;
+    if ((info.flags & 3) == 2) {  // a flipbook; 0x1 overrules it
+        frame += static_cast<int>(info.anim_speed * p.shownAge);
+        if (info.flags & 0x40000) return std::clamp(frame, 0, frames - 1);  // plays once
     }
-
-    // Random texture (flags & 1): use start index
-    return p.texStartIdx % numTex;
+    return std::max(frame, 0) % frames;
 }
 
 } // namespace lu::assets

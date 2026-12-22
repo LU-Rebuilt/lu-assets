@@ -1,17 +1,22 @@
 #pragma once
-// psb_simulator.h — ForkParticle PSB simulation engine.
+// psb_simulator.h — what LEGO Universe does with a .psb at run time.
 //
-// Platform-independent particle spawn, tick, and color interpolation logic
-// matching the original LEGO Universe client. Verified against:
-//   - FUN_0109bb30: per-particle update (color, size, texture, age, death)
-//   - FUN_01093fc0: velocity update (drag, point forces, gravity, position)
-//   - FUN_01097c60: particle spawn (lifetime, velocity, spin, size randomization)
-//   - FUN_010d2f90: emitter update (emission rate, accumulator, max_particles cap)
-//   - MediaFX CEmitterStatsDlg (FUN_0046f890): field name verification
+// Read from the 1.10.64 client; README.md in this folder ("Frame order", "Emitter start and
+// end", "Emission volumes", "Path followers") has the full description.
+//   sub_010d3260  every emitter, once a frame: the fixed step
+//   sub_010a2920  the animation track
+//   sub_010d2f90  spawning
+//   sub_01097c60  a new particle; sub_01097af0 its place and direction
+//   sub_0109bb30  the per-particle update; sub_01093fc0 its physics
+//   sub_010a1c80  particles that follow the path curve
+//
+// Not covered: child emitters (reference assets), RSX mirroring and distance fading.
 
 #include "forkparticle/psb/psb_types.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -72,35 +77,81 @@ struct PsbParticle {
     float vx = 0, vy = 0, vz = 0;    // velocity
     float age = 0;                    // elapsed time since birth (increases)
     float maxLife = 0;                // lifetime at death
-    float rotation = 0;               // current rotation angle (radians)
-    float spinRate = 0;               // angular velocity (radians/s)
+    float shownAge = 0;               // the age its size, colour and frame are drawn for: LU
+                                      // works those out before it advances the age
+    float rotation = 0;               // current rotation angle (radians). Starts at spinRate
+    float spinRate = 0;               // radians/s: *PROTMIN / *PROTVAR are used as they are
     // Per-particle randomized sizes (client: FUN_01097c60)
     float sizeStart = 0;              // lerp(iscale_var, initial_scale, random)
     float sizeMid = 0;                // lerp(tscale_var, trans_scale, random)
     float sizeEnd = 0;                // lerp(fscale_var, final_scale, random)
-    int texStartIdx = 0;              // random start index for texture (flags & 1)
-    int texIndex = 0;                 // current texture frame
+    int texStartIdx = 0;              // first texture frame
+    // Path followers only (flags & 0x100)
+    float pathOffset[3] = {};         // distance from the path
+    float pathSpin = 0;               // angle around it (flags & 0x400)
 };
 
-// Spawn a single particle from a PSB emitter definition.
-// transform: 4x4 column-major matrix for emitter world position.
-PsbParticle psb_spawn_particle(const PsbFile& psb, const float transform[16],
-                                std::mt19937& rng);
+// The shared fixed step (sub_010d3260). advance() takes a frame's time in seconds.
+struct PsbClock {
+    static constexpr float kStep = 1.0f / 60.0f;  // 0x0188c88c
+    float pending = 0.0f;
+    int steps = 0;         // steps to run this frame; 0 = nothing moves
+    float step = kStep;    // their length: one whole step is run as two halves
 
-// Tick all particles: apply velocity, gravity, drag, rotation, and
-// remove dead particles. Returns number of particles remaining.
-int psb_tick_particles(std::vector<PsbParticle>& particles,
-                       const PsbFile& psb, float dt);
+    void advance(float seconds);
+};
 
-// Compute particle color at normalized age t (0 = birth, 1 = death).
-// 3-phase lerp matching FUN_0109bb30.
-PsbColor psb_lerp_color(const PsbFile& psb, float t);
+// One running emitter.
+struct PsbEmitter {
+    std::vector<PsbParticle> particles;
+    bool loop = false;            // the effect file's LOOP
+    bool dead = false;            // the track ended without LOOP: LU removes the emitter
+    float emissionScale = 1.0f;   // multiplies the emission rate. Not in LU: for previews
 
-// Compute particle size at normalized age t using per-particle randomized sizes.
-// 2-phase interpolation at scale_ratio threshold.
-float psb_lerp_size(const PsbParticle& p, const PsbFile& psb, float t);
+    // The emitter's values now: the file's, or the animation track's.
+    const PsbEmitterInfo& info(const PsbFile& psb) const {
+        return trackInfo ? *trackInfo : static_cast<const PsbEmitterInfo&>(psb);
+    }
 
-// Compute texture frame index at given age (seconds since spawn).
-int psb_texture_index(const PsbFile& psb, const PsbParticle& p);
+    // Start again with no particles (sub_0109c760).
+    void restart();
+
+    // One frame. transform: 4x4 column-major emitter matrix.
+    void update(const PsbFile& psb, const float transform[16], const PsbClock& clock,
+                std::mt19937& rng);
+
+    float carry = 0.0f;           // fraction of a particle not spawned yet
+    float trackFrame = 0.0f;
+    std::optional<PsbEmitterInfo> trackInfo;
+};
+
+// The emission volume a file uses: the low byte of 0xe8, or 12 (path) with flags & 0x8000.
+int psb_emission_volume(const PsbEmitterInfo& file);
+
+// The track's values at a frame number (sub_010a2920): the key's, or a blend of two keys
+// for the fields the track's flags name.
+PsbEmitterInfo psb_track_info(const PsbAnimTrack& track, float frame);
+
+// Spawn a single particle (sub_01097c60). info: the emitter's values now. psb: the file,
+// for its volume and path.
+PsbParticle psb_spawn_particle(const PsbFile& psb, const PsbEmitterInfo& info,
+                               const float transform[16], std::mt19937& rng);
+
+// One physics step for one particle (sub_01093fc0). emitter: the emitter's position.
+void psb_physics_step(PsbParticle& p, const PsbEmitterInfo& info, const float emitter[3],
+                      float dt, std::mt19937& rng);
+
+// Particle color at normalized age t (0 = birth, 1 = death). 3-phase lerp (FUN_0109bb30).
+PsbColor psb_lerp_color(const PsbEmitterInfo& info, float t);
+
+// Particle size at normalized age t, times 0.5. A sprite reaches this times info.scale[0]
+// to each side, and times info.scale[1] up and down (sub_01098560, sub_01092450).
+float psb_lerp_size(const PsbParticle& p, const PsbEmitterInfo& info, float t);
+
+// Emitter rotation to add to each particle's, in radians (*ROTATION, sub_01092450).
+float psb_emitter_rotation(const PsbEmitterInfo& info);
+
+// Texture frame, out of `frames`, at the particle's shownAge.
+int psb_texture_index(const PsbEmitterInfo& info, const PsbParticle& p, int frames);
 
 } // namespace lu::assets

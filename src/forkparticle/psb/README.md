@@ -79,15 +79,15 @@ MediaFX's exporter writes 0x00, 0x04 and 0x0c as constants (`FUN_00417570`: `inf
 
 | Offset | Size | Type | Tag | Field | MediaFX UI Label |
 |--------|------|------|-----|-------|-----------------|
-| 0x7C | 4 | f32 | *PROTMIN | rot_min | "Minimum rotation" |
-| 0x80 | 4 | f32 | *PROTVAR | rot_var | "Rotation speed variance" |
+| 0x7C | 4 | f32 | *PROTMIN | rot_min | "Minimum rotation". Spin in radians per second; also the starting angle |
+| 0x80 | 4 | f32 | *PROTVAR | rot_var | "Rotation speed variance". The other end of the range |
 | 0x84 | 4 | f32 | *PDRAG | drag | "Drag coefficient variance" |
 
 ### Scale Vector (0x88-0x97, 16 bytes)
 
 | Offset | Size | Type | Tag | Field | Notes |
 |--------|------|------|-----|-------|-------|
-| 0x88 | 16 | f32x4 | *SCALE | scale[4] | "Minimum scale" in MediaFX. First 2 components multiplied by engine constant (0.5). Component 3 not read by LU; component 4 is the vector's padding. |
+| 0x88 | 16 | f32x4 | *SCALE | scale[4] | "Minimum scale" in MediaFX. The sprite's width and height: the first 2 components, times the engine constant 0.5 and the particle's size, reach from its centre to its edges. Component 3 not read by LU; component 4 is the vector's padding. |
 
 ### Rotation Vector (0x98-0xA7, 16 bytes)
 
@@ -153,7 +153,7 @@ MediaFX's exporter writes 0x00, 0x04 and 0x0c as constants (`FUN_00417570`: `inf
 | 0x134 | u32 | | emission_assets_offset | |
 | 0x138 | i32 | | anim_track_size | The track's size in bytes, used as a flag. 4,834 files have a track |
 | 0x13C | u32 | | anim_track_offset | |
-| 0x140 | f32x3 | *OFFSET | emitter_offset_x/y/z | The emitter group's offset |
+| 0x140 | f32x3 | *OFFSET | emitter_offset_x/y/z | The emitter group's offset. LU's emitter code does not read it (2,112 files set one) |
 | 0x14C | u32 | | group_offset_w | Padding of that vector. 0 in every file |
 | 0x150 | char[32] | | group_name | The emitter group's name |
 | 0x170 | u32 | | path_flags | Non-zero means a path curve is present. 1 in 422 files, 2 in 103, 5 in 1 |
@@ -318,7 +318,7 @@ An effect is `forkp/effects/<path>/<name>.txt` plus its .psb files. The loader (
 | `LOOP:` | integer > 0 | flag bit 5 |
 | `RSX:` | integer > 0 | flag bit 6 |
 
-In a 1.10.64 client, these lines appear: TRANSFORM 11,512 times, TRAIL/ROT 11,340, FACING 11,339, EMITTERNAME 11,279, SE 11,266, DS 11,265, DIST 11,252, TIME 10,936, MT 10,852, PRIO 10,292, LOOP 9,834, DMIN 9,001, CR 2,614. What the short flags (ROT, TRAIL, SE, DS, MT, RSX) do downstream has not been traced. lu-assets reads and writes the .txt as text (`forkparticle/effect/`).
+In a 1.10.64 client, these lines appear: TRANSFORM 11,512 times, TRAIL/ROT 11,340, FACING 11,339, EMITTERNAME 11,279, SE 11,266, DS 11,265, DIST 11,252, TIME 10,936, MT 10,852, PRIO 10,292, LOOP 9,834, DMIN 9,001, CR 2,614. The [effect README](../effect/README.md) covers what each line does. lu-assets reads and writes the .txt as text (`forkparticle/effect/`).
 
 ## Flags Field (PSB+0x68)
 
@@ -345,8 +345,10 @@ The flags field encodes two independent systems:
 |----------|------|-------------|
 | 0x1 | Random texture | Random start texture index at birth |
 | 0x2 | Animated texture | Flipbook animation using anim_speed |
-| 0x4 | Random flip | 50% chance to mirror particle |
-| 0x100 | Skip drag/forces | Particle ignores drag and point forces |
+| 0x4 | Random first frame | With 0x2: the flipbook starts at a random frame |
+| 0x40000 | Play once | With 0x2: the flipbook stops at its last frame |
+| 0x8000 | Emit on the path | Overrules the emission volume, see [Emission volumes](#emission-volumes) |
+| 0x100 | Follow the path | No drag, forces or gravity, see [Path followers](#path-followers) |
 | 0x100000 | Immortal | Particle resets age at maxLife instead of dying |
 | 0x200000 | Always positive spin | Spin rate never negated |
 | 0x400000 | Always negative spin | Spin rate always negated |
@@ -459,3 +461,26 @@ some volumes and H in others.**
 - One file has 255, which the switch also ignores.
 
 The position and direction are then transformed by the emitter's matrix.
+
+### Path followers
+
+With flags & 0x100, `sub_010a1c80` places each particle on the path curve
+instead of moving it by its velocity. 211 files use it. It runs in every step
+but the frame's last.
+
+1. `s = age * speed / length`, wrapped to 0..1, times the point count. With
+   `i` the whole part and `t` the rest, the place is
+   `points[i] + segments[i+1] * t`. For the last point that reads one segment
+   past the end.
+2. An offset is added. At birth it is
+   `(sin a, 0, cos a) * lerp(path_dist_min, path_dist_var, random)`, with a
+   random angle and sign.
+   - Without flags & 0x400, it is turned by a rotation matrix whose x, y and z
+     angles are the segment's x, y and z.
+   - With 0x400, an angle grows by `speed * dt`, and the offset turns by it:
+     0x800 around the segment, 0x1000 in YZ, 0x2000 in XZ, 0x4000 in XY (the
+     first one set wins). With none of them, no offset is added.
+3. The emitter's matrix is applied, and the velocity turns to point the way
+   the particle went, at the same speed.
+
+`psb_simulator` implements all of the above, for tools that preview effects.

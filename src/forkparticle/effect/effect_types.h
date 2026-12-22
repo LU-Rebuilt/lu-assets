@@ -55,8 +55,8 @@ struct EffectEmitter {
     // the .psb's emitter-info flags, < 0 leaves the instance's mode alone.
     int32_t facing = 0;
 
-    // TIME (atof): with TRAIL, the particle age at which a particle detaches
-    // from the emitter into world space. Not a start delay.
+    // TIME (atof): with TRAIL, how long a particle must live to be detached
+    // from the emitter into world space (at birth). Not a start delay.
     float time = 0.0f;
 
     // DIST / DMIN (atof), as written. The client stores them squared.
