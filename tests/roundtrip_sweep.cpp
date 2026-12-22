@@ -131,6 +131,22 @@ size_t first_diff(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) 
 
 using RoundTripFunc = std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)>;
 
+// The 1.7.45 and 1.9.76 dumps' SD0 files were cut out of pack files with the start of what
+// follows: the pack separator ff 00 00 dd 00, then part of the next file. Returns the size
+// of the SD0 stream alone, or the whole size when there is no such tail.
+size_t sd0_stream_size(const std::vector<uint8_t>& data) {
+    static const uint8_t separator[] = {0xff, 0x00, 0x00, 0xdd, 0x00};
+    size_t pos = 5;
+    while (data.size() - pos >= 4) {
+        uint32_t chunk = 0;
+        memcpy(&chunk, data.data() + pos, 4);
+        if (chunk > data.size() - pos - 4) break;
+        pos += 4 + static_cast<size_t>(chunk);
+    }
+    const size_t n = std::min(data.size() - pos, sizeof separator);
+    return n >= 2 && memcmp(data.data() + pos, separator, n) == 0 ? pos : data.size();
+}
+
 void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatStats& stats,
                 std::initializer_list<const char*> magics) {
     auto data = read_file(path);
@@ -141,6 +157,7 @@ void check_file(const fs::path& path, const RoundTripFunc& round_trip, FormatSta
     // format file; SD0 itself is checked separately via the ".sd0" extension handler.
     if (data.size() >= 5 && memcmp(data.data(), "sd0\x01\xff", 5) == 0) {
         try {
+            data.resize(sd0_stream_size(data));
             data = lu::assets::sd0_decompress(data);
         } catch (const std::exception& ex) {
             // The 1.7.45 / 0.179.12 dumps contain patcher-cache artifacts: several sd0
@@ -394,6 +411,7 @@ void check_xml_dom(const fs::path& path, FormatStats& stats) {
     // SD0-compressed copies: check the content, as check_file does.
     if (data.size() >= 5 && memcmp(data.data(), "sd0\x01\xff", 5) == 0) {
         try {
+            data.resize(sd0_stream_size(data));
             data = lu::assets::sd0_decompress(data);
         } catch (const std::exception& ex) {
             stats.skipped++;
@@ -701,6 +719,8 @@ int main(int argc, char* argv[]) {
         {".g4", {&brick_geom_rt, {}}},
         {".g5", {&brick_geom_rt, {}}},
         {".g6", {&brick_geom_rt, {}}},
+        {".g7", {&brick_geom_rt, {}}},
+        {".g8", {&brick_geom_rt, {}}},
         // FMOD event projects: both the flat FEV1 variant and the RIFF-wrapped
         // variant (FMOD Designer 4.45) round-trip through the same fev_parse/
         // fev_write dispatch. Accept both magics so RIFF .fev files aren't skipped
@@ -730,7 +750,7 @@ int main(int argc, char* argv[]) {
             check_lxfml(path, stats[".lxfml"]);
             return true;
         }
-        if (ext == ".hkx") {
+        if (ext == ".hkx" || ext == ".hkt") {   // .hkt: a zone's Havok AI navmesh
             check_hkx(path, stats[".hkx"]);
             return true;
         }
