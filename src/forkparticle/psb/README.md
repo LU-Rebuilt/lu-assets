@@ -373,6 +373,7 @@ and shape: the largest difference was 0.000006.
 | 0x2 | Animated texture | Flipbook animation using anim_speed |
 | 0x4 | Random first frame | With 0x2: the flipbook starts at a random frame |
 | 0x40000 | Play once | With 0x2: the flipbook stops at its last frame |
+| 0x20000 | Go along | Particles move with the emitter, see [Child emitters](#child-emitters) |
 | 0x8000 | Emit on the path | Overrules the emission volume, see [Emission volumes](#emission-volumes) |
 | 0x100 | Follow the path | No drag, forces or gravity, see [Path followers](#path-followers) |
 | 0x100000 | Immortal | Particle resets age at maxLife instead of dying |
@@ -455,6 +456,24 @@ So gravity is added after the move is worked out, and shows up in the next step.
   are left, or after life_max seconds. Any other emitter is removed at once.
 - **Faded out by distance** (`sub_0109c830`): it restarts from empty, unless
   it is being stopped or has a track without LOOP. Those are removed.
+
+### Child emitters
+
+A file with a reference asset (0x194, 0x198) has particles that carry emitters.
+31 files have one, always one asset.
+
+- After each spawn step (`sub_010d2f40`), every new particle gets a copy of the
+  emitter that the asset's key names (`sub_010ce250`). It is looked up among the
+  effect's emitters, ignoring case; only the first asset is used. The effect
+  file usually marks that emitter with SE, so it does not also run by itself.
+- The copy keeps its own TRANSFORM's rotation, but sits on the particle
+  (`sub_01092970`, and `sub_0109bb30` at every update). Its own particles stay
+  where they were made, unless flags & 0x20000 is set: then each physics step
+  adds the emitter's move over the whole frame, so with the usual two half steps
+  they move twice as far as it does.
+- When the particle dies, its copy stops: no new particles, and it goes once the
+  last is gone, or after life_max seconds.
+- A copy can have children of its own.
 
 ### Emission volumes
 

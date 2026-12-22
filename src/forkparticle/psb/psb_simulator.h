@@ -11,15 +11,19 @@
 //   sub_010a1c80  particles that follow the path curve
 //
 //   sub_01098560  a sprite's corners
+//   sub_010d2f40  child emitters
 //
-// Not covered: child emitters (reference assets) and distance fading.
+// PsbEmitter runs one emitter; PsbEffectSim runs a whole effect, with child emitters and
+// fading by distance.
 
 #include "forkparticle/psb/psb_types.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace lu::assets {
@@ -59,6 +63,7 @@ inline ParticleMode decode_particle_mode(uint32_t flags) {
 }
 
 struct PsbParticle {
+    uint32_t id = 0;                  // unique within its emitter
     float x = 0, y = 0, z = 0;       // position
     float vx = 0, vy = 0, vz = 0;    // velocity
     float age = 0;                    // elapsed time since birth (increases)
@@ -105,10 +110,18 @@ struct PsbEmitter {
     // Start again with no particles (sub_0109c760).
     void restart();
 
+    // No more new particles; dead once the last is gone, or after the longest lifetime.
+    void stop() { stopping = true; }
+
     // One frame. transform: 4x4 column-major emitter matrix.
     void update(const PsbFile& psb, const float transform[16], const PsbClock& clock,
                 std::mt19937& rng);
 
+    bool stopping = false;
+    float stoppingFor = 0.0f;     // seconds
+    std::vector<uint32_t> born;   // ids of the particles the last update() spawned
+    uint32_t nextId = 1;
+    std::optional<std::array<float, 3>> lastPlace;  // where it was at the last update()
     float carry = 0.0f;           // fraction of a particle not spawned yet
     float trackFrame = 0.0f;
     std::optional<PsbEmitterInfo> trackInfo;
@@ -122,9 +135,11 @@ int psb_emission_volume(const PsbEmitterInfo& file);
 PsbEmitterInfo psb_track_info(const PsbAnimTrack& track, float frame);
 
 // Spawn a single particle (sub_01097c60). info: the emitter's values now. psb: the file,
-// for its volume and path.
+// for its volume and path. moved: how far the emitter moved since the last update; particles
+// with flags & 0x20000 go along with it.
 PsbParticle psb_spawn_particle(const PsbFile& psb, const PsbEmitterInfo& info,
-                               ParticleMode mode, const float transform[16], std::mt19937& rng);
+                               ParticleMode mode, const float transform[16], std::mt19937& rng,
+                               const float moved[3] = nullptr);
 
 // One physics step for one particle (sub_01093fc0). emitter: the emitter's position.
 void psb_physics_step(PsbParticle& p, const PsbEmitterInfo& info, const float emitter[3],
@@ -142,6 +157,17 @@ float psb_emitter_rotation(const PsbEmitterInfo& info, ParticleMode mode);
 // Texture frame, out of `frames`, at the particle's shownAge.
 int psb_texture_index(const PsbEmitterInfo& info, const PsbParticle& p, int frames);
 
+// Fading with the distance to the camera (sub_010d3260). LU changes alpha once per drawn
+// frame, whatever the frame rate.
+struct PsbFade {
+    float alpha = 1.0f;    // multiplies all four color channels
+    bool away = false;     // too far or too near at the last update, or still fading back in
+
+    // distance2: squared. dist and dmin: the effect's DIST and DMIN. False: beyond the limit
+    // (1.25 DIST^2 + 10000), where LU neither draws nor updates the emitter.
+    bool update(float distance2, float dist, float dmin);
+};
+
 // The camera, in world space. right = look x up.
 struct PsbCamera {
     float look[3] = {0, 0, -1}, up[3] = {0, 1, 0}, right[3] = {1, 0, 0}, place[3] = {};
@@ -157,5 +183,45 @@ bool psb_is_rectangle(const PsbEmitterInfo& file);
 void psb_sprite_corners(const PsbParticle& p, const PsbEmitterInfo& info, ParticleMode mode,
                         bool rectangle, float size, const float emitter[16],
                         const float object[16], const PsbCamera& camera, float out[4][3]);
+
+// One emitter line of an effect.
+struct PsbEffectSource {
+    std::string name;              // EMITTERNAME; child emitters are found by it, any case
+    const PsbFile* psb = nullptr;  // not owned; null when it has none
+    std::array<float, 16> transform{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};  // column-major
+    bool sub = false;              // SE: does not start with the effect, only as a child
+    bool loop = false, rsx = false;
+    ParticleMode mode = ParticleMode::Billboard;
+    float dist = 250.0f, dmin = 0.0f;
+};
+
+// An effect that is playing. When an emitter's file has a reference asset, each particle it
+// spawns starts a copy of the emitter that asset names. The copy sits on the particle, keeps
+// its own rotation, and stops when the particle dies.
+class PsbEffectSim {
+public:
+    struct Running {
+        size_t source = 0;
+        PsbEmitter emitter;
+        PsbFade fade;
+        bool visible = true;                 // false: beyond the distance limit
+        std::array<float, 16> transform{};
+        uint32_t id = 0, parent = 0;         // parent: the Running it was started by, or 0
+        uint32_t particle = 0;               // the particle it sits on, or 0
+    };
+
+    std::vector<PsbEffectSource> sources;
+    std::vector<Running> running;
+    float emissionScale = 1.0f;              // as in PsbEmitter
+    bool forceLoop = false;                  // for previews: every emitter loops
+
+    void start();                            // from the beginning
+    // One frame. camera: its place, or null for no fading.
+    void update(const PsbClock& clock, const float* camera, std::mt19937& rng);
+
+private:
+    void add(size_t source, uint32_t parent, uint32_t particle, const float* place);
+    uint32_t nextId_ = 1;
+};
 
 } // namespace lu::assets

@@ -358,6 +358,107 @@ TEST(PsbSimulator, TextureFlipbook) {
     EXPECT_EQ(psb_texture_index(psb, p, 4), 3);  // plays once
 }
 
+TEST(PsbSimulator, StoppedEmitterLetsParticlesFinish) {
+    auto psb = make_test_psb();
+    psb.life_min = 0.5f;
+    psb.life_var = 0.5f;
+    std::mt19937 rng(42);
+    PsbEmitter em;
+    for (int i = 0; i < 30; ++i) em.update(psb, IDENTITY, frame(2, 1.0f / 120), rng);
+    ASSERT_FALSE(em.particles.empty());
+    const size_t before = em.particles.size();
+    em.stop();
+    em.update(psb, IDENTITY, frame(2, 1.0f / 120), rng);
+    EXPECT_LE(em.particles.size(), before);
+    EXPECT_TRUE(em.born.empty());
+    EXPECT_FALSE(em.dead);
+    for (int i = 0; i < 40; ++i) em.update(psb, IDENTITY, frame(2, 1.0f / 120), rng);
+    EXPECT_TRUE(em.dead);
+}
+
+TEST(PsbSimulator, FadesWithDistance) {
+    PsbFade f;
+    EXPECT_TRUE(f.update(100.0f * 100, 250, 0));
+    EXPECT_EQ(f.alpha, 1.0f);
+    for (int i = 0; i < 30; ++i) EXPECT_TRUE(f.update(260.0f * 260, 250, 0));  // past DIST
+    EXPECT_NEAR(f.alpha, 0.5f, 1e-4f);
+    for (int i = 0; i < 29; ++i) f.update(0, 250, 0);  // near again
+    EXPECT_TRUE(f.away);
+    for (int i = 0; i < 3; ++i) f.update(0, 250, 0);
+    EXPECT_EQ(f.alpha, 1.0f);
+    EXPECT_FALSE(f.away);
+    f.update(5.0f * 5, 250, 10);  // nearer than DMIN
+    EXPECT_LT(f.alpha, 1.0f);
+    EXPECT_FALSE(f.update(300.0f * 300, 250, 0));  // 1.25 * 250^2 + 10000 is about 297^2
+}
+
+TEST(PsbEffectSim, ParticlesCarryChildEmitters) {
+    auto rocket = make_test_psb();
+    rocket.emit_rate = 60.0f;
+    rocket.max_particles = 1.0f;
+    rocket.life_min = rocket.life_var = 1.0f;
+    rocket.gravity = 0.0f;
+    rocket.cone_radius = 0.0f;  // straight up at 5 / s
+    rocket.volume_type = 8;
+    PsbAsset ref;
+    ref.set_key("SMOKE");
+    rocket.ref_assets = {ref};
+    auto smoke = make_test_psb();
+    smoke.volume_type = 8;
+    smoke.emit_rate = 60.0f;
+    smoke.vel_min = smoke.vel_var = smoke.gravity = 0.0f;
+    smoke.life_min = smoke.life_var = 0.5f;
+
+    PsbEffectSim sim;
+    sim.sources.resize(2);
+    sim.sources[0].name = "rocket";
+    sim.sources[0].psb = &rocket;
+    sim.sources[1].name = "smoke";
+    sim.sources[1].psb = &smoke;
+    sim.sources[1].sub = true;  // SE
+    std::mt19937 rng(1);
+    sim.start();
+    ASSERT_EQ(sim.running.size(), 1u);  // the sub-emitter does not start by itself
+    for (int i = 0; i < 30; ++i) sim.update(frame(2, 1.0f / 120), nullptr, rng);
+    ASSERT_EQ(sim.running.size(), 2u);
+    const auto& child = sim.running[1];
+    ASSERT_EQ(sim.running[0].emitter.particles.size(), 1u);
+    EXPECT_EQ(child.particle, sim.running[0].emitter.particles[0].id);
+    EXPECT_FLOAT_EQ(child.transform[13], sim.running[0].emitter.particles[0].y);
+    EXPECT_GT(child.transform[13], 1.0f);
+    // It leaves a trail: the smoke stays where it was made.
+    ASSERT_FALSE(child.emitter.particles.empty());
+    EXPECT_LT(child.emitter.particles.front().y, child.transform[13] - 1.0f);
+
+    // Without new rockets, the last one dies and its smoke stops, finishes and goes.
+    rocket.emit_rate = 0.0f;
+    for (int i = 0; i < 40; ++i) sim.update(frame(2, 1.0f / 120), nullptr, rng);
+    ASSERT_EQ(sim.running.size(), 2u);
+    EXPECT_TRUE(sim.running[1].emitter.stopping);
+    for (int i = 0; i < 60; ++i) sim.update(frame(2, 1.0f / 120), nullptr, rng);
+    EXPECT_EQ(sim.running.size(), 1u);
+}
+
+TEST(PsbSimulator, GoesAlongWithTheEmitter) {
+    auto psb = make_test_psb();
+    psb.volume_type = 8;
+    psb.vel_min = psb.vel_var = psb.gravity = 0.0f;
+    std::mt19937 rng(1);
+    for (uint32_t flags : {0u, 0x20000u}) {
+        psb.flags = flags;
+        PsbEmitter em;
+        float m[16];
+        std::copy(IDENTITY, IDENTITY + 16, m);
+        for (int i = 0; i < 20; ++i) em.update(psb, m, frame(2, 1.0f / 120), rng);
+        ASSERT_FALSE(em.particles.empty());
+        const float x = em.particles[0].x;
+        m[12] = 1.0f;
+        em.update(psb, m, frame(2, 1.0f / 120), rng);
+        // Once in each of the frame's two steps.
+        EXPECT_FLOAT_EQ(em.particles[0].x - x, flags ? 2.0f : 0.0f);
+    }
+}
+
 // Sprite corners worked out by the 1.10.64 client's own instructions (sub_01098560,
 // 0x01098809-0x0109b85d, replayed outside the game) for random inputs.
 struct CornerCase {

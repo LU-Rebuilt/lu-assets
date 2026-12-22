@@ -76,7 +76,10 @@ Emitter instances are built in `sub_010ce480` → `sub_010ce390` →
 `sub_010cdbf0`.
 
 - **Creation.** An emitter is created only if `PRIO ≤` the particle detail
-  level (ParticleSystem+0x1c) **and SE is 0**. SE disables the emitter.
+  level (ParticleSystem+0x1c) **and SE is 0**.
+- **SE: sub-emitter.** It does not start with the effect. Another emitter whose
+  `.psb` names it as its reference asset starts a copy on each of its particles
+  (see "Child emitters" in the [psb README](../psb/README.md#child-emitters)).
 - **TRANSFORM.** Copied to the instance (+0x70); its 4th row is the position
   (+0xb0).
   - Its rotation always applies: new particles are placed with the whole
@@ -93,8 +96,10 @@ Emitter instances are built in `sub_010ce480` → `sub_010ce390` →
   - It is not an angle or a mode number. Shipped files use 0, and −1 once.
 - **DIST / DMIN** (`sub_010d3260`).
   - The emitter is frustum-tested, and drawn while d² < 1.25·DIST² + 10000.
-  - It fades out (alpha −2/s) beyond DIST, or nearer than DMIN when DMIN > 0.
-    Otherwise it fades back in.
+  - It fades out beyond DIST, or nearer than DMIN when DMIN > 0, by 1/60 for
+    each frame drawn (not by time). Otherwise it fades back in.
+  - Beyond the limit it is neither drawn nor updated. Once faded out, it starts
+    over, or goes (see the psb README).
 - **PRIO.**
   - Also the draw bucket index: 5 buckets, with overflow going to higher ones.
   - Values above 4 index past the buckets, although the parser allows 10.
