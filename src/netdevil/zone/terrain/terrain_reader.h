@@ -23,7 +23,7 @@ TerrainMesh terrain_generate_mesh(const TerrainFile& terrain);
 enum class TerrainColorMode {
     HeightGradient,   // Blue(low) → Green(mid) → Red(high)
     ColorMap,         // Baked RGBA color map sampled per vertex
-    SceneMap,         // Scene ID → distinct color per vertex (official 146-color palette)
+    SceneMap,         // Scene ID → distinct color per vertex (146-color palette from DarkflameServer)
     TextureWeights,   // Texture layer weights as RGBA visualization
 };
 

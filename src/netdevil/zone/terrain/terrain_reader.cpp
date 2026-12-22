@@ -241,7 +241,8 @@ static void heightGradient(float t, float* rgb) {
     }
 }
 
-// Official LU scene template colors (146 entries) — from the game client.
+// Scene template colors (146 entries) as DarkflameServer lists them. They were not found in
+// the client's exe, as bytes or as floats, so where they come from is not settled.
 // Scene ID 0 = grey (default), IDs 1-145 = distinct colors for scene separation.
 static void sceneIdToColor(uint8_t id, float* rgb) {
     static const float pal[][3] = {
