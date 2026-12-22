@@ -11,6 +11,8 @@ This directory's `reader/`/`writer`/`converters` modules provide a semantic (but
 
 **`unified/` is the recommended entry point** for byte-perfect round-trip when a caller has a `.hkx` file and doesn't already know which of the two supported container formats it is (the common case, since both share the extension): `hkx_parse()`/`hkx_write()` detect the format from magic bytes and dispatch to `packfile/` or `tagged/` automatically, returning a `std::variant<HkxPackfile, HkxTaggedBinary>`. See `unified/README.md`.
 
+`navmesh/` reads the Havok AI navmeshes (`.hkt`) early clients have for their zones.
+
 ## Binary Layout
 
 ### Binary Packfile Format
