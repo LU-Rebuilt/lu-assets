@@ -14,6 +14,9 @@
 //   - Every UsdGeomMesh on the stage becomes a NiTriShape + NiTriShapeData,
 //     triangulated, with positions, normals, the primary UV set (st) and
 //     authored vertex colors (displayColor/displayOpacity) when present.
+//     Values per face corner (as Blender writes them) split the vertices.
+//   - A mesh that is invisible on the stage, such as the LOD levels the "LOD"
+//     variant set hides, is imported with its hidden flag set.
 //   - A NiMaterialProperty per mesh from the bound UsdPreviewSurface's
 //     constant inputs; when the surface's diffuse is textured, a
 //     NiTexturingProperty + NiSourceTexture carry the texture file path.
@@ -26,7 +29,10 @@
 // the reverse is a separate effort. Skeletons/skinning, LOD nodes and
 // multi-level scene-graph hierarchy are likewise not reconstructed here: a flat
 // root-node scene is emitted. The lu:* custom attributes nif_to_usd writes are
-// consulted where present to better reconstruct LOD/material provenance.
+// not read.
+//
+// Material values USD has no place for are not kept: ambient is always 0.25,
+// glossiness 10, and specular a grey made from the surface's roughness.
 
 #include "gamebryo/nif/nif_types.h"
 
@@ -38,9 +44,8 @@ struct UsdToNifOptions {
     // Target NIF version: 20.3.0.9 (LU's usual version, the default) or
     // 20.2.0.8. The user version is always 0, as in every LU file.
     uint32_t version = 0x14030009;
-    // When the stage is authored Y-up, rotate geometry back into NIF's Z-up so
-    // the imported model sits upright in the client. Auto-detected from stage
-    // upAxis metadata by default; this forces it on.
+    // NIF geometry is Y-up. A stage whose upAxis is Z is turned to Y-up; this
+    // treats any stage as Z-up, for files with a missing or wrong upAxis.
     bool force_z_up_from_y = false;
 };
 

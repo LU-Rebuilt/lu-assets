@@ -228,9 +228,9 @@ int author_nif_model(const UsdStagePtr& stage, const SdfPath& root_path,
         }
         mesh.CreateFaceVertexCountsAttr(VtValue(face_vertex_counts));
         mesh.CreateFaceVertexIndicesAttr(VtValue(face_vertex_indices));
-        // NIF triangles are authored clockwise for a left-handed system;
-        // declaring leftHanded keeps front-faces correct in USD's RH viewers.
-        mesh.CreateOrientationAttr(VtValue(UsdGeomTokens->leftHanded));
+        // NIF triangles turn counter-clockwise around their normals, which is
+        // USD's rightHanded.
+        mesh.CreateOrientationAttr(VtValue(UsdGeomTokens->rightHanded));
         mesh.CreateSubdivisionSchemeAttr(VtValue(UsdGeomTokens->none));
 
         UsdGeomPrimvarsAPI primvars(mesh.GetPrim());

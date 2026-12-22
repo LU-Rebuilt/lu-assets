@@ -221,8 +221,8 @@ TEST(NifUsdLod, SingleLevelAuthorsNoVariantSet) {
 }
 
 TEST(NifUsdLod, VariantStageStillImportsEveryMesh) {
-    // usd_to_nif imports meshes regardless of visibility, so the variant set must
-    // not cost the hidden LOD levels on the way back to NIF.
+    // The variant set must not cost the hidden LOD levels on the way back to
+    // NIF; they come back with their hidden flag (bit 0) set.
     const std::filesystem::path usd = temp_usd("import");
     nif_to_usd(make_lod_nif(3, true), usd.string(), "lod.nif");
 
@@ -233,6 +233,10 @@ TEST(NifUsdLod, VariantStageStillImportsEveryMesh) {
     NifRenderExtractionResult geo = extractNifRenderGeometry(reparsed);
     EXPECT_EQ(geo.meshes.size(), 4u);
     EXPECT_EQ(geo.total_triangles, 4u);
+
+    int visible = 0;
+    for (const NifNode& node : reparsed.nodes) visible += node.type_name == "NiTriShape" && !(node.flags & 1);
+    EXPECT_EQ(visible, 2);  // Level0 and Static
 
     std::filesystem::remove(usd);
 }

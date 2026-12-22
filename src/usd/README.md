@@ -76,8 +76,8 @@ Exported per render mesh:
 - **Geometry** — `UsdGeomMesh`, world space, triangulated. Points, per-vertex
   normals, first UV set as the `st` primvar (V flipped: NIF/D3D top-left origin
   → USD bottom-left), authored vertex colors as `displayColor`/`displayOpacity`.
-  Declared `leftHanded` so NIF's clockwise winding front-faces correctly in
-  USD's right-handed viewers.
+  Declared `rightHanded`: NIF triangles turn counter-clockwise around their
+  normals.
 - **Material** — a `UsdPreviewSurface` from the `NiMaterialProperty` colors
   (diffuse/emissive/opacity; specular approximated into roughness since
   UsdPreviewSurface is metal-rough). The diffuse texture is wired through a
@@ -85,8 +85,8 @@ Exported per render mesh:
   verbatim as an asset reference (a relative client path — resolution is left
   to whatever opens the stage, matching the client).
 - **LU-specific data** as `lu:*` custom attributes (source block indices, LOD
-  near/far bands, skin bone names) — data USD has no native slot for, kept so a
-  future USD→NIF importer can reconstruct it.
+  near/far bands, skin bone names) — data USD has no native slot for.
+  `usd_to_nif` does not read them yet.
 - **LOD switch** — when the model's `NiLODNode`s band meshes into more than one
   level, the model prim gets a `LOD` variant set with one `LOD<level>` variant
   per level. Each variant leaves only that level's meshes visible (the others
@@ -95,9 +95,9 @@ Exported per render mesh:
   level number); meshes outside any LOD node stay visible in every variant. A
   model with a single LOD level gets no variant set.
 
-Stage metadata records Z-up (NIF/Gamebryo convention), meters, and the source
-filename. `NifToUsdOptions::convert_to_y_up` instead bakes a -90° X rotation on
-the root so the model reads correctly in Y-up-defaulting tools.
+Stage metadata records Y-up (as LU's NIF geometry), meters, and the source
+filename. `NifToUsdOptions::convert_to_z_up` instead bakes a +90° X rotation on
+the root and marks the stage Z-up.
 
 Output validates clean under `usdchecker` (the only diagnostic is an expected
 unresolved-texture warning when the referenced `.dds` isn't co-located with the
@@ -120,12 +120,14 @@ NiNode "Scene Root"
                [NiTexturingProperty → NiSourceTexture]   (when textured)
 ```
 
-Per mesh it imports positions, per-vertex normals, the `st` UV set (undoing the
-export V-flip), and vertex colors; the bound `UsdPreviewSurface`'s constant
+Per mesh it imports positions, normals, the `st` UV set (undoing the export
+V-flip), and vertex colors. Values per face corner, as Blender writes them,
+split the vertices they differ on. `leftHanded` meshes get the other winding.
+The bound `UsdPreviewSurface`'s constant
 inputs become the `NiMaterialProperty` colors, and a connected `UsdUVTexture`'s
 file path becomes a `NiSourceTexture`. Per-mesh transforms are baked into
-vertices, so the flat scene uses identity node transforms. A Y-up stage is
-rotated back to NIF's Z-up.
+vertices, so the flat scene uses identity node transforms. A Z-up stage is
+rotated to NIF's Y-up.
 
 The hand-emitted block byte layouts match how the reader (verified against
 `nif.xml`) parses each block at 20.3.0.9 — notably: `NiProperty::Flags` is
@@ -134,11 +136,12 @@ and `NiTexturingProperty` ends with an unconditional `Num Shader Textures` u32
 after the (absent-here) decal slots.
 
 Not yet imported: skeletons/skinning, animation, collision, LOD nodes, and
-multi-level hierarchy (a flat root-node scene is emitted). Meshes are imported
-regardless of visibility, so every level of an exported `LOD` variant set comes
-back as a mesh, but the variant set is not rebuilt into a `NiLODNode`. Round-trip verified
-on the client corpus: geometry (vertex/triangle counts, positions, UVs),
-material colours and texture paths survive NIF → USD → NIF.
+multi-level hierarchy (a flat root-node scene is emitted). Every level of an
+exported `LOD` variant set comes back as a mesh, the ones not selected with
+their hidden flag set; the variant set is not rebuilt into a `NiLODNode`.
+Round-trip verified on the client corpus: geometry (vertex/triangle counts,
+positions, UVs), diffuse and emissive colours, alpha and texture paths survive
+NIF → USD → NIF. Ambient becomes 0.25, glossiness 10, and specular a grey.
 
 ## `kf_to_usd`
 

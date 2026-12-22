@@ -19,11 +19,14 @@
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/vt/array.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -86,6 +89,7 @@ struct ImportMesh {
     std::vector<float> opacities;
     bool has_colors = false;
     std::vector<uint32_t> indices; // triangle list
+    bool hidden = false;           // invisible on the stage, e.g. the LOD levels not selected
 
     // Material (constant inputs off the bound UsdPreviewSurface).
     GfVec3f diffuse{0.7f, 0.7f, 0.7f};
@@ -151,9 +155,23 @@ void read_material(const UsdPrim& mesh_prim, ImportMesh& mesh) {
     }
 }
 
+// What one element of a USD attribute belongs to.
+enum class Per { None, Mesh, Face, Point, Corner };
+
+// None if the element count does not fit the interpolation.
+Per element_of(const TfToken& interpolation, size_t count, size_t points, size_t faces, size_t corners) {
+    if (count == 0) return Per::None;
+    if (interpolation == UsdGeomTokens->constant) return Per::Mesh;
+    if (interpolation == UsdGeomTokens->uniform) return count == faces ? Per::Face : Per::None;
+    if (interpolation == UsdGeomTokens->faceVarying) return count == corners ? Per::Corner : Per::None;
+    return count == points ? Per::Point : Per::None;  // vertex and varying
+}
+
 // Fan-triangulate a UsdGeomMesh's arbitrary polygons into a triangle list,
-// resolving points/normals/uvs/colors to per-vertex arrays. Meshes exported by
-// nif_to_usd are already triangles; this also handles hand-authored quads/ngons.
+// resolving points/normals/uvs/colors to per-vertex arrays. NIF keeps one
+// normal and one UV per vertex; Blender and others write them per face corner,
+// so a point whose corners differ becomes several vertices. Meshes exported by
+// nif_to_usd are per vertex already and keep their vertices as they are.
 bool extract_mesh(const UsdGeomMesh& gmesh, const GfMatrix4d& world,
                   ImportMesh& out) {
     VtArray<GfVec3f> points;
@@ -163,73 +181,134 @@ bool extract_mesh(const UsdGeomMesh& gmesh, const GfMatrix4d& world,
     VtArray<int> face_counts, face_indices;
     gmesh.GetFaceVertexCountsAttr().Get(&face_counts);
     gmesh.GetFaceVertexIndicesAttr().Get(&face_indices);
-    if (face_counts.empty()) return false;
+    size_t corners = 0;
+    for (int count : face_counts) corners += count > 0 ? static_cast<size_t>(count) : 0;
+    if (corners == 0 || corners > face_indices.size()) return false;
+    for (int idx : face_indices) {
+        if (idx < 0 || static_cast<size_t>(idx) >= points.size()) return false;
+    }
+    const auto per = [&](const TfToken& interpolation, size_t count) {
+        return element_of(interpolation, count, points.size(), face_counts.size(), face_indices.size());
+    };
 
+    UsdGeomPrimvarsAPI primvars(gmesh.GetPrim());
     VtArray<GfVec3f> normals;
-    gmesh.GetNormalsAttr().Get(&normals);
-
+    Per normals_per = Per::None;
+    if (UsdGeomPrimvar pv = primvars.GetPrimvar(TfToken("normals")); pv && pv.HasValue()) {
+        pv.ComputeFlattened(&normals);  // takes precedence over the attribute
+        normals_per = per(pv.GetInterpolation(), normals.size());
+    } else {
+        gmesh.GetNormalsAttr().Get(&normals);
+        normals_per = per(gmesh.GetNormalsInterpolation(), normals.size());
+    }
     // st primvar (first UV set).
     VtArray<GfVec2f> uvs;
-    UsdGeomPrimvarsAPI primvars(gmesh.GetPrim());
+    Per uvs_per = Per::None;
     if (UsdGeomPrimvar st = primvars.GetPrimvar(TfToken("st"))) {
         st.ComputeFlattened(&uvs);
+        uvs_per = per(st.GetInterpolation(), uvs.size());
     }
     VtArray<GfVec3f> disp_colors;
     VtArray<float> disp_opacity;
+    Per colors_per = Per::None, opacity_per = Per::None;
     if (UsdGeomPrimvar dc = primvars.GetPrimvar(TfToken("displayColor"))) {
         dc.ComputeFlattened(&disp_colors);
+        colors_per = per(dc.GetInterpolation(), disp_colors.size());
     }
     if (UsdGeomPrimvar da = primvars.GetPrimvar(TfToken("displayOpacity"))) {
         da.ComputeFlattened(&disp_opacity);
+        opacity_per = per(da.GetInterpolation(), disp_opacity.size());
     }
-
-    const bool normals_per_vertex = normals.size() == points.size();
-    const bool uvs_per_vertex = uvs.size() == points.size();
-    const bool colors_per_vertex = disp_colors.size() == points.size();
-    out.has_colors = colors_per_vertex;
+    // One color for the whole mesh is a display hint, not vertex colors.
+    out.has_colors = colors_per != Per::None && colors_per != Per::Mesh;
 
     // Transform points/normals by the prim's world matrix so the flat NIF
     // scene (all shapes under one identity-transform root) matches the USD
     // layout. Normals use the inverse-transpose to stay correct under scale.
     const GfMatrix4d normal_mat = world.GetInverse().GetTranspose();
 
-    out.positions.resize(points.size());
-    out.normals.assign(points.size(), GfVec3f(0, 1, 0));
-    out.uvs.assign(points.size(), GfVec2f(0, 0));
-    if (out.has_colors) {
-        out.colors.assign(points.size(), GfVec3f(1, 1, 1));
-        out.opacities.assign(points.size(), 1.0f);
-    }
-    for (size_t i = 0; i < points.size(); ++i) {
-        GfVec3d p = world.Transform(GfVec3d(points[i]));
-        out.positions[i] = GfVec3f(p);
-        if (normals_per_vertex) {
-            GfVec3f n = GfVec3f(normal_mat.TransformDir(GfVec3d(normals[i])));
+    const auto add_vertex = [&](size_t point, size_t face, size_t corner) {
+        const auto index = [&](Per p) {
+            return p == Per::Corner ? corner : p == Per::Point ? point : p == Per::Face ? face : size_t{0};
+        };
+        out.positions.push_back(GfVec3f(world.Transform(GfVec3d(points[point]))));
+        GfVec3f n(0, 0, 0);
+        if (normals_per != Per::None) {
+            n = GfVec3f(normal_mat.TransformDir(GfVec3d(normals[index(normals_per)])));
             n.Normalize();
-            out.normals[i] = n;
         }
-        if (uvs_per_vertex) {
-            // Undo the V-flip nif_to_usd applies (NIF/D3D top-left origin).
-            out.uvs[i] = GfVec2f(uvs[i][0], 1.0f - uvs[i][1]);
-        }
+        out.normals.push_back(n);
+        // Undo the V-flip nif_to_usd applies (NIF/D3D top-left origin).
+        const GfVec2f uv = uvs_per != Per::None ? uvs[index(uvs_per)] : GfVec2f(0, 1);
+        out.uvs.push_back(GfVec2f(uv[0], 1.0f - uv[1]));
         if (out.has_colors) {
-            out.colors[i] = disp_colors[i];
-            out.opacities[i] = i < disp_opacity.size() ? disp_opacity[i] : 1.0f;
+            out.colors.push_back(disp_colors[index(colors_per)]);
+            out.opacities.push_back(opacity_per != Per::None ? disp_opacity[index(opacity_per)] : 1.0f);
         }
+    };
+
+    // The vertex each face corner uses.
+    std::vector<uint32_t> corner_vertex(face_indices.begin(), face_indices.end());
+    const auto splits = [](Per p) { return p == Per::Face || p == Per::Corner; };
+    if (splits(normals_per) || splits(uvs_per) || splits(colors_per) || splits(opacity_per)) {
+        // Corners of one point with the same values share a vertex.
+        std::map<std::pair<int, std::array<float, 9>>, uint32_t> seen;
+        size_t corner = 0;
+        for (size_t face = 0; face < face_counts.size(); ++face) {
+            for (int k = 0; k < face_counts[face]; ++k, ++corner) {
+                const int point = face_indices[corner];
+                add_vertex(static_cast<size_t>(point), face, corner);
+                std::array<float, 9> key{};
+                for (int i = 0; i < 3; ++i) key[i] = out.normals.back()[i];
+                for (int i = 0; i < 2; ++i) key[3 + i] = out.uvs.back()[i];
+                if (out.has_colors) {
+                    for (int i = 0; i < 3; ++i) key[5 + i] = out.colors.back()[i];
+                    key[8] = out.opacities.back();
+                }
+                const auto next = static_cast<uint32_t>(out.positions.size() - 1);
+                const auto [it, added] = seen.try_emplace({point, key}, next);
+                corner_vertex[corner] = it->second;
+                if (!added) {
+                    out.positions.pop_back();
+                    out.normals.pop_back();
+                    out.uvs.pop_back();
+                    if (out.has_colors) {
+                        out.colors.pop_back();
+                        out.opacities.pop_back();
+                    }
+                }
+            }
+        }
+    } else {
+        for (size_t i = 0; i < points.size(); ++i) add_vertex(i, 0, 0);
     }
+
+    // NIF triangles turn counter-clockwise around their normal, as USD's
+    // rightHanded meshes do. leftHanded ones, and those a mirroring transform
+    // turned over, need the other order.
+    TfToken orientation;
+    gmesh.GetOrientationAttr().Get(&orientation);
+    const bool flip = (orientation == UsdGeomTokens->leftHanded) != (world.GetDeterminant3() < 0);
 
     // Triangulate. Skip degenerate faces (< 3 corners).
     size_t cursor = 0;
     for (int count : face_counts) {
-        if (count >= 3) {
-            const int base = face_indices[cursor];
-            for (int k = 1; k + 1 < count; ++k) {
-                out.indices.push_back(static_cast<uint32_t>(base));
-                out.indices.push_back(static_cast<uint32_t>(face_indices[cursor + k]));
-                out.indices.push_back(static_cast<uint32_t>(face_indices[cursor + k + 1]));
-            }
+        for (int k = 1; k + 1 < count; ++k) {
+            out.indices.push_back(corner_vertex[cursor]);
+            out.indices.push_back(corner_vertex[cursor + k + (flip ? 1 : 0)]);
+            out.indices.push_back(corner_vertex[cursor + k + (flip ? 0 : 1)]);
         }
-        cursor += count;
+        cursor += count > 0 ? count : 0;
+    }
+
+    if (normals_per == Per::None) {
+        // None on the stage: average the triangles around each vertex.
+        for (size_t t = 0; t + 2 < out.indices.size(); t += 3) {
+            const GfVec3f& a = out.positions[out.indices[t]];
+            const GfVec3f n = GfCross(out.positions[out.indices[t + 1]] - a, out.positions[out.indices[t + 2]] - a);
+            for (int k = 0; k < 3; ++k) out.normals[out.indices[t + k]] += n;
+        }
+        for (GfVec3f& n : out.normals) n.Normalize();
     }
     return !out.indices.empty();
 }
@@ -280,6 +359,10 @@ NifFile usd_to_nif(const std::string& usd_path, const UsdToNifOptions& options) 
         ImportMesh im;
         im.name = prim.GetName().GetString();
         if (!extract_mesh(gmesh, world, im)) continue;
+        if (im.positions.size() > 0xFFFF || im.indices.size() / 3 > 0xFFFF) {
+            throw NifError("usd_to_nif: mesh " + im.name + " has more vertices or triangles than a NIF can hold (65535)");
+        }
+        im.hidden = gmesh.ComputeVisibility() == UsdGeomTokens->invisible;
         read_material(prim, im);
         meshes.push_back(std::move(im));
     }
@@ -369,7 +452,7 @@ NifFile usd_to_nif(const std::string& usd_path, const UsdToNifOptions& options) 
             w.i32(strings.intern(m.name));     // name
             w.u32(0);                          // num extra data
             w.i32(-1);                         // controller
-            w.u16(14);                         // flags
+            w.u16(m.hidden ? 15 : 14);         // flags; bit 0 hides the shape
             w.vec3(0, 0, 0);                   // translation (baked into verts)
             w.f32(1); w.f32(0); w.f32(0);
             w.f32(0); w.f32(1); w.f32(0);

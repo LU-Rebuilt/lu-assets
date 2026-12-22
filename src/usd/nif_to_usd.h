@@ -13,10 +13,10 @@
 //   - A UsdShadeMaterial per mesh: UsdPreviewSurface driven by NiMaterialProperty
 //     colors, with the diffuse texture wired through a UsdUVTexture when the NIF
 //     references one. Texture file paths are preserved verbatim (asset refs).
-//   - Stage metadata: Z-up (NIF/Gamebryo convention), meters, the source
+//   - Stage metadata: Y-up (as LU's NIF geometry), meters, the source
 //     filename, and per-mesh custom attributes carrying LU-specific data that
-//     USD has no native slot for (LOD bands, skin bone bindings) so a future
-//     USD->NIF importer can round-trip them.
+//     USD has no native slot for (LOD bands, skin bone bindings). usd_to_nif
+//     does not read them yet.
 //   - A "LOD" variant set on the model prim when NiLODNodes band the meshes
 //     into more than one level: variant "LOD<level>" leaves only that level's
 //     meshes visible, defaulting to the highest detail (lowest level).

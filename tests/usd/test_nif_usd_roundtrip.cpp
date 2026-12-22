@@ -190,6 +190,82 @@ TEST(NifUsd, MaterialColorSurvivesRoundTrip) {
     std::filesystem::remove(usd);
 }
 
+namespace {
+
+// Import a stage given as text and return its first mesh.
+NifRenderMesh import_text(const std::string& mesh_body) {
+    const std::filesystem::path usd = temp_usd();
+    {
+        std::ofstream f(usd);
+        f << "#usda 1.0\n(\n    upAxis = \"Y\"\n)\ndef Mesh \"m\" {\n" << mesh_body << "}\n";
+    }
+    NifRenderExtractionResult geo = extractNifRenderGeometry(usd_to_nif(usd.string()));
+    std::filesystem::remove(usd);
+    return geo.meshes.at(0);
+}
+
+// Above 0 if the first triangle turns counter-clockwise seen from +Z.
+float winding_z(const NifRenderMesh& m) {
+    const auto& a = m.vertices[m.indices[0]].position;
+    const auto& b = m.vertices[m.indices[1]].position;
+    const auto& c = m.vertices[m.indices[2]].position;
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+const char* const kFlatTriangle =
+    "    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n"
+    "    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n";
+
+} // namespace
+
+TEST(NifUsd, NifWindingIsRightHanded) {
+    std::vector<uint8_t> src = build_triangle_nif();
+    const std::filesystem::path usd = temp_usd();
+    nif_to_usd(nif_parse(std::span<const uint8_t>(src.data(), src.size())), usd.string(), "test.nif");
+    std::ifstream f(usd);
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("orientation = \"rightHanded\""), std::string::npos);
+    const NifFile back = usd_to_nif(usd.string());
+    EXPECT_GT(winding_z(extractNifRenderGeometry(back).meshes.at(0)), 0.0f);
+    std::filesystem::remove(usd);
+}
+
+TEST(NifUsd, LeftHandedAndMirroredMeshesAreTurnedOver) {
+    const std::string left = std::string(kFlatTriangle) + "    uniform token orientation = \"leftHanded\"\n";
+    const std::string mirror = "    double3 xformOp:scale = (-1, 1, 1)\n"
+                               "    uniform token[] xformOpOrder = [\"xformOp:scale\"]\n";
+    EXPECT_GT(winding_z(import_text(kFlatTriangle)), 0.0f);
+    EXPECT_LT(winding_z(import_text(left)), 0.0f);
+    EXPECT_GT(winding_z(import_text(kFlatTriangle + mirror)), 0.0f);
+    EXPECT_LT(winding_z(import_text(left + mirror)), 0.0f);
+}
+
+TEST(NifUsd, MissingNormalsComeFromTheTriangles) {
+    const NifRenderMesh m = import_text(kFlatTriangle);
+    for (const auto& v : m.vertices) EXPECT_FLOAT_EQ(v.normal[2], 1.0f);
+}
+
+TEST(NifUsd, ValuesPerFaceCornerSplitVertices) {
+    // Two faces sharing the edge 1-2.
+    // Point 1 has the same UV in both, point 2 another one in each.
+    const NifRenderMesh m = import_text(
+        "    int[] faceVertexCounts = [3, 3]\n    int[] faceVertexIndices = [0, 1, 2, 2, 1, 3]\n"
+        "    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n"
+        "    normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (\n"
+        "        interpolation = \"faceVarying\"\n    )\n"
+        "    texCoord2f[] primvars:st = [(0, 0), (0.5, 0), (0, 1), (0.25, 0.25), (0.5, 0), (1, 1)] (\n"
+        "        interpolation = \"faceVarying\"\n    )\n");
+    ASSERT_EQ(m.vertices.size(), 5u);  // only point 2 is split
+    ASSERT_EQ(m.indices.size(), 6u);
+    const float expected[6][2] = {{0, 0}, {0.5f, 0}, {0, 1}, {0.25f, 0.25f}, {0.5f, 0}, {1, 1}};
+    for (int i = 0; i < 6; ++i) {
+        const auto& v = m.vertices[m.indices[i]];
+        EXPECT_FLOAT_EQ(v.uv[0], expected[i][0]) << i;
+        EXPECT_FLOAT_EQ(v.uv[1], 1.0f - expected[i][1]) << i;  // NIF's V runs down
+        EXPECT_FLOAT_EQ(v.normal[2], 1.0f);
+    }
+}
+
 TEST(NifUsd, EmptyStageThrows) {
     // A stage with no meshes must be rejected, not silently produce an empty NIF.
     const std::filesystem::path usd = temp_usd();
