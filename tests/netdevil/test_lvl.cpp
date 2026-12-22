@@ -179,6 +179,34 @@ TEST(LVL, ConfigEditToOnlyOneOfValueAndTextThrows) {
     EXPECT_THROW(lvl_write(lvl), std::invalid_argument);
 }
 
+TEST(LVL, JsonConfigHasOnePlaceToEdit) {
+    auto data = build_test_lvl(u"a=1:5\nb=0:x");
+    nlohmann::json j = lvl_parse(data);
+    auto& obj = j["objects"][0];
+    EXPECT_FALSE(obj.contains("config_text"));
+    EXPECT_EQ(lvl_write(j.get<LvlFile>()), data);
+
+    obj["config"][0]["raw_value"] = "6";
+    EXPECT_EQ(j.get<LvlFile>().objects[0].config_text, "a=1:6\nb=0:x");
+
+    // Both, and different: refused, not silently decided.
+    obj["config_text"] = "a=1:7\nb=0:x";
+    EXPECT_THROW(j.get<LvlFile>(), LvlError);
+
+    // The text alone.
+    obj.erase("config");
+    auto lvl = j.get<LvlFile>();
+    ASSERT_EQ(lvl.objects[0].config.size(), 2u);
+    EXPECT_EQ(lvl_parse(lvl_write(lvl)).objects[0].config_text, "a=1:7\nb=0:x");
+}
+
+TEST(LVL, JsonKeepsConfigTextItsEntriesCannotGiveBack) {
+    auto data = build_test_lvl(u"a=1:5,b=0:x\n");
+    nlohmann::json j = lvl_parse(data);
+    EXPECT_EQ(j["objects"][0]["config_text"], "a=1:5,b=0:x\n");
+    EXPECT_EQ(lvl_write(j.get<LvlFile>()), data);
+}
+
 TEST(LVL, OldV36HasNoRevisionAndALightPosition) {
     Bytes b;
     write_old_head(b, 36);

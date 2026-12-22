@@ -1,6 +1,7 @@
 #include "netdevil/zone/lvl/lvl_json.h"
 #include "netdevil/common/ldf/ldf_json.h"
 #include "netdevil/common/ldf/ldf_reader.h"
+#include "netdevil/zone/lvl/lvl_writer.h"
 
 using json = nlohmann::json;
 
@@ -28,6 +29,35 @@ static std::vector<uint8_t> from_hex(const std::string& s) {
 }
 static std::vector<uint8_t> hex_field(const json& j, const char* key) {
     return j.contains(key) ? from_hex(j.at(key).get<std::string>()) : std::vector<uint8_t>{};
+}
+
+// A config is given as its entries. Its text ("config_text") is added only when the entries
+// do not give that text back exactly, so that normally there is one place to edit.
+static void config_to_json(json& j, const std::string& text, const std::vector<LdfEntry>& config) {
+    j["config"] = config;
+    bool rebuilds = false;
+    try {
+        rebuilds = lvl_config_text("", config) == text;
+    } catch (const std::invalid_argument&) {}  // the entries alone cannot be written
+    if (!rebuilds) j["config_text"] = text;
+}
+
+// Either field may be given alone. When both are, they must agree: an edit to one of them
+// cannot be told from an edit to the other, so neither is dropped silently.
+static void config_from_json(const json& j, const std::string& owner, std::string& text,
+                             std::vector<LdfEntry>& config) {
+    text = j.value("config_text", "");
+    if (!j.contains("config")) {
+        config = ldf_parse_name_value(text);
+        return;
+    }
+    config = j.at("config").get<std::vector<LdfEntry>>();
+    const std::string from_config = lvl_config_text(text, config);
+    if (j.contains("config_text") && from_config != text) {
+        throw LvlError("LVL JSON: \"config_text\" and \"config\" of " + owner +
+                       " disagree. Keep the one you edited and remove the other.");
+    }
+    text = from_config;
 }
 
 // ── Cull / Draw ──────────────────────────────────────────────────────────────
@@ -256,10 +286,9 @@ void to_json(json& j, const LvlObject& o) {
         {"position", o.position},
         {"rotation", o.rotation},
         {"scale", o.scale},
-        {"config_text", o.config_text},
-        {"config", o.config},
         {"render_technique", o.render_technique},
     };
+    config_to_json(j, o.config_text, o.config);
 }
 void from_json(const json& j, LvlObject& o) {
     j.at("object_id").get_to(o.object_id);
@@ -273,8 +302,8 @@ void from_json(const json& j, LvlObject& o) {
     j.at("position").get_to(o.position);
     o.rotation = j.value("rotation", Quat{});
     o.scale = j.value("scale", 1.0f);
-    o.config_text = j.value("config_text", "");
-    o.config = j.value("config", std::vector<LdfEntry>{});
+    config_from_json(j, "object " + std::to_string(o.object_id) + " (LOT " + std::to_string(o.lot) + ")",
+                     o.config_text, o.config);
     if (j.contains("render_technique")) j.at("render_technique").get_to(o.render_technique);
 }
 
@@ -287,36 +316,33 @@ void to_json(json& j, const LvlParticle& p) {
         {"rotation", p.rotation},
         {"effect_names", p.effect_names},
         {"unused_u16", p.unused_u16},
-        {"config_text", p.config_text},
-        {"config", p.config},
     };
+    config_to_json(j, p.config_text, p.config);
 }
 void from_json(const json& j, LvlParticle& p) {
     p.priority = j.value("priority", int16_t(0));
     p.unused_u16 = j.value("unused_u16", uint16_t(0));
-    p.config_text = j.value("config_text", "");
     j.at("position").get_to(p.position);
     p.rotation = j.value("rotation", Quat{});
     p.effect_names = j.value("effect_names", "");
-    p.config = j.value("config", std::vector<LdfEntry>{});
+    config_from_json(j, "particle \"" + p.effect_names + "\"", p.config_text, p.config);
 }
 
 // ── Old-layout sound ─────────────────────────────────────────────────────────
 
 static json sound_to_json(const LvlEnvBlock& b) {
-    return json{
+    json j{
         {"position", b.position},
-        {"config_text", b.config_text},
-        {"config", b.config},
         {"old_name", b.old_name},
         {"old_name_buffer", to_hex(b.old_name_buffer)},
     };
+    config_to_json(j, b.config_text, b.config);
+    return j;
 }
 static LvlEnvBlock sound_from_json(const json& j) {
     LvlEnvBlock b;
     j.at("position").get_to(b.position);
-    b.config_text = j.value("config_text", "");
-    b.config = j.value("config", std::vector<LdfEntry>{});
+    config_from_json(j, "a sound", b.config_text, b.config);
     b.old_name = j.value("old_name", "");
     b.old_name_buffer = hex_field(j, "old_name_buffer");
     return b;

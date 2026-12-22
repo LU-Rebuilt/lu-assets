@@ -29,9 +29,7 @@ static bool same_entries(const std::vector<LdfEntry>& a, const std::vector<LdfEn
     return true;
 }
 
-// The config string as it was read (config_text) while it still parses to `config`;
-// once `config` has been edited, text rebuilt from it ("key=type:value" lines).
-static std::string config_text_for(const std::string& text, const std::vector<LdfEntry>& config) {
+std::string lvl_config_text(const std::string& text, const std::vector<LdfEntry>& config) {
     if (same_entries(ldf_parse_name_value(text), config)) return text;
     std::string rebuilt = ldf_write_text(config);
     if (!rebuilt.empty() && rebuilt.back() == '\n') rebuilt.pop_back();
@@ -43,7 +41,7 @@ static std::string config_text_for(const std::string& text, const std::vector<Ld
 }
 
 static void write_config(BinaryWriter& w, const std::string& text, const std::vector<LdfEntry>& config) {
-    w.write_wstr32_utf8(config_text_for(text, config));
+    w.write_wstr32_utf8(lvl_config_text(text, config));
 }
 
 // A 64-byte name field: the stored field while it still holds `name`, else `name` NUL-padded.

@@ -193,7 +193,9 @@ Object, particle and sound configs are UTF-16LE on disk and kept losslessly as U
   `env_data_version`, `objects_chunk`, `particles_chunk`); the writer always lays
   chunks out as above
 - The JSON form (`lvl_json.h`) carries every field, the old layout's included, so
-  JSON -> `lvl_write` reproduces the file
+  JSON -> `lvl_write` reproduces the file. `config_text` is in the JSON only when the
+  `config` entries do not give the text back exactly (never the case in 1.10.64). To edit
+  a config, change either one; if both are there and disagree, loading throws `LvlError`
 
 ## Round trip
 
