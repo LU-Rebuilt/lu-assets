@@ -2,6 +2,7 @@ add_executable(test_lego
     test_lxfml.cpp
     test_brick_geometry.cpp
     test_brick_colors.cpp
+    test_paxml.cpp
 )
 
 target_link_libraries(test_lego PRIVATE lu_assets GTest::gtest_main)

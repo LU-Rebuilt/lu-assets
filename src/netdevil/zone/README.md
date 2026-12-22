@@ -10,5 +10,6 @@ Formats that define game world zones and their content:
 | [lutriggers/](lutriggers/) | Triggers (.lutriggers) | XML trigger event/command definitions |
 | [aud/](aud/) | AUD (.aud) | XML audio configuration per scene |
 | [evc/](evc/) | EVC (.evc) | XML light, fog and sky settings per scene |
+| [hfv/](hfv/) | HFV (.hfv) | Object groups saved from the level editor (XML) |
 | [zal/](zal/) | ZAL (.zal) | Zone asset lists (plain text) |
 | [ast/](ast/) | AST (.ast) | Extra files ("A:") and objects ("L:") a zone needs (plain text) |

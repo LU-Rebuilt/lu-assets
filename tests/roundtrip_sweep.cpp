@@ -12,7 +12,7 @@
 // every distinct file of the client history database through it.
 //
 // Formats: .nif/.kf/.etk (shared NIF container), .kfm, .settings, .luz, .lvl, .ast, .zal,
-// .scm, .aud, .evc, .seq, .fcb, .gfx, NDAudio*.dat (or ".ndaudio" in --list), .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
+// .scm, .aud, .evc, .seq, .fcb, .gfx/.swf, .hfv, .nff, .pkg (Fork Particle), .paxml, .rgv, NDAudio*.dat (or ".ndaudio" in --list), .lutriggers, .pki, .dds, .tga, .raw (terrain), .psb, .sd0, .g/.g1/.g2
 // (brick geometry), .hkx (binary packfile AND tagged binary — XML HKX is skipped, not
 // round-tripped: zero real client files use it), .fsb (FMOD sound bank, full
 // decrypt+parse+write+encrypt path), .fev (FMOD event project, FEV1 and RIFF variants), and
@@ -53,6 +53,16 @@
 #include "forkparticle/fcb/fcb_reader.h"
 #include "forkparticle/fcb/fcb_writer.h"
 #include "lego/brick_geometry/brick_connectivity.h"
+#include "forkparticle/pkg/frkpkg_reader.h"
+#include "forkparticle/pkg/frkpkg_writer.h"
+#include "gamebryo/nff/nff_reader.h"
+#include "gamebryo/nff/nff_writer.h"
+#include "lego/paxml/paxml_reader.h"
+#include "lego/paxml/paxml_writer.h"
+#include "netdevil/gating/gating_reader.h"
+#include "netdevil/gating/gating_writer.h"
+#include "netdevil/zone/hfv/hfv_reader.h"
+#include "netdevil/zone/hfv/hfv_writer.h"
 #include "scaleform/gfx/gfx_reader.h"
 #include "scaleform/gfx/gfx_writer.h"
 #include "netdevil/zone/lutriggers/lutriggers_reader.h"
@@ -671,6 +681,27 @@ int main(int argc, char* argv[]) {
     const RoundTripFunc fcb_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::fcb_write(lu::assets::fcb_parse(d));
     };
+    const RoundTripFunc hfv_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::hfv_write(lu::assets::hfv_parse(d));
+    };
+    const RoundTripFunc nff_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::nff_write(lu::assets::nff_parse(d));
+    };
+    const RoundTripFunc pkg_rt = [](const std::vector<uint8_t>& d) {
+        return lu::assets::frkpkg_write(lu::assets::frkpkg_parse(d));
+    };
+    // Laid out by hand, so only the content can come back: the written file must read as
+    // the same model, with nothing left out. The text itself is checked as an XML tree.
+    const RoundTripFunc paxml_rt = [](const std::vector<uint8_t>& d) {
+        const auto f = lu::assets::paxml_parse(d);
+        const bool same = f.unmodeled.empty() && lu::assets::paxml_parse(lu::assets::paxml_write(f)).bags == f.bags;
+        return same ? d : std::vector<uint8_t>{};
+    };
+    const RoundTripFunc gating_rt = [](const std::vector<uint8_t>& d) {
+        const auto f = lu::assets::gating_parse(d);
+        const bool same = f.unmodeled.empty() && lu::assets::gating_parse(lu::assets::gating_write(f)).groups == f.groups;
+        return same ? d : std::vector<uint8_t>{};
+    };
     const RoundTripFunc gfx_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::gfx_write(lu::assets::gfx_parse(d));
     };
@@ -730,6 +761,12 @@ int main(int argc, char* argv[]) {
         {".seq", {&seq_rt, {}}},
         {".fcb", {&fcb_rt, {}}},
         {".gfx", {&gfx_rt, {}}},
+        {".swf", {&gfx_rt, {}}},
+        {".hfv", {&hfv_rt, {}}},
+        {".nff", {&nff_rt, {}}},
+        {".pkg", {&pkg_rt, {}}},
+        {".paxml", {&paxml_rt, {}}},
+        {".rgv", {&gating_rt, {}}},
         // NDAudio tables; ".dat" files are only checked when named NDAudio*.dat
         // (see dispatch), ".ndaudio" is for --list callers that know the format.
         {".ndaudio", {&ndaudio_rt, {}}},
@@ -774,7 +811,8 @@ int main(int argc, char* argv[]) {
             check_xml_dom(path, stats[".xml"]);
             return true;
         }
-        if (ext == ".lxfml" || ext == ".lutriggers" || ext == ".aud" || ext == ".evc")
+        if (ext == ".lxfml" || ext == ".lutriggers" || ext == ".aud" || ext == ".evc" ||
+            ext == ".hfv" || ext == ".paxml" || ext == ".rgv")
             check_xml_dom(path, stats[ext + "(xml)"]);
         if (ext == ".lxfml") {
             check_lxfml(path, stats[".lxfml"]);

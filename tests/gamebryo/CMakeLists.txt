@@ -4,6 +4,7 @@ add_executable(test_gamebryo
     test_nif_anim.cpp
     test_nif_texturing.cpp
     test_kfm.cpp
+    test_nff.cpp
     test_settings.cpp
 )
 
