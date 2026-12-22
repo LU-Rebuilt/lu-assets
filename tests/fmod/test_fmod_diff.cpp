@@ -63,6 +63,35 @@ TEST(FmodDiff, NamesTheEventAndSetting) {
     EXPECT_EQ(d[1].field, "spawn time max");
 }
 
+TEST(FmodDiff, ComparesAcrossFmodVersions) {
+    // The same project from Designer 4.36: play modes are numbered differently, and curve
+    // points sit in a shared table.
+    auto a = small_fev(), b = small_fev();
+    FevLayer layer;
+    FevEffectEnvelope e;
+    e.name = "Volume";
+    e.points = {{0.0f, 1.0f, FevCurveShape::LINEAR}};
+    layer.effect_envelopes.push_back(e);
+    a.event_groups[0].events[0].layers.push_back(layer);
+    layer.effect_envelopes[0].point_indices = {12};
+    b.event_groups[0].events[0].layers.push_back(layer);
+    b.version = 0x00450000;
+    b.event_groups[0].events[0].distance_filter_centre_freq = 1500.0f;
+    a.sound_definition_configs[0].play_mode = FevPlayMode::RANDOM;
+    b.sound_definition_configs[0].play_mode =
+        static_cast<FevPlayMode>(fev_play_mode_to_v41(FevPlayMode::RANDOM));
+    auto d = fmod_diff(fmod_tree(a), fmod_tree(b));
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].field, "format version");
+
+    b.sound_definition_configs[0].play_mode =
+        static_cast<FevPlayMode>(fev_play_mode_to_v41(FevPlayMode::SHUFFLE));
+    d = fmod_diff(fmod_tree(a), fmod_tree(b));
+    ASSERT_EQ(d.size(), 2u);
+    EXPECT_EQ(d[1].before, "random");
+    EXPECT_EQ(d[1].after, "shuffle");
+}
+
 TEST(FmodDiff, AddedRemovedAndReordered) {
     auto b = small_fev();
     std::swap(b.event_groups[0].events[0], b.event_groups[0].events[1]);
@@ -102,6 +131,21 @@ TEST(FmodDiff, OtherPlatformsAndDefaultsAreQuiet) {
     ASSERT_EQ(d.size(), 1u);
     EXPECT_EQ(d[0].field, "_XBOX_enabled");
     EXPECT_TRUE(d[0].editor_only);
+}
+
+TEST(FmodDiff, SettingsOfANewerDesignerAreListedOnce) {
+    auto events = [](const std::string& a, const std::string& b) {
+        return project("S", "120", "10", "<eventgroup><name>G</name><event><name>A</name>" + a +
+                                             "</event><event><name>B</name>" + b + "</event></eventgroup>");
+    };
+    auto d = diff_projects(events("", ""), events("<newsetting>0</newsetting>", "<newsetting>0</newsetting>"));
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].object, "every event");
+    EXPECT_TRUE(d[0].editor_only);
+    // Different values: someone set them.
+    d = diff_projects(events("", ""), events("<newsetting>0</newsetting>", "<newsetting>3</newsetting>"));
+    ASSERT_EQ(d.size(), 2u);
+    EXPECT_FALSE(d[1].editor_only);
 }
 
 TEST(FmodDiff, WarnsAboutLengthsBetweenTwoBeats) {

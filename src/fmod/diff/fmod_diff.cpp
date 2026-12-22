@@ -98,7 +98,7 @@ FmodNode envelope(const FevEffectEnvelope& e, size_t index, const FevEvent& ev) 
     for (const auto& pt : e.points)
         points += (points.empty() ? "" : ", ") + text(pt.position) + "=" + text(pt.value) +
                   " (curve " + text(pt.curve_shape) + ")";
-    for (uint32_t i : e.point_indices) points += (points.empty() ? "#" : ", #") + text(i);
+    // e.point_indices only says where a 4.36 file keeps these points.
     b.f("points", points);
     return b.n;
 }
@@ -130,8 +130,10 @@ FmodNode event(const FevEvent& e, const FevFile& fev) {
      .f("spawn intensity", e.spawn_intensity)
      .f("spawn intensity randomization", e.spawn_intensity_randomization)
      .f("auto distance filtering", e.auto_distance_filtering)
-     .f("distance filter frequency", e.distance_filter_centre_freq)
      .f("simple event word", e.simple_event_word).f("category count", e.category_instance_count);
+    // 4.32 files have no such setting. "auto distance filtering" tells whether it is used.
+    if (fev.version >= 0x00410000)
+        b.n.fields.push_back({"distance filter frequency", text(e.distance_filter_centre_freq), false, true});
     user_properties(b, e.user_properties);
     for (const auto& p : e.parameters) {
         Builder q("parameter", p.name);
@@ -181,7 +183,11 @@ FmodNode sound_definition(const FevSoundDefinition& d, const FevFile& fev) {
     Builder b("sound definition", d.name);
     if (d.config_index < fev.sound_definition_configs.size()) {
         const auto& c = fev.sound_definition_configs[d.config_index];
-        b.f("play mode", choice(c.play_mode, {"sequential", "random", "random, no repeat",
+        // Newer files number the play modes differently, and have some 4.32 lacks.
+        FevPlayMode mode = c.play_mode;
+        const bool known = fev.version < 0x00410000 ||
+                           fev_play_mode_from_v41(static_cast<uint32_t>(c.play_mode), mode);
+        b.f("play mode", !known ? "newer mode " + text(c.play_mode) : choice(mode, {"sequential", "random", "random, no repeat",
              "sequential, event restart", "shuffle", "programmer selected", "shuffle, global", "sequential, global"}))
          .f("spawn time min", c.spawn_time_min).f("spawn time max", c.spawn_time_max)
          .f("max spawned sounds", c.maximum_spawned_sounds).f("spawn count", c.spawn_count)
@@ -419,7 +425,7 @@ FmodNode project_object(pugi::xml_node e, const ProjectNames& names, bool editor
         n.key = raw;
     }
     for (auto a : e.attributes())
-        n.fields.push_back({a.name(), names.value(a.name(), a.value()), false, a.value()});
+        n.fields.push_back({a.name(), names.value(a.name(), a.value()), false, false, a.value()});
     read_element(n, e, "", names, editor);
     return n;
 }
@@ -440,6 +446,22 @@ void read_element(FmodNode& into, pugi::xml_node e, const std::string& prefix, c
         // Designer adds this to every event when it saves; 1 is the default.
         if (tag == "_PC_enabled" && std::string(c.child_value()) == "1") continue;
         const bool leaf = !has_elements(c) && !c.first_attribute();
+        if (tag == "CueSheet") {  // "cue, theme, cue, theme, ..."
+            std::vector<std::string> ids(1);
+            for (const char* p = c.child_value(); *p; ++p) {
+                if (*p == ',') ids.emplace_back();
+                else if (*p != ' ') ids.back() += *p;
+            }
+            for (size_t i = 0; i + 1 < ids.size(); i += 2) {
+                FmodNode cue;
+                cue.kind = "cue";
+                cue.key = ids[i];
+                cue.name = names.value("CueID", ids[i]);
+                cue.fields.push_back({"plays theme", names.value("ThemeID", ids[i + 1]), quiet, false, ids[i + 1]});
+                into.children.push_back(std::move(cue));
+            }
+            continue;
+        }
         if (leaf) {
             const std::string v = names.value(tag, c.child_value());
             if (const auto it = field_at.find(tag); it != field_at.end()) {
@@ -447,7 +469,7 @@ void read_element(FmodNode& into, pugi::xml_node e, const std::string& prefix, c
                 into.fields[it->second].same_as += std::string("; ") + c.child_value();
             } else {
                 field_at[tag] = into.fields.size();
-                into.fields.push_back({prefix + tag, v, quiet, c.child_value()});
+                into.fields.push_back({prefix + tag, v, quiet, false, c.child_value()});
             }
         } else if (c.first_attribute() || !label_of(c).empty() || count[tag] > 1) {
             into.children.push_back(project_object(c, names, quiet));
@@ -478,13 +500,14 @@ void compare(const FmodNode& a, const FmodNode& b, const std::string& path, std:
     for (const auto& f : a.fields) {
         const auto it = fb.find(f.name);
         const bool quiet = a.editor_only || f.editor_only;
-        if (it == fb.end()) out.push_back({Type::Removed, path, f.name, f.value, "", quiet});
+        if (it == fb.end() && f.optional) continue;
+        if (it == fb.end()) out.push_back({Type::Removed, path, f.name, f.value, "", quiet, a.kind});
         else if (f.same_as.empty() || it->second->same_as.empty() ? it->second->value != f.value
                                                                   : it->second->same_as != f.same_as)
             out.push_back({Type::Changed, path, f.name, f.value, it->second->value, quiet});
     }
     for (const auto& f : b.fields)
-        if (!fa.count(f.name)) out.push_back({Type::Added, path, f.name, "", f.value, b.editor_only || f.editor_only});
+        if (!fa.count(f.name) && !f.optional) out.push_back({Type::Added, path, f.name, "", f.value, b.editor_only || f.editor_only, b.kind});
 
     // Match children by kind and key; repeats are matched in order.
     using Key = std::pair<std::pair<std::string, std::string>, int>;
@@ -536,7 +559,9 @@ FmodNode fmod_tree(const FevFile& fev) {
     Builder b("project", fev.project_name);
     char version[16];
     std::snprintf(version, sizeof version, "0x%08x", fev.version);
-    b.f("project name", fev.project_name).f("format version", version);
+    b.f("project name", fev.project_name)
+     .f("format version", std::string(version) + (fev.version == 0x00400000 ? " (FMOD 4.32)"
+                                                  : fev.version == 0x00450000 ? " (FMOD 4.36)" : ""));
     for (const auto& k : fev.banks) {
         Builder q("bank", k.name);
         q.f("load mode", k.load_mode == FevBankLoadMode::STREAM_FROM_DISK ? "stream from disk"
@@ -577,8 +602,39 @@ FmodNode fmod_tree_from_project(std::string_view xml) {
 }
 
 std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after) {
+    std::vector<FmodChange> all;
+    compare(before, after, "", all);
+
+    // Which values each setting has, by kind of object.
+    using Setting = std::pair<std::string, std::string>;
+    using Values = std::map<Setting, std::map<std::string, size_t>>;
+    auto collect = [](const auto& self, const FmodNode& n, Values& into) -> void {
+        for (const auto& f : n.fields) ++into[{n.kind, f.name}][f.value];
+        for (const auto& c : n.children) self(self, c, into);
+    };
+    Values in_before, in_after;
+    collect(collect, before, in_before);
+    collect(collect, after, in_after);
+
     std::vector<FmodChange> out;
-    compare(before, after, "", out);
+    std::set<Setting> listed;
+    for (auto& c : all) {
+        const Setting s{c.kind, c.field};
+        const bool added = c.type == FmodChange::Type::Added;
+        if (!c.field.empty() && (added || c.type == FmodChange::Type::Removed) &&
+            !(added ? in_before : in_after).count(s)) {
+            const auto& values = (added ? in_after : in_before)[s];
+            size_t total = 0;
+            for (const auto& [value, n] : values) total += n;
+            const size_t same = values.at(added ? c.after : c.before);
+            if (same * 2 > total) {
+                if (!listed.insert(s).second) continue;
+                c.object = (same == total ? "every " : "most ") + c.kind;
+                c.editor_only = true;
+            }
+        }
+        out.push_back(std::move(c));
+    }
     return out;
 }
 

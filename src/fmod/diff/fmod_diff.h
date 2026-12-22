@@ -10,11 +10,14 @@ namespace lu::assets {
 // Compares two FMOD event files (.fev), or two FMOD Designer projects (.fdp), object by
 // object: events, sound definitions, music segments and so on are matched by name or ID,
 // and each setting that differs is listed under a readable name.
+// The two files may come from different FMOD versions: what LU's 4.32 (0x00400000) and
+// 1.11's 4.36 (0x00450000) .fev files hold in different ways is compared by meaning.
 
 struct FmodField {
     std::string name;
     std::string value;
     bool editor_only = false;   // kept by Designer for itself: it does not reach the .fev
+    bool optional = false;      // not every format has it: compared only when both files do
     std::string same_as{};      // compared instead of value, when set: the ID behind a name
 };
 
@@ -34,6 +37,7 @@ struct FmodChange {
     std::string field;          // empty when the whole object was added, removed or moved
     std::string before, after;
     bool editor_only = false;
+    std::string kind{};         // the object's kind
 };
 
 FmodNode fmod_tree(const FevFile& fev);
@@ -41,6 +45,8 @@ FmodNode fmod_tree(const FevFile& fev);
 // Throws FevError when the text is not a Designer project.
 FmodNode fmod_tree_from_project(std::string_view fdp_xml);
 
+// A setting that one file has on no object of a kind comes from another Designer version. The
+// value most objects have is listed once, as editor only, and other values one by one.
 std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after);
 
 // Music segments of a project whose built length depends on how a file's length was rounded.
