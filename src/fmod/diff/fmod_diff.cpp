@@ -617,7 +617,6 @@ std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after)
     collect(collect, after, in_after);
 
     std::vector<FmodChange> out;
-    std::set<Setting> listed;
     for (auto& c : all) {
         const Setting s{c.kind, c.field};
         const bool added = c.type == FmodChange::Type::Added;
@@ -627,11 +626,7 @@ std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after)
             size_t total = 0;
             for (const auto& [value, n] : values) total += n;
             const size_t same = values.at(added ? c.after : c.before);
-            if (same * 2 > total) {
-                if (!listed.insert(s).second) continue;
-                c.object = (same == total ? "every " : "most ") + c.kind;
-                c.editor_only = true;
-            }
+            if (same * 2 > total) c.editor_only = c.filled_in = true;
         }
         out.push_back(std::move(c));
     }

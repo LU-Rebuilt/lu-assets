@@ -38,6 +38,7 @@ struct FmodChange {
     std::string before, after;
     bool editor_only = false;
     std::string kind{};         // the object's kind
+    bool filled_in = false;     // a setting only another Designer version has, at its usual value
 };
 
 FmodNode fmod_tree(const FevFile& fev);
@@ -46,7 +47,7 @@ FmodNode fmod_tree(const FevFile& fev);
 FmodNode fmod_tree_from_project(std::string_view fdp_xml);
 
 // A setting that one file has on no object of a kind comes from another Designer version. The
-// value most objects have is listed once, as editor only, and other values one by one.
+// value most objects have is marked filled_in, and editor only.
 std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after);
 
 // Music segments of a project whose built length depends on how a file's length was rounded.

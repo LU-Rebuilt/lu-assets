@@ -133,15 +133,17 @@ TEST(FmodDiff, OtherPlatformsAndDefaultsAreQuiet) {
     EXPECT_TRUE(d[0].editor_only);
 }
 
-TEST(FmodDiff, SettingsOfANewerDesignerAreListedOnce) {
+TEST(FmodDiff, SettingsOfANewerDesignerAreMarked) {
     auto events = [](const std::string& a, const std::string& b) {
         return project("S", "120", "10", "<eventgroup><name>G</name><event><name>A</name>" + a +
                                              "</event><event><name>B</name>" + b + "</event></eventgroup>");
     };
     auto d = diff_projects(events("", ""), events("<newsetting>0</newsetting>", "<newsetting>0</newsetting>"));
-    ASSERT_EQ(d.size(), 1u);
-    EXPECT_EQ(d[0].object, "every event");
-    EXPECT_TRUE(d[0].editor_only);
+    ASSERT_EQ(d.size(), 2u);
+    for (const auto& c : d) {
+        EXPECT_TRUE(c.filled_in);
+        EXPECT_TRUE(c.editor_only);
+    }
     // Different values: someone set them.
     d = diff_projects(events("", ""), events("<newsetting>0</newsetting>", "<newsetting>3</newsetting>"));
     ASSERT_EQ(d.size(), 2u);
