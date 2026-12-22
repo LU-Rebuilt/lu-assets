@@ -225,7 +225,7 @@ PsbEmitterInfo psb_track_info(const PsbAnimTrack& track, float frame) {
 }
 
 PsbParticle psb_spawn_particle(const PsbFile& psb, const PsbEmitterInfo& info,
-                               const float m[16], std::mt19937& rng) {
+                               ParticleMode mode, const float m[16], std::mt19937& rng) {
     PsbParticle p{};
     V3 pos, dir;
     emission_place(psb, info, rng, pos, dir);
@@ -238,8 +238,7 @@ PsbParticle psb_spawn_particle(const PsbFile& psb, const PsbEmitterInfo& info,
     float spin = lerp(info.rot_min, info.rot_var, rand01(rng));
     if (info.flags & 0x400000) spin = -spin;                              // always negative
     else if (!(info.flags & 0x200000) && rand01(rng) >= 0.5f) spin = -spin;  // either way
-    const auto mode = decode_particle_mode(psb.flags);
-    if (mode == ParticleMode::VelocityStreak || mode == ParticleMode::VelocityStreakNoDrag)
+    if (mode == ParticleMode::FacingY || mode == ParticleMode::AwayFromEmitter)
         spin = -spin;
     p.spinRate = p.rotation = spin;
 
@@ -340,7 +339,10 @@ void PsbEmitter::update(const PsbFile& psb, const float m[16], const PsbClock& c
         carry += wanted - static_cast<float>(count);
         if (carry >= 1.0f) { carry -= 1.0f; ++count; }
         count = std::min(count, static_cast<int>(now.max_particles) - static_cast<int>(particles.size()));
-        for (int i = 0; i < count; ++i) particles.push_back(psb_spawn_particle(psb, now, m, rng));
+        for (int i = 0; i < count; ++i) {
+            particles.push_back(psb_spawn_particle(psb, now, mode, m, rng));
+            particles.back().mirrored = rsx && rand01(rng) < 0.5f;
+        }
 
         if (s == clock.steps) break;  // the last step is the update below
         for (PsbParticle& p : particles) {
@@ -388,16 +390,93 @@ float psb_lerp_size(const PsbParticle& p, const PsbEmitterInfo& psb, float t) {
     return size * PSB_SIZE_SCALE;
 }
 
-float psb_emitter_rotation(const PsbEmitterInfo& info) {
+float psb_emitter_rotation(const PsbEmitterInfo& info, ParticleMode mode) {
     const float angle = info.rotation[0] * PSB_DEG_TO_RAD;
-    switch (decode_particle_mode(info.flags)) {
+    switch (mode) {
         case ParticleMode::Billboard:
-        case ParticleMode::BillboardNeg:
-        case ParticleMode::BillboardNeg2:
-        case ParticleMode::Model3:
+        case ParticleMode::FacingX:
+        case ParticleMode::FlatOnEmitter:
+        case ParticleMode::UprightY:
             return -angle;
         default:
             return angle;
+    }
+}
+
+bool psb_is_rectangle(const PsbEmitterInfo& file) {
+    return (file.flags & 0x8000000) || ((file.volume_type >> 8) & 0xff) == 1;
+}
+
+void psb_sprite_corners(const PsbParticle& p, const PsbEmitterInfo& info, ParticleMode mode,
+                        bool rectangle, float size, const float m[16], const float object[16],
+                        const PsbCamera& cam, float out[4][3]) {
+    auto cross = [](V3 a, V3 b) {
+        return V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    };
+    const V3 look{cam.look[0], cam.look[1], cam.look[2]};
+    const V3 up{cam.up[0], cam.up[1], cam.up[2]};
+    const V3 emitter_y{m[4], m[5], m[6]}, emitter_z{m[8], m[9], m[10]};
+
+    V3 n, w;  // the way it faces, and along its width
+    switch (mode) {
+        case ParticleMode::Billboard:
+            n = normalized({cam.place[0] - p.x, cam.place[1] - p.y, cam.place[2] - p.z});
+            w = normalized(cross(up, n));
+            break;
+        case ParticleMode::FacingX: n = {1, 0, 0}; w = {0, 1, 0}; break;
+        case ParticleMode::FacingY: n = {0, -1, 0}; w = {1, 0, 0}; break;
+        case ParticleMode::FacingObjectX:
+            // LU keeps this matrix the other way round from the emitter's, and takes its
+            // first row: the X parts of the object's axes, not its X axis.
+            n = {-object[0], -object[4], -object[8]};
+            w = {0, 1, 0};
+            break;
+        case ParticleMode::FlatOnEmitter: n = emitter_y; w = emitter_z; break;
+        case ParticleMode::AwayFromEmitter:
+            n = normalized({p.x - m[12], p.y - m[13], p.z - m[14]});
+            w = normalized(cross(emitter_z, n));
+            break;
+        case ParticleMode::AlongVelocity: {
+            // Not normalized: it gets narrower as it flies towards the camera.
+            const V3 v = normalized({p.vx, p.vy, p.vz});
+            w = cross(v, look);
+            n = cross(w, v);
+            break;
+        }
+        case ParticleMode::Upright:
+        case ParticleMode::Upright2:
+            n = normalized({-look.x, 0, -look.z});
+            w = {cam.right[0], cam.right[1], cam.right[2]};
+            break;
+        case ParticleMode::UprightY:
+            n = normalized({-look.x, 0, -look.z});
+            w = normalized(cross({0, 1, 0}, n));
+            break;
+    }
+
+    // Turn the width around the way it faces. LU uses this full form, and it matters: the two
+    // are not always at right angles or of length 1.
+    const float a = p.rotation + psb_emitter_rotation(info, mode);
+    const float c = std::cos(a), s = std::sin(a);
+    const V3 side = cross(n, w);
+    const float along = (n.x * w.x + n.y * w.y + n.z * w.z) * (1.0f - c);
+    const V3 turned{w.x * c - side.x * s + n.x * along, w.y * c - side.y * s + n.y * along,
+                    w.z * c - side.z * s + n.z * along};
+    // Then the height is squared up to unit length, and the width follows from it.
+    const V3 hh = normalized(cross(n, turned));
+    const V3 ww = cross(hh, n);
+    const float half_w = size * info.scale[0] * (p.mirrored ? -1.0f : 1.0f);
+    const float half_h = size * info.scale[1];
+
+    static constexpr float kRectangle[4][2] = {{-0.7071f, 0.7071f}, {-0.7071f, -0.7071f},
+                                               {0.7071f, 0.7071f}, {0.7071f, -0.7071f}};
+    static constexpr float kDiamond[4][2] = {{0, 1}, {-1, 0}, {1, 0}, {0, -1}};
+    for (int i = 0; i < 4; ++i) {
+        const float x = (rectangle ? kRectangle : kDiamond)[i][0];
+        const float y = (rectangle ? kRectangle : kDiamond)[i][1];
+        out[i][0] = p.x + ww.x * x * half_w + hh.x * y * half_h;
+        out[i][1] = p.y + ww.y * x * half_w + hh.y * y * half_h;
+        out[i][2] = p.z + ww.z * x * half_w + hh.z * y * half_h;
     }
 }
 

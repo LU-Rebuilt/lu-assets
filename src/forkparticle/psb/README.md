@@ -324,20 +324,46 @@ In a 1.10.64 client, these lines appear: TRANSFORM 11,512 times, TRAIL/ROT 11,34
 
 The flags field encodes two independent systems:
 
-### Particle Rendering Mode (decoded by FUN_010cdbf0)
+### Particle mode
 
-| Flag Bit | Mode | Name | Description |
-|----------|------|------|-------------|
-| (none) | 0 | Billboard | Camera-facing quad (default) |
-| 0x8 | 1 | Billboard (neg rot) | Camera-facing, negated initial rotation |
-| 0x10 | 2 | Velocity Streak | Quad stretches along velocity (sparks) |
-| 0x20 | 3 | Billboard Alt | Billboard variant |
-| 0x40 | 4 | Billboard (neg rot 2) | Camera-facing, negated rotation |
-| 0x80000 | 5 | Velocity Streak (no drag) | Velocity-aligned, often paired with 0x100 |
-| 0x4000000 | 6 | 3D Model | DirectX .PAX mesh (GeomObjectDLL) |
-| 0x800000 | 7 | 3D Model (2) | .PAX mesh variant |
-| 0x1000000 | 8 | 3D Model (neg rot) | .PAX mesh, negated rotation |
-| 0x2000000 | 9 | 3D Model (4) | .PAX mesh variant |
+`sub_010cdbf0` picks the mode from the first of these flags that is set, unless
+the effect's FACING is negative (then it is 0). It decides which way the sprite
+faces (`sub_01098560`). All of them are flat sprites: LU's emitter code draws no
+meshes, and nothing stretches a sprite by its speed.
+
+| Flag | Mode | Faces (N) | Width along (W) |
+|------|------|-----------|-----------------|
+| (none) | 0 | The camera's place | up x N |
+| 0x8 | 1 | +X | +Y |
+| 0x10 | 2 | -Y: flat | +X |
+| 0x20 | 3 | Minus the first row of the attached object's matrix | +Y |
+| 0x40 | 4 | The emitter's Y: flat on the emitter | The emitter's Z |
+| 0x80000 | 5 | Away from the emitter's place | emitter's Z x N |
+| 0x4000000 | 6 | W x velocity: its height lies along the velocity | velocity x look, not made unit length |
+| 0x800000 | 7 | Back along the camera's look, made level | The camera's right |
+| 0x1000000 | 8 | As 7 | +Y x N: always upright |
+| 0x2000000 | 9 | The same code as 7 | |
+
+Then:
+
+1. W is turned around N by the particle's rotation plus *ROTATION (degrees,
+   negated for modes 0, 1, 4 and 8). For modes 2 and 5, the spin is negated at
+   birth.
+2. `H = normalize(N x W)`, then `W = H x N`.
+3. W is scaled by `size * scale[0] * 0.5` (negated for a particle mirrored by
+   RSX), and H by `size * scale[1] * 0.5`.
+4. The corners depend on the shape (`frkPPropertyGetShape` 0x007cead0). It is a
+   rectangle if flags & 0x8000000 is set or the second byte of 0xe8 is 1:
+   (H-W), -(H+W), (H+W), (W-H), each times 0.7071. Otherwise it is a diamond:
+   H, -W, W, -H.
+5. Their texture coordinates are (u0,v0), (u0,v1), (u1,v0), (u1,v1).
+
+The colour is the particle's times *TINT, all four channels times the emitter's
+distance fade.
+
+`psb_sprite_corners` does this. It was compared with the client's own
+instructions, replayed outside the game, on 600 random cases covering every mode
+and shape: the largest difference was 0.000006.
 
 ### Behavior Flags (independent of mode)
 

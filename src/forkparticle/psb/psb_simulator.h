@@ -10,7 +10,9 @@
 //   sub_0109bb30  the per-particle update; sub_01093fc0 its physics
 //   sub_010a1c80  particles that follow the path curve
 //
-// Not covered: child emitters (reference assets), RSX mirroring and distance fading.
+//   sub_01098560  a sprite's corners
+//
+// Not covered: child emitters (reference assets) and distance fading.
 
 #include "forkparticle/psb/psb_types.h"
 
@@ -27,48 +29,32 @@ constexpr float PSB_SIZE_SCALE = 0.5f;       // DOUBLE_015fcc48
 constexpr float PSB_DEG_TO_RAD = 3.14159265f / 180.0f;
 constexpr float PSB_PI = 3.14159265f;
 
-// Particle rendering mode — decoded from PSB flags (PSB+0x68) by FUN_010cdbf0.
-// This is NOT the same as blend_mode (EBLENDMODE at PSB+0x10C).
-//
-// RE SOURCE: FUN_010cdbf0 (legouniverse.exe), RenderParticleDLL.dll,
-//            GeomObjectDLL.dll (.PAX DirectX mesh loading)
-//
-// Modes 0-5: Sprite-based (billboard quads rendered by RenderParticleDLL.dll)
-// Modes 6-9: Model-based (3D meshes in .PAX format rendered by GeomObjectDLL.dll)
-//
-// Billboard modes (0,1,3,4): camera-facing quad with per-particle rotation.
-//   Modes 1,4,8 negate the emitter's initial rotation (PSB+0x98) — FUN_01092450.
-//
-// Velocity-aligned modes (2,5): quad stretches along velocity direction to
-//   create streak/spark effects. Spin is negated — FUN_01097c60.
-//   Mode 5 is often paired with flags & 0x100 which skips drag/forces.
-//
-// Model modes (6-9): each particle renders a DirectX .x mesh (.PAX file)
-//   instead of a billboard quad. Loaded by GeomObjectDLL.dll.
+// Which way a sprite faces: the emitter instance's +0x20, set from the .psb's flags by
+// sub_010cdbf0 when the effect's FACING is >= 0, and used by sub_01098560. Every mode draws a
+// flat sprite. "Object" is what the effect is attached to.
 enum class ParticleMode : int {
-    Billboard = 0,          // Camera-facing billboard (default)
-    BillboardNeg = 1,       // Camera-facing, negated initial rotation
-    VelocityStreak = 2,     // Quad stretched along velocity direction (sparks, streaks)
-    BillboardAlt = 3,       // Billboard variant
-    BillboardNeg2 = 4,      // Camera-facing, negated initial rotation
-    VelocityStreakNoDrag = 5,// Velocity-aligned, often skips drag (flags & 0x100)
-    Model1 = 6,             // 3D mesh particle (GeomObjectDLL, .PAX format)
-    Model2 = 7,             // 3D mesh variant
-    Model3 = 8,             // 3D mesh, negated rotation
-    Model4 = 9,             // 3D mesh variant
+    Billboard = 0,      // faces the camera
+    FacingX = 1,        // 0x8       faces +X, width along +Y
+    FacingY = 2,        // 0x10      faces -Y (flat), width along +X
+    FacingObjectX = 3,  // 0x20      faces -(the X parts of the object's axes), width along +Y
+    FlatOnEmitter = 4,  // 0x40      faces the emitter's Y, width along its Z
+    AwayFromEmitter = 5,// 0x80000   faces away from the emitter's place
+    AlongVelocity = 6,  // 0x4000000 height along the velocity, turned to the camera
+    Upright = 7,        // 0x800000  faces the camera's level direction, width along its right
+    UprightY = 8,       // 0x1000000 the same, but always upright
+    Upright2 = 9,       // 0x2000000 the same code as 7
 };
 
-// Decode particle rendering mode from PSB flags — matches FUN_010cdbf0
 inline ParticleMode decode_particle_mode(uint32_t flags) {
-    if      (flags & 0x8)       return ParticleMode::BillboardNeg;
-    else if (flags & 0x10)      return ParticleMode::VelocityStreak;
-    else if (flags & 0x20)      return ParticleMode::BillboardAlt;
-    else if (flags & 0x40)      return ParticleMode::BillboardNeg2;
-    else if (flags & 0x80000)   return ParticleMode::VelocityStreakNoDrag;
-    else if (flags & 0x4000000) return ParticleMode::Model1;
-    else if (flags & 0x800000)  return ParticleMode::Model2;
-    else if (flags & 0x1000000) return ParticleMode::Model3;
-    else if (flags & 0x2000000) return ParticleMode::Model4;
+    if      (flags & 0x8)       return ParticleMode::FacingX;
+    else if (flags & 0x10)      return ParticleMode::FacingY;
+    else if (flags & 0x20)      return ParticleMode::FacingObjectX;
+    else if (flags & 0x40)      return ParticleMode::FlatOnEmitter;
+    else if (flags & 0x80000)   return ParticleMode::AwayFromEmitter;
+    else if (flags & 0x4000000) return ParticleMode::AlongVelocity;
+    else if (flags & 0x800000)  return ParticleMode::Upright;
+    else if (flags & 0x1000000) return ParticleMode::UprightY;
+    else if (flags & 0x2000000) return ParticleMode::Upright2;
     return ParticleMode::Billboard;
 }
 
@@ -86,6 +72,7 @@ struct PsbParticle {
     float sizeMid = 0;                // lerp(tscale_var, trans_scale, random)
     float sizeEnd = 0;                // lerp(fscale_var, final_scale, random)
     int texStartIdx = 0;              // first texture frame
+    bool mirrored = false;            // RSX: drawn with its width negated
     // Path followers only (flags & 0x100)
     float pathOffset[3] = {};         // distance from the path
     float pathSpin = 0;               // angle around it (flags & 0x400)
@@ -106,6 +93,8 @@ struct PsbEmitter {
     std::vector<PsbParticle> particles;
     bool loop = false;            // the effect file's LOOP
     bool dead = false;            // the track ended without LOOP: LU removes the emitter
+    bool rsx = false;             // the effect file's RSX: half the particles are mirrored
+    ParticleMode mode = ParticleMode::Billboard;  // decode_particle_mode() if FACING >= 0
     float emissionScale = 1.0f;   // multiplies the emission rate. Not in LU: for previews
 
     // The emitter's values now: the file's, or the animation track's.
@@ -135,7 +124,7 @@ PsbEmitterInfo psb_track_info(const PsbAnimTrack& track, float frame);
 // Spawn a single particle (sub_01097c60). info: the emitter's values now. psb: the file,
 // for its volume and path.
 PsbParticle psb_spawn_particle(const PsbFile& psb, const PsbEmitterInfo& info,
-                               const float transform[16], std::mt19937& rng);
+                               ParticleMode mode, const float transform[16], std::mt19937& rng);
 
 // One physics step for one particle (sub_01093fc0). emitter: the emitter's position.
 void psb_physics_step(PsbParticle& p, const PsbEmitterInfo& info, const float emitter[3],
@@ -144,14 +133,29 @@ void psb_physics_step(PsbParticle& p, const PsbEmitterInfo& info, const float em
 // Particle color at normalized age t (0 = birth, 1 = death). 3-phase lerp (FUN_0109bb30).
 PsbColor psb_lerp_color(const PsbEmitterInfo& info, float t);
 
-// Particle size at normalized age t, times 0.5. A sprite reaches this times info.scale[0]
-// to each side, and times info.scale[1] up and down (sub_01098560, sub_01092450).
+// Particle size at normalized age t, times 0.5.
 float psb_lerp_size(const PsbParticle& p, const PsbEmitterInfo& info, float t);
 
 // Emitter rotation to add to each particle's, in radians (*ROTATION, sub_01092450).
-float psb_emitter_rotation(const PsbEmitterInfo& info);
+float psb_emitter_rotation(const PsbEmitterInfo& info, ParticleMode mode);
 
 // Texture frame, out of `frames`, at the particle's shownAge.
 int psb_texture_index(const PsbEmitterInfo& info, const PsbParticle& p, int frames);
+
+// The camera, in world space. right = look x up.
+struct PsbCamera {
+    float look[3] = {0, 0, -1}, up[3] = {0, 1, 0}, right[3] = {1, 0, 0}, place[3] = {};
+};
+
+// Rectangles reach their corners; other sprites are diamonds, standing on a corner
+// (frkPPropertyGetShape 0x007cead0).
+bool psb_is_rectangle(const PsbEmitterInfo& file);
+
+// A sprite's four corners (sub_01098560). size: psb_lerp_size(). emitter and object: 4x4
+// column-major matrices, the emitter's in world space. The corners' texture coordinates are
+// (u0,v0) (u0,v1) (u1,v0) (u1,v1); as a quad, draw them in the order 0 1 3 2.
+void psb_sprite_corners(const PsbParticle& p, const PsbEmitterInfo& info, ParticleMode mode,
+                        bool rectangle, float size, const float emitter[16],
+                        const float object[16], const PsbCamera& camera, float out[4][3]);
 
 } // namespace lu::assets
