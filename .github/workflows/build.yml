@@ -1,0 +1,91 @@
+name: Build
+
+# The one build that CI and Release share. Linux goes first: a mistake that shows
+# there costs no Windows or macOS machine.
+
+on:
+  workflow_call:
+    inputs:
+      test_arm64:
+        description: Also run the tests on an arm64 Mac (scarce, so not for every push to main)
+        type: boolean
+        default: false
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libsqlite3-dev
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  windows:
+    name: Windows
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  macos:
+    name: macOS (x86_64 and arm64)
+    needs: linux
+    # Intel machines: GitHub reports a capacity shortage only for its arm64 Macs, whose jobs are
+    # cancelled when no machine turns up. Xcode builds both architectures here; this machine
+    # runs the x86_64 tests.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # Homebrew's libraries are for one architecture only; the system's are for both.
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" "-DCMAKE_IGNORE_PREFIX_PATH=/usr/local;/opt/homebrew"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  macos-arm64:
+    name: macOS arm64 tests
+    needs: [windows, macos]
+    if: inputs.test_arm64
+    # Last, when all else has passed, because these machines are scarce (see above).
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
