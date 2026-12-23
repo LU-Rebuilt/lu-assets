@@ -6,6 +6,10 @@ on:
   push:
     branches: [main, 'ci/**']
     paths-ignore: ['**.md', LICENSE]
+  # macOS once a day for main: GitHub is short of Macs, and a job without a machine fails the whole run.
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths-ignore: ['**.md', LICENSE]
@@ -47,5 +51,29 @@ jobs:
           fi
           echo "All commits follow conventional commit format."
 
+  # The daily run is for new commits only.
+  changed:
+    name: Anything new
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.last.outputs.build }}
+    steps:
+      - id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          built=
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            built=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -e schedule -s success -L 1 --json headSha --jq '.[].headSha')
+          fi
+          if [ "$built" = "$GITHUB_SHA" ]; then build=false; else build=true; fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     uses: ./.github/workflows/build.yml
+    with:
+      macos: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
