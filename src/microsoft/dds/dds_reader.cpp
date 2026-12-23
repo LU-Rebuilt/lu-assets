@@ -119,12 +119,17 @@ uint64_t dds_surface_size(const DdsHeader& h) {
         uint64_t level = block_bytes
             ? std::max<uint64_t>(1, (w + 3) / 4) * std::max<uint64_t>(1, (ht + 3) / 4) * block_bytes
             : (w * bits + 7) / 8 * ht;
+        if (w <= 1 && ht <= 1 && d <= 1) { // every further level is this small; a broken header can claim billions
+            total += level * (mips - m);
+            break;
+        }
         total += level * d;
         w = std::max<uint64_t>(1, w / 2);
         ht = std::max<uint64_t>(1, ht / 2);
         d = std::max<uint64_t>(1, d / 2);
         if (total > (uint64_t(1) << 40)) return 0; // nonsense header; not sizeable
     }
+    if (total > (uint64_t(1) << 40)) return 0;
     return total * faces;
 }
 

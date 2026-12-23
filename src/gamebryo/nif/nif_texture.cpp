@@ -47,7 +47,7 @@ DdsImage nif_embedded_texture(const NifFile& nif, int32_t block) {
 
     const int64_t format = whole(o, "Pixel Format");
     if (format >= 4 && format <= 6) {  // DXT1, DXT3, DXT5
-        DdsFile dds;
+        DdsFile dds{};
         dds.width = dds.header.width = width;
         dds.height = dds.header.height = height;
         dds.header.size = 124;

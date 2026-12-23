@@ -200,6 +200,11 @@ TEST(DDS, SurfaceSizeCubeMapAndVolume) {
     EXPECT_EQ(v.surface_size, 4u * 4 * 4 * 3);
 }
 
+TEST(DDS, ImpossibleMipCountDoesNotHang) {
+    auto data = build_dds(4, 4, 0xFFFFFFFFu, DDPF_FOURCC, FOURCC_DXT1);
+    EXPECT_EQ(dds_parse_header(data).surface_size, 0xFFFFFFFFull * 8);
+}
+
 TEST(DDS, UnknownFourCcIsNotSized) {
     auto data = build_dds(64, 64, 1, DDPF_FOURCC, 0x31495441); // "ATI1"
     auto dds = dds_parse_header(data);
