@@ -1,6 +1,7 @@
 #include "netdevil/common/ldf/ldf_json.h"
 #include "netdevil/common/ldf/ldf_reader.h"
 
+#include <stdexcept>
 #include <string>
 
 using json = nlohmann::json;
@@ -38,6 +39,10 @@ void from_json(const json& j, LdfEntry& e) {
     e.type = static_cast<LdfType>(j.value("type", uint8_t(255)));
     e.raw_value = j.value("raw_value", "");
     e.type_id = j.value("type_id", e.type == LdfType::Unknown ? 255 : static_cast<int32_t>(e.type));
+    // The two say the same unless FDB-style text had an unknown type; an edit to one of them
+    // must not be dropped.
+    if (e.type != LdfType::Unknown && e.type_id != static_cast<int32_t>(e.type))
+        throw std::invalid_argument("LDF JSON: \"type\" and \"type_id\" of \"" + e.key + "\" disagree. Change both.");
     // The value raw_value stands for. A ',' or '\n' in it would end the entry when the text is
     // read again, so the .lvl writer refuses those.
     e.value = e.type_id == -1 ? LdfValue(std::string()) : ldf_parse_value(e.type, e.raw_value);

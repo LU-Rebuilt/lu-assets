@@ -177,6 +177,15 @@ TEST(LDF, JsonKeepsAValueWithACarriageReturn) {
     EXPECT_EQ(ldf_write_text({back}), "a=0:x\r\n");
 }
 
+TEST(LDF, JsonTypeAndTypeIdMustAgree) {
+    nlohmann::json j = ldf_parse_name_value("a=1:5")[0];
+    EXPECT_NO_THROW(j.get<LdfEntry>());
+    j["type_id"] = 3;
+    EXPECT_THROW(j.get<LdfEntry>(), std::invalid_argument);
+    j["type"] = 3;
+    EXPECT_EQ(j.get<LdfEntry>().type, LdfType::Float);
+}
+
 TEST(LDF, ClientBoolTakesOnlyZeroAndOne) {
     EXPECT_EQ(std::get<bool>(ldf_parse_value(LdfType::Bool, "1")), true);
     EXPECT_EQ(std::get<bool>(ldf_parse_value(LdfType::Bool, "0")), false);
