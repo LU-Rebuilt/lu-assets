@@ -16,7 +16,7 @@ Offset  Size  Type      Field
 ------  ----  ----      -----
 0x00    3     u8[3]     magic — "GFX" (uncompressed) or "CFX" (zlib-compressed)
                         Also accepts "FWS" / "CWS" (standard SWF)
-0x03    1     u8        version — SWF version (10 for LU client files)
+0x03    1     u8        version — SWF version (8, 9 or 10 in LU client files)
 0x04    4     u32       file_length — 8 + body size up to and including the End tag
 ```
 
@@ -66,25 +66,59 @@ Type  Name               Description
 
 ## Version
 
-GFX files contain a SWF version byte at offset 0x03. All LU client GFX files use **SWF version 10**. The version determines which SWF tag types and ActionScript features are available, though the reader handles all tags generically. The GFX/CFX magic bytes (vs. standard SWF's FWS/CWS) indicate Scaleform-specific extensions, but the version semantics follow the standard SWF specification.
+GFX files contain a SWF version byte at offset 0x03. Of the 1.10.64 files, 847 are version 8, 7 are version 9 and 156 are version 10. The version determines which SWF tag types and ActionScript features are available, though the reader handles all tags generically. The GFX/CFX magic bytes (vs. standard SWF's FWS/CWS) indicate Scaleform-specific extensions, but the version semantics follow the standard SWF specification.
 
 ## Key Details
 
 - Little-endian byte order
 - Magic: "GFX" (0x474658) or "CFX" (0x434658) for Scaleform; "FWS"/"CWS" for standard SWF
-- SWF version 10 in all LU client files
+- SWF versions 8, 9 and 10
 - RECT frame_size uses variable-length bit packing (5-bit count + 4 signed fields)
 - Tags with short_len == 63 use a following u32 for the actual length
-- Scaleform extension tags (type >= 1000) are proprietary; payloads stored as raw bytes
+- Scaleform extension tags (type >= 1000) are proprietary; the ones below are known
 - file_length does not count bytes after the End tag. 2,917 of the 2,969 distinct files have
   some (up to about 4 KB): leftovers of the exporter's buffer, which no player reads
 - The tag length may be stored as a u32 even when it is short; `GfxTag::long_form` keeps that
 
+## What is inside
+
+`gfx_content` (`gfx_content.h`) reads the records people want to see or change. Counts are of the
+1,010 files in 1.10.64.
+
+| Tag | Record | Count | Notes |
+|-----|--------|-------|-------|
+| 1000 | `GfxExporterInfo` | 1,010 | Version 0x0304, image format 14 (DDS) in every file |
+| 1001 | `GfxImage` | 2,604 | **Every bitmap is a `.dds` beside the movie**; none is embedded. The tag's size is the one in the movie; the file is stretched to it |
+| 1003 | `GfxGradient` | 495 | A gradient fill as a `.dds` |
+| 37 | `GfxEditText` | 1,259 | Text fields: 1,111 hold HTML. `%[ID]` in a text stands for a phrase of `locale.xml` |
+| 56, 71 | `GfxAssets` | 3,115 and 202 | Names of characters; what is taken from other movies |
+| 43 | label | 7,506 | Frame labels |
+| 12, 59 | `GfxScript` | 14,143 | ActionScript 2. 124,066 strings are in the list (constant pool) at the start of a script, 6,743 are pushed directly |
+
+Layout of 1000: `u16 version, [u32 flags from 0x010A], u16 image_format, str8 prefix, str8 swf_name`.
+Of 1001: `u16 id, u16 format, u16 width, u16 height, str8 export_name, str8 file`. Of 1003: `u16 id,
+u16 format, u16 size, str8 file`. A `str8` has its length in the first byte.
+
+Scripts of buttons (34) and placements (26, 70) stay bytes.
+
+## Drawing a movie
+
+`gfx_scene` (`gfx_scene.h`) turns a movie into what a renderer needs, in pixels: shapes and morph
+shapes as closed outlines with their fills and lines, fonts, texts, pictures, sprites and buttons, and
+what each frame places. It is read only. A tag it cannot read goes into `problems`, and the rest of the
+movie is still there; all 1,010 movies of 1.10.64 read without one.
+
+- A picture is only named: decode the `.dds` beside the movie with `dds_decode`
+- Fonts whose outlines the exporter took out have no glyphs. The game takes them from its font library
+- Of the scripts, only a frame that does nothing but `stop()` is understood
+- Filters (shadows, glows, blurs) are noted on a placement but not read
+
 ## Writing
 
 `gfx_write` builds the file from the header fields, the tags and the trailing bytes, and
-computes `file_length`. Tag payloads are bytes, so changing what is inside a tag means
-encoding that tag yourself. Compressed files use the zlib level named in the stream's
+computes `file_length`. To change what is inside a tag, encode its record with `gfx_encode`
+and put it in place with `gfx_replace_tag`, which also writes the sprites around it again.
+`gfx_with_pool` replaces the strings of a script. Compressed files use the zlib level named in the stream's
 header; the client files use 9 (2,918) and 6 (50).
 
 ## Round trip

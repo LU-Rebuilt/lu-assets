@@ -22,7 +22,7 @@ int signed_bits(int32_t v) {
 
 void write_rect(BinaryWriter& w, const GfxRect& r, int bits) {
     for (int32_t v : {r.x_min, r.x_max, r.y_min, r.y_max}) bits = std::max(bits, signed_bits(v));
-    if (bits > 31) throw GfxError("GFX: frame size does not fit the 31 bits a RECT can hold");
+    if (bits > 31) throw GfxError("GFX: a RECT does not fit the 31 bits a RECT can hold");
     uint8_t byte = 0;
     int filled = 0;
     auto put = [&](uint32_t v, int n) {
@@ -38,18 +38,31 @@ void write_rect(BinaryWriter& w, const GfxRect& r, int bits) {
 
 } // namespace
 
-std::vector<uint8_t> gfx_write(const GfxFile& f) {
+std::vector<uint8_t> gfx_write_rect(const GfxRect& rect, int bits) {
+    BinaryWriter w;
+    write_rect(w, rect, bits);
+    return std::move(w.data());
+}
+
+std::vector<uint8_t> gfx_write_tags(const std::vector<GfxTag>& tags) {
     BinaryWriter body;
-    write_rect(body, f.frame_size, f.rect_bits);
-    body.write_u16(f.frame_rate);
-    body.write_u16(f.frame_count);
-    for (const auto& t : f.tags) {
+    for (const auto& t : tags) {
         if (t.type > 0x3FF) throw GfxError("GFX: tag type " + std::to_string(t.type) + " does not fit 10 bits");
         const bool long_form = t.long_form || t.data.size() >= 0x3F;
         body.write_u16(static_cast<uint16_t>(t.type << 6 | (long_form ? 0x3F : t.data.size())));
         if (long_form) body.write_u32(static_cast<uint32_t>(t.data.size()));
         body.write_bytes(t.data.data(), t.data.size());
     }
+    return std::move(body.data());
+}
+
+std::vector<uint8_t> gfx_write(const GfxFile& f) {
+    BinaryWriter body;
+    write_rect(body, f.frame_size, f.rect_bits);
+    body.write_u16(f.frame_rate);
+    body.write_u16(f.frame_count);
+    const auto tags = gfx_write_tags(f.tags);
+    body.write_bytes(tags.data(), tags.size());
     const uint32_t length = static_cast<uint32_t>(8 + body.pos());
     body.write_bytes(f.trailing.data(), f.trailing.size());
     std::vector<uint8_t> payload = std::move(body.data());

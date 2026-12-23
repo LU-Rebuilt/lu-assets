@@ -127,6 +127,10 @@ static std::vector<GfxTag> parse_tags(const uint8_t* swf, size_t swf_size,
     return tags;
 }
 
+std::vector<GfxTag> gfx_parse_tags(std::span<const uint8_t> data, size_t& pos) {
+    return parse_tags(data.data(), data.size(), pos, pos);
+}
+
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------

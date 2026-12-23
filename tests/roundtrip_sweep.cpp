@@ -65,6 +65,7 @@
 #include "netdevil/gating/gating_writer.h"
 #include "netdevil/zone/hfv/hfv_reader.h"
 #include "netdevil/zone/hfv/hfv_writer.h"
+#include "scaleform/gfx/gfx_content.h"
 #include "scaleform/gfx/gfx_reader.h"
 #include "scaleform/gfx/gfx_writer.h"
 #include "netdevil/zone/lutriggers/lutriggers_reader.h"
@@ -708,7 +709,25 @@ int main(int argc, char* argv[]) {
         return same ? d : std::vector<uint8_t>{};
     };
     const RoundTripFunc gfx_rt = [](const std::vector<uint8_t>& d) {
-        return lu::assets::gfx_write(lu::assets::gfx_parse(d));
+        auto movie = lu::assets::gfx_parse(d);
+        // Every record that can be edited encodes back to its tag.
+        const auto content = lu::assets::gfx_content(movie);
+        auto same = [&](const auto& records) {
+            for (const auto& r : records)
+                if (lu::assets::gfx_encode(r.value) != lu::assets::gfx_tag_at(movie, r.path).data)
+                    throw std::runtime_error("GFX: a tag changes when it is encoded again");
+        };
+        same(content.images);
+        same(content.gradients);
+        same(content.texts);
+        same(content.exports);
+        same(content.imports);
+        for (const auto& s : content.scripts) {
+            const auto tag = lu::assets::gfx_tag_at(movie, s.path);
+            if (lu::assets::gfx_with_pool(tag.type, tag.data, s.value.pool) != tag.data)
+                throw std::runtime_error("GFX: a script changes when its strings are encoded again");
+        }
+        return lu::assets::gfx_write(movie);
     };
     const RoundTripFunc lutriggers_rt = [](const std::vector<uint8_t>& d) {
         return lu::assets::lutriggers_write(lu::assets::lutriggers_parse(d));

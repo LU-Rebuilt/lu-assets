@@ -16,7 +16,7 @@ namespace lu::assets {
 // === File Header (8 bytes, uncompressed) ===
 //   [0] u8[3]  magic    — "GFX" (uncompressed) or "CFX" (zlib-compressed)
 //                         Also accept standard SWF: "FWS" / "CWS"
-//   [3] u8     version  — SWF version (10 for LU client files)
+//   [3] u8     version  — SWF version (8, 9 or 10 in LU client files)
 //   [4] u32    file_len — uncompressed length (LE) up to and including the End tag; the
 //                         leftover bytes many files have after it are not counted.
 //
@@ -54,13 +54,11 @@ namespace lu::assets {
 //     76  = SymbolClass
 //     82  = DoABC            — ActionScript 3 bytecode
 //     88  = DefineFontName
-//     1000 = GFx custom tag (Scaleform-specific; format undocumented)
-//     1001 = GFx custom tag (Scaleform-specific; format undocumented)
-//     ... other Scaleform extension tags
+//     1000 = ExporterInfo, 1001 = DefineExternalImage, 1003 = DefineExternalGradient
+//            (Scaleform's own; see gfx_content.h)
 //
-//   All tag payloads are stored as raw bytes. Full SWF/GFx tag spec:
-//   SWF 19 specification (Adobe) for standard tags.
-//   Scaleform-specific tags (≥ 1000) are proprietary; raw storage only.
+//   Tag payloads are stored as bytes; gfx_content.h reads texts, images, names and
+//   scripts from them. Standard tags: SWF 19 specification (Adobe).
 
 struct GfxError : std::runtime_error {
     using std::runtime_error::runtime_error;
