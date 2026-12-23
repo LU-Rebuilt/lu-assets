@@ -89,17 +89,19 @@ std::string lower(std::string s) {
     return s;
 }
 
+// The names fdb_to_sqlite_direct writes, those of another converter in use (INT32, TEXT4,
+// TEXT_XML, BLOB_NONE; checked against 1.10.64's own types), and common SQL ones.
 FdbDataType fdb_type(const std::string& declared, const std::string& where) {
     std::string t = lower(declared);
     t = t.substr(0, t.find('('));   // VARCHAR(255)
     while (!t.empty() && t.back() == ' ') t.pop_back();
     if (t == "int32" || t == "integer" || t == "int") return FdbDataType::INT32;
     if (t == "real" || t == "float" || t == "double") return FdbDataType::REAL;
-    if (t == "text_4" || t == "text" || t == "varchar") return FdbDataType::TEXT_4;
-    if (t == "text_8") return FdbDataType::TEXT_8;
+    if (t == "text_4" || t == "text4" || t == "text" || t == "varchar") return FdbDataType::TEXT_4;
+    if (t == "text_8" || t == "text_xml") return FdbDataType::TEXT_8;
     if (t == "int_bool" || t == "boolean" || t == "bool") return FdbDataType::BOOL;
     if (t == "int64" || t == "bigint") return FdbDataType::INT64;
-    if (t == "none") return FdbDataType::NOTHING;
+    if (t == "none" || t == "blob_none") return FdbDataType::NOTHING;
     throw FdbError("SQLite to FDB: " + where + " has type \"" + declared + "\", which FDB has no match for");
 }
 

@@ -198,6 +198,14 @@ TEST(FdbWrite, SqliteTripKeepsEveryValue) {
     std::filesystem::remove(db);
 }
 
+TEST(FdbWrite, KnowsTheOtherConvertersTypes) {
+    TempFdb fdb("CREATE TABLE T (a INT32, b TEXT4, c TEXT_XML, d BLOB_NONE, e INT_BOOL, f INT64);", "");
+    std::vector<FdbDataType> types;
+    for (const auto& c : fdb_parse(fdb.readBytes()).at(0).columns) types.push_back(c.type);
+    EXPECT_EQ(types, (std::vector<FdbDataType>{FdbDataType::INT32, FdbDataType::TEXT_4, FdbDataType::TEXT_8,
+                                               FdbDataType::NOTHING, FdbDataType::BOOL, FdbDataType::INT64}));
+}
+
 TEST(FdbWrite, SqliteTextCanBeUtf8) {
     const std::string db = temp_path("lu_fdb_utf8") + ".sqlite";
     TempFdb fdb("CREATE TABLE T (id INTEGER, x TEXT);", "INSERT INTO T VALUES (1, CAST(x'646f65736e9274d8' AS TEXT));");
