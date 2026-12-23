@@ -38,6 +38,7 @@ if(NOT ZLIB_FOUND)
     FetchContent_Declare(zlib
         GIT_REPOSITORY https://github.com/madler/zlib.git
         GIT_TAG v1.3.1
+    GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(zlib)
     # zlib's CMake doesn't export ZLIB::ZLIB, create alias
@@ -68,6 +69,7 @@ if(NOT nlohmann_json_FOUND)
         nlohmann_json
         GIT_REPOSITORY https://github.com/nlohmann/json.git
         GIT_TAG v3.11.3
+    GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(nlohmann_json)
 endif()
@@ -77,6 +79,7 @@ FetchContent_Declare(
     pugixml
     GIT_REPOSITORY https://github.com/zeux/pugixml.git
     GIT_TAG v1.14
+    GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(pugixml)
 
@@ -84,7 +87,7 @@ FetchContent_MakeAvailable(pugixml)
 FetchContent_Declare(
     stb
     GIT_REPOSITORY https://github.com/nothings/stb.git
-    GIT_TAG master
+    GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7  # it has no releases; fixed, so that builds repeat
 )
 FetchContent_MakeAvailable(stb)
 
@@ -108,6 +111,7 @@ if(LU_ASSETS_BUILD_TESTS)
         googletest
         GIT_REPOSITORY https://github.com/google/googletest.git
         GIT_TAG v1.15.2
+    GIT_SHALLOW TRUE
     )
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
