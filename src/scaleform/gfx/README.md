@@ -99,7 +99,18 @@ Layout of 1000: `u16 version, [u32 flags from 0x010A], u16 image_format, str8 pr
 Of 1001: `u16 id, u16 format, u16 width, u16 height, str8 export_name, str8 file`. Of 1003: `u16 id,
 u16 format, u16 size, str8 file`. A `str8` has its length in the first byte.
 
-Scripts of buttons (34) and placements (26, 70) stay bytes.
+Scripts of buttons (34) and placements (26, 70) are not in it; `gfx_code` below lists them too.
+
+## Scripts
+
+`gfx_code` (`gfx_scene.h`) lists all code of a movie. 1.10.64's `res/ui` has 4,025 scripts on frames,
+2,851 that make classes, 548 on placed things (`onClipEvent`) and 1 on a button. `gfx_actions.h` shows
+one:
+
+- `gfx_decompile`: ActionScript 2 source. Every script of every known client's movies (3,336 different
+  ones) comes out completely. Names of local variables kept in registers, comments and layout are not in
+  the code; `_loc2_` is register 2
+- `gfx_disassemble`: the actions one by one, with Scaleform's names for them
 
 ## Drawing a movie
 

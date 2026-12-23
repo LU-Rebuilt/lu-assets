@@ -159,4 +159,25 @@ struct GfxScene {
 
 GfxScene gfx_scene(const GfxFile& file);
 
+// All code of a movie, for gfx_decompile and gfx_disassemble of gfx_actions.h.
+struct GfxCode {
+    enum class Where {
+        Frame,                      // of the movie or a sprite
+        Class,                      // before the first frame that uses `character`; classes are made there
+        Clip,                       // a placed thing: `on` says for which event
+        Button,
+    } where = Where::Frame;
+    std::optional<uint16_t> sprite; // that it is in; none: the movie itself
+    size_t frame = 0;
+    uint16_t character = 0;         // Class and Clip: whose; Button: the button
+    std::string name;               // Clip: of the placed thing
+    std::string on;                 // Clip: "onClipEvent(load)"; Button: "on(release)"
+    std::vector<uint8_t> code;
+};
+struct GfxCodeList {
+    std::vector<GfxCode> code;      // in the order of the file
+    std::vector<std::string> problems;
+};
+GfxCodeList gfx_code(const GfxFile& file);
+
 } // namespace lu::assets

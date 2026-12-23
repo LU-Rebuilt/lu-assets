@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "scaleform/gfx/gfx_actions.h"
 #include "scaleform/gfx/gfx_content.h"
 #include "scaleform/gfx/gfx_reader.h"
 #include "scaleform/gfx/gfx_scene.h"
@@ -424,4 +425,105 @@ TEST(GfxScene, ATagThatEndsEarlyIsAProblemAndTheRestIsThere) {
     const GfxScene s = gfx_scene(gfx_parse(make_gfx(10, 30 * 256, 1, {{2, broken}, {2, red_square()}, {1, {}}})));
     EXPECT_EQ(s.problems.size(), 1u);
     EXPECT_TRUE(s.characters.count(20));
+}
+
+namespace {
+// Actions put together by name of their parts; a jump's distance is counted from its end.
+struct Code {
+    std::vector<uint8_t> d;
+    Code& op(uint8_t code, std::vector<uint8_t> body = {}) {
+        d.push_back(code);
+        if (code >= 0x80) {
+            d.push_back(static_cast<uint8_t>(body.size()));
+            d.push_back(static_cast<uint8_t>(body.size() >> 8));
+            d.insert(d.end(), body.begin(), body.end());
+        }
+        return *this;
+    }
+    Code& str(const std::string& s) {
+        std::vector<uint8_t> b{0};
+        b.insert(b.end(), s.begin(), s.end());
+        b.push_back(0);
+        return op(0x96, b);
+    }
+    Code& num(uint8_t n) { return op(0x96, {7, n, 0, 0, 0}); }
+    Code& var(const std::string& s) { return str(s).op(0x1C); }
+    size_t jump(uint8_t code) { op(code, {0, 0}); return d.size(); }  // to be filled in
+    void to_here(size_t jump) { to(jump, d.size()); }
+    void to(size_t jump, size_t target) {
+        const auto n = static_cast<uint16_t>(static_cast<int>(target) - static_cast<int>(jump));
+        d[jump - 2] = static_cast<uint8_t>(n);
+        d[jump - 1] = static_cast<uint8_t>(n >> 8);
+    }
+};
+std::string source(const std::vector<uint8_t>& code, bool complete = true) {
+    const auto s = gfx_decompile(code);
+    EXPECT_EQ(s.complete, complete);
+    std::string out;
+    for (const auto& l : s.lines) out += l + "\n";
+    return out;
+}
+} // namespace
+
+TEST(GfxActions, IfElseAndCalls) {
+    Code c;
+    c.var("a").num(3).op(0x48).op(0x12);  // !(a < 3)
+    const size_t no = c.jump(0x9D);
+    c.str("x").num(1).num(1).var("obj").str("go").op(0x52).op(0x1D);  // x = obj.go(1)
+    const size_t over = c.jump(0x99);
+    c.to_here(no);
+    c.str("x").var("x").op(0x50).op(0x1D);
+    c.to_here(over);
+    c.op(0x07);
+    EXPECT_EQ(source(c.d), "if (a < 3) {\n   x = obj.go(1);\n} else {\n   x++;\n}\nstop();\n");
+}
+
+TEST(GfxActions, WhileFunctionAndRegisters) {
+    Code body;
+    body.num(0).op(0x87, {2}).op(0x17);  // var _loc2_ = 0
+    const size_t head = body.d.size();
+    body.op(0x96, {4, 2, 4, 1}).op(0x48).op(0x12);
+    const size_t out = body.jump(0x9D);
+    body.op(0x96, {4, 2}).op(0x26).op(0x96, {4, 2}).op(0x50).op(0x87, {2}).op(0x17);
+    body.to(body.jump(0x99), head);
+    body.to_here(out);
+    Code c;
+    c.op(0x8E, {'f', 0, 1, 0, 3, 0, 0, 1, 'n', 0, static_cast<uint8_t>(body.d.size()), 0});
+    c.d.insert(c.d.end(), body.d.begin(), body.d.end());
+    EXPECT_EQ(source(c.d), "function f(n) {\n   var _loc2_ = 0;\n   while (_loc2_ < n) {\n      trace(_loc2_);\n      _loc2_++;\n   }\n}\n");
+
+    const auto listing = gfx_disassemble(c.d);
+    EXPECT_EQ(listing.front(), "function2 f(n=r1) registers 3 {");
+    EXPECT_EQ(listing[listing.size() - 2], "}");
+    EXPECT_EQ(listing.back(), "L1:");  // behind the function's last action
+    EXPECT_NE(std::find(listing.begin(), listing.end(), "  goto L1"), listing.end());
+}
+
+TEST(GfxActions, WhatHasNoShapeIsShownAsActions) {
+    Code c;
+    const size_t j = c.jump(0x99);
+    c.num(1).op(0x26);
+    c.to(j, j + 1);  // into the middle of the push
+    EXPECT_NE(source(c.d, false).find("// could not turn this into ActionScript"), std::string::npos);
+    EXPECT_NE(source({0x96, 9, 0, 1}, false).find("could not read"), std::string::npos);
+    EXPECT_THROW(gfx_actions(std::vector<uint8_t>{0x96, 9, 0, 1}), GfxError);
+    EXPECT_TRUE(source({}).empty());
+}
+
+TEST(GfxActions, FindsTheCodeOfFramesClassesAndClips) {
+    const std::vector<uint8_t> stop = {7, 0};
+    // Placed as "b" with onClipEvent(load) { stop(); }
+    const std::vector<uint8_t> place = {0xA2, 1, 0, 20, 0, 'b', 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 7, 0, 0, 0, 0, 0};
+    const auto list = gfx_code(gfx_parse(make_gfx(8, 30 * 256, 2, {{59, {9, 0, 6, 0}}, {1, {}}, {12, stop}, {26, place}, {1, {}}})));
+    ASSERT_TRUE(list.problems.empty()) << list.problems[0];
+    ASSERT_EQ(list.code.size(), 3u);
+    EXPECT_EQ(list.code[0].where, GfxCode::Where::Class);
+    EXPECT_EQ(list.code[0].character, 9);
+    EXPECT_EQ(source(list.code[0].code), "play();\n");
+    EXPECT_EQ(list.code[1].where, GfxCode::Where::Frame);
+    EXPECT_EQ(list.code[1].frame, 1u);
+    EXPECT_EQ(list.code[2].where, GfxCode::Where::Clip);
+    EXPECT_EQ(list.code[2].name, "b");
+    EXPECT_EQ(list.code[2].on, "onClipEvent(load)");
+    EXPECT_EQ(list.code[2].code, stop);
 }

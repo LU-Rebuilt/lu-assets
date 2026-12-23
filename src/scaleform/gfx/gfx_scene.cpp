@@ -510,7 +510,20 @@ GfxStaticText read_static_text(Bits& s, int tag) {
     return t;
 }
 
-GfxPlacement read_placement(Bits& s, bool third) {
+struct Event { std::string on; std::vector<uint8_t> code; };
+
+// The names of the bits that are set
+std::string names_of(uint32_t bits, std::initializer_list<const char*> names) {
+    std::string out;
+    for (const char* n : names) {
+        if (bits & 1) out += (out.empty() ? "" : ", ") + std::string(n);
+        bits >>= 1;
+    }
+    return out;
+}
+
+// events: also read the scripts for them; `wide` from SWF version 6
+GfxPlacement read_placement(Bits& s, bool third, std::vector<Event>* events = nullptr, bool wide = true) {
     GfxPlacement p;
     const uint8_t flags = s.u8(), more = third ? s.u8() : 0;
     p.move = flags & 1;
@@ -564,15 +577,51 @@ GfxPlacement read_placement(Bits& s, bool third) {
         }
     }
     if (more & 2) p.blend = s.u8();
+    if (!events || !(flags & 0x80)) return p;
+    if (more & 4) s.u8();  // kept as a bitmap
+    s.u16();
+    auto mask = [&]() -> uint32_t { return wide || third ? s.u32() : s.u16(); };
+    mask();  // all of them
+    while (const uint32_t on = mask()) {
+        size_t size = s.u32();
+        Event e;
+        std::string key;
+        if (on & 0x20000) {
+            key = " " + std::to_string(s.u8());
+            if (size > 0) --size;
+        }
+        const std::string bytes = s.text(size);
+        e.code.assign(bytes.begin(), bytes.end());
+        e.on = "onClipEvent(" + names_of(on, {"load", "enterFrame", "unload", "mouseMove", "mouseDown", "mouseUp", "keyDown", "keyUp", "data", "initialize", "press",
+                                             "release", "releaseOutside", "rollOver", "rollOut", "dragOver", "dragOut", "keyPress", "construct"}) + key + ")";
+        events->push_back(std::move(e));
+    }
     return p;
 }
 
-GfxButton read_button(Bits& s, int tag) {
-    GfxButton b;
-    if (tag == 34) {
-        s.u8();   // a menu's button
-        s.u16();  // where its actions are
+std::vector<Event> button_events(std::span<const uint8_t> tag) {
+    Bits s(tag);
+    s.u16();
+    s.u8();
+    std::vector<Event> out;
+    size_t at = 3;
+    for (size_t next = s.u16(); next != 0;) {
+        at += next;
+        s.go(at);
+        next = s.u16();
+        const uint16_t on = s.u16();
+        const size_t from = at + 4, end = next ? at + next : tag.size();
+        if (end < from || end > tag.size()) throw GfxError("a button's scripts end early");
+        const int key = on >> 9;
+        out.push_back({"on(" + names_of(on & 0x1ff, {"rollOver", "rollOut", "press", "release", "dragOut", "dragOver", "releaseOutside", "dragOver", "dragOut"}) +
+                           (key ? " keyPress " + std::to_string(key) : "") + ")",
+                       {tag.begin() + static_cast<ptrdiff_t>(from), tag.begin() + static_cast<ptrdiff_t>(end)}});
     }
+    return out;
+}
+
+std::vector<GfxButton::Part> read_button_parts(Bits& s, int tag) {
+    std::vector<GfxButton::Part> parts;
     while (const uint8_t flags = s.u8()) {
         GfxButton::Part part{(flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, {}};
         part.placement.character = s.u16();
@@ -580,9 +629,17 @@ GfxButton read_button(Bits& s, int tag) {
         part.placement.matrix = s.matrix();
         if (tag == 34) part.placement.color = s.color_transform(true);
         if (flags & 0x30) throw GfxError("its parts have filters or blend modes, which are not read");
-        b.parts.push_back(std::move(part));
+        parts.push_back(std::move(part));
     }
-    return b;
+    return parts;
+}
+
+GfxButton read_button(Bits& s, int tag) {
+    if (tag == 34) {
+        s.u8();   // a menu's button
+        s.u16();  // where its actions are
+    }
+    return {read_button_parts(s, tag)};
 }
 
 // ---- the movie ----------------------------------------------------------------
@@ -694,6 +751,60 @@ GfxScene gfx_scene(const GfxFile& file) {
     r.scene.frames_per_second = file.frame_rate / 256.0;
     r.scene.root = r.timeline(file.tags, "the movie");
     return std::move(r.scene);
+}
+
+GfxCodeList gfx_code(const GfxFile& file) {
+    GfxCodeList out;
+    auto collect = [&](const auto& self, const std::vector<GfxTag>& tags, std::optional<uint16_t> sprite) -> void {
+        size_t frame = 0;
+        auto add = [&](GfxCode::Where where, uint16_t character, std::string name, std::string on, std::vector<uint8_t> code) {
+            out.code.push_back({where, sprite, frame, character, std::move(name), std::move(on), std::move(code)});
+        };
+        for (const GfxTag& tag : tags) {
+            try {
+                Bits s(tag.data);
+                switch (tag.type) {
+                    case 1: ++frame; break;
+                    case 12: add(GfxCode::Where::Frame, 0, {}, {}, tag.data); break;
+                    case 59: {
+                        const uint16_t id = s.u16();
+                        add(GfxCode::Where::Class, id, {}, {}, {tag.data.begin() + 2, tag.data.end()});
+                        break;
+                    }
+                    case 26: case 70: {
+                        std::vector<Event> events;
+                        const GfxPlacement p = read_placement(s, tag.type == 70, &events, file.swf_version >= 6);
+                        for (auto& e : events) add(GfxCode::Where::Clip, p.character.value_or(0), p.name, std::move(e.on), std::move(e.code));
+                        break;
+                    }
+                    case 7: {
+                        const uint16_t id = s.u16();
+                        read_button_parts(s, 7);
+                        const size_t from = s.byte();
+                        add(GfxCode::Where::Button, id, {}, "on(release)", {tag.data.begin() + static_cast<ptrdiff_t>(from), tag.data.end()});
+                        break;
+                    }
+                    case 34: {
+                        const uint16_t id = s.u16();
+                        for (auto& e : button_events(tag.data)) add(GfxCode::Where::Button, id, {}, std::move(e.on), std::move(e.code));
+                        break;
+                    }
+                    case 39: {
+                        const uint16_t id = s.u16();
+                        size_t pos = 4;
+                        if (tag.data.size() < 4) throw GfxError("it ends early");
+                        self(self, gfx_parse_tags(tag.data, pos), id);
+                        break;
+                    }
+                    default: break;
+                }
+            } catch (const std::exception& e) {
+                out.problems.push_back("Tag " + std::to_string(tag.type) + (sprite ? " in sprite " + std::to_string(*sprite) : "") + ": " + e.what());
+            }
+        }
+    };
+    collect(collect, file.tags, std::nullopt);
+    return out;
 }
 
 } // namespace lu::assets
