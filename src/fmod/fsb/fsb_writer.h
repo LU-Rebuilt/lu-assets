@@ -18,8 +18,7 @@ namespace lu::assets {
 // is), so the caller must supply `original_decrypted_data` — the same buffer that
 // was passed to fsb_parse() (or the output of fsb_decrypt()) — and the writer slices
 // each sample's audio bytes out of it via FsbFile::data_offset and each sample's
-// compressed_size, mirroring how fsb_extract's own extraction logic locates sample
-// data. This follows the same pattern as psb_write()'s `original_data` parameter.
+// compressed_size, rounded up to 32 bytes, as fsb_sample_data does. This follows the same pattern as psb_write()'s `original_data` parameter.
 std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> original_decrypted_data);
 
 // Encrypt an FSB4 buffer (the inverse of fsb_decrypt) using the given key:

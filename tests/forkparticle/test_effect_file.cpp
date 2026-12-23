@@ -181,3 +181,13 @@ TEST(EffectClient, RegeneratedEmitterReadsBack) {
     EXPECT_EQ(v.records.at("a").dist_sq, 0.0f);
     EXPECT_TRUE(v.records.at("a").has(EffectClientRecord::LOOP));
 }
+
+TEST(EffectFile, EditingAnEmitterTheClientSkipsKeepsItsFirstLine) {
+    auto f = effect_parse("lEMITTERNAME: smoke\nDIST: 10\n");
+    ASSERT_EQ(f.emitters.size(), 1u);
+    ASSERT_FALSE(f.emitters[0].loaded);
+    f.emitters[0].dist = 20;
+    const auto text = effect_write(f);
+    EXPECT_TRUE(text.starts_with("lEMITTERNAME: smoke\n")) << text;
+    EXPECT_NE(text.find("DIST: 20"), std::string::npos) << text;
+}

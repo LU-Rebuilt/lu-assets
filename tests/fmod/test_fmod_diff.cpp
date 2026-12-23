@@ -162,6 +162,28 @@ TEST(FmodDiff, SettingsOfANewerDesignerAreMarked) {
     EXPECT_FALSE(d[1].editor_only);
 }
 
+TEST(FmodDiff, TheFirstUseOfASettingIsAChange) {
+    auto events = [](const std::string& a) {
+        return project("S", "120", "10", "<eventgroup><name>G</name><event><name>A</name>" + a +
+                                             "</event><event><name>B</name></event><event><name>C</name></event></eventgroup>");
+    };
+    for (const char* set : {"<_PC_enabled>0</_PC_enabled>", "<pitch_randomization_units>Semitones</pitch_randomization_units>"}) {
+        const auto d = diff_projects(events(""), events(set));
+        ASSERT_EQ(d.size(), 1u) << set;
+        EXPECT_FALSE(d[0].editor_only) << set;
+        EXPECT_FALSE(d[0].filled_in) << set;
+    }
+
+    auto x = small_fev(), y = small_fev();
+    for (auto* f : {&x, &y}) f->event_groups[0].events.resize(1);
+    FevUserProperty prop;
+    prop.name = "loud";
+    y.event_groups[0].events[0].user_properties.push_back(prop);
+    const auto d = fmod_diff(fmod_tree(x), fmod_tree(y));
+    ASSERT_FALSE(d.empty());
+    for (const auto& c : d) EXPECT_FALSE(c.editor_only);
+}
+
 TEST(FmodDiff, MarksWhatDesignerOnlyRounded) {
     auto rounding = [](float a, float b) {
         auto x = small_fev(), y = small_fev();

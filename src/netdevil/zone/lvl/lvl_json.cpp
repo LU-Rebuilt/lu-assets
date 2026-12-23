@@ -272,7 +272,7 @@ static LvlNodeType node_type_from_str(const std::string& s) {
     if (s == "GenericPlaceholder") return LvlNodeType::GenericPlaceholder;
     if (s == "ErrorMarker")        return LvlNodeType::ErrorMarker;
     if (s == "PlayerStart")        return LvlNodeType::PlayerStart;
-    return LvlNodeType::Building;
+    throw LvlError("node_type is not a type of object: \"" + s + "\"");
 }
 
 void to_json(json& j, const LvlObject& o) {

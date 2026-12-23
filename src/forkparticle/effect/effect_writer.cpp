@@ -30,7 +30,10 @@ std::vector<std::string> regenerate_lines(const EffectEmitter& em) {
     auto push = [&](std::ostringstream& ss) { lines.push_back(ss.str()); ss.str({}); };
 
     std::ostringstream ss;
-    ss << "EMITTERNAME: " << em.name; push(ss);
+    // A misspelt first line stays: the client skips that emitter, and an edit must not start it.
+    if (!em.loaded && !em.raw_lines.empty()) ss << em.raw_lines[0];
+    else ss << "EMITTERNAME: " << em.name;
+    push(ss);
     ss << "TRANSFORM:";
     for (int i = 0; i < 16; ++i) ss << " " << std::fixed << std::setprecision(6) << em.transform[i];
     push(ss);

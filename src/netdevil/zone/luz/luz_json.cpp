@@ -282,7 +282,7 @@ static LuzPathType path_type_from_str(const std::string& s) {
     if (s == "Showcase")       return LuzPathType::Showcase;
     if (s == "Racing")         return LuzPathType::Racing;
     if (s == "Rail")           return LuzPathType::Rail;
-    return LuzPathType::NPC;
+    throw LuzError("path_type is not a type of path: \"" + s + "\"");
 }
 
 static const char* path_behavior_str(LuzPathBehavior b) {
@@ -298,7 +298,7 @@ static LuzPathBehavior path_behavior_from_str(const std::string& s) {
     if (s == "Loop")   return LuzPathBehavior::Loop;
     if (s == "Bounce") return LuzPathBehavior::Bounce;
     if (s == "Once")   return LuzPathBehavior::Once;
-    return LuzPathBehavior::Loop;
+    throw LuzError("behavior must be Loop, Bounce or Once, not \"" + s + "\"");
 }
 
 void to_json(json& j, const LuzPath& p) {

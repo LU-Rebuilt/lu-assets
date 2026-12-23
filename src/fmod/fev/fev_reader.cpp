@@ -314,22 +314,17 @@ FevEvent3DFlags read_3d_flags(BinaryReader& r) {
     //   bit 3 (0x08 in byte = bit 19 of u32): position_world_relative — FMOD_3D_WORLDRELATIVE
     //   bit 2 (0x04 in byte = bit 18 of u32): position_head_relative — FMOD_3D_HEADRELATIVE
     //   bit 1 (0x02 in byte = bit 17 of u32): unique — FMOD_UNIQUE
-    //   bit 0 (0x01 in byte = bit 16 of u32): ignore_geometry (FEV-specific packing)
     uint8_t b2 = flags.raw[2];
     flags.rolloff_linear = (b2 >> 5) & 1;
     flags.rolloff_logarithmic = (b2 >> 4) & 1;
     flags.position_world_relative = (b2 >> 3) & 1;
     flags.position_head_relative = (b2 >> 2) & 1;
     flags.unique = (b2 >> 1) & 1;
-    flags.ignore_geometry = b2 & 1;
 
     // Byte 3:
-    //   bit 6 (0x40 = bit 30 of u32): FMOD_3D_IGNOREGEOMETRY in FMOD_MODE
-    //     (canonical position; the runtime getPropertyByIndex reads bit 30)
+    //   bit 6 (0x40 = bit 30 of u32): FMOD_3D_IGNOREGEOMETRY
     //   bit 2 (0x04 = bit 26 of u32): FMOD_3D_CUSTOMROLLOFF
-    //   Binary analysis confirmed events with ignoregeometry=Yes have b3=0x40.
-    //   Note: ignore_geometry may be stored redundantly at both bit 16 (byte 2)
-    //   and bit 30 (byte 3) depending on FMOD version / FEV writer behavior.
+    flags.ignore_geometry = (flags.raw[3] >> 6) & 1;
     return flags;
 }
 
@@ -361,7 +356,7 @@ FevEventFlags read_event_flags(BinaryReader& r) {
     if (b2 & 0x80) flags.rolloff_type |= 0x10;  // Mark custom rolloff in high bit
     flags.oneshot = (b2 >> 3) & 1;
 
-    // Byte 3: reserved (always 0)
+    // Byte 3: the pitch randomization unit (0x40 semitones, 0x80 tones), only in raw
     return flags;
 }
 

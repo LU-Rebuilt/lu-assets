@@ -66,7 +66,7 @@ When `size > 80`, extra bytes follow for codec-specific extended fields (not use
 
 ### Audio Data
 
-Immediately follows all sample headers. Each sample's audio data is at an offset computed by summing previous samples' compressed_size values.
+Immediately follows all sample headers. Each sample's audio data is at the sum of the previous samples' compressed_size values, each rounded up to a multiple of 32 bytes.
 
 ## Header checksums
 

@@ -93,13 +93,13 @@ struct FevManifestEntry {
 // ---------------------------------------------------------------------------
 
 // Bank streaming/loading mode — corresponds to FMOD_MODE flags:
-//   FMOD_OPENMEMORY             (0x00000100) = "Decompress into memory"
+//   FMOD_CREATESAMPLE           (0x00000100) = "Decompress into memory"
 //   FMOD_CREATECOMPRESSEDSAMPLE (0x00000200) = "Load into memory"
 //   FMOD_CREATESTREAM           (0x00000080) = "Stream from disk"
 // Verified from bank comment in lu_formats fev.ksy
 enum class FevBankLoadMode : uint32_t {
     STREAM_FROM_DISK       = 0x00000080,  // FMOD_CREATESTREAM
-    DECOMPRESS_INTO_MEMORY = 0x00000100,  // FMOD_OPENMEMORY
+    DECOMPRESS_INTO_MEMORY = 0x00000100,  // FMOD_CREATESAMPLE
     LOAD_INTO_MEMORY       = 0x00000200,  // FMOD_CREATECOMPRESSEDSAMPLE
 };
 
@@ -138,7 +138,6 @@ struct FevEventCategory {
     std::string name;
     // Linear volume multiplier (1.0 = unity gain = 0 dB, 0.0 = silence).
     // FDP <volume_db> requires dB: convert with 20*log10(volume).
-    // Do NOT confuse with FevEvent::volume which is already stored in dB.
     float volume = 1.0f;
     float pitch = 0.0f;
     int32_t max_streams = -1;
@@ -431,11 +430,9 @@ struct FevEventParameter {
 //   bit 19 (0x080000): position_world_relative — FMOD_3D_WORLDRELATIVE
 //   bit 18 (0x040000): position_head_relative — FMOD_3D_HEADRELATIVE
 //   bit 17 (0x020000): unique — FMOD_UNIQUE
-//   bit 16 (0x010000): ignore_geometry (FEV-specific packing; FMOD_MODE has this
-//                       at bit 30 as FMOD_3D_IGNOREGEOMETRY, but binary analysis
-//                       of FEV files shows it here)
+//   bit 16 (0x010000): never set in the 1.10.64 files
 // Byte 3 (u32 bits 24-31):
-//   bit 30 (0x40000000): FMOD_3D_IGNOREGEOMETRY in FMOD_MODE (canonical position)
+//   bit 30 (0x40000000): ignore_geometry — FMOD_3D_IGNOREGEOMETRY
 //   bit 26 (0x04000000): FMOD_3D_CUSTOMROLLOFF
 struct FevEvent3DFlags {
     bool mode_2d = false;
@@ -458,20 +455,12 @@ struct FevEvent3DFlags {
 // @ 10017550 / setPropertyByIndex @ 10017a40, and fmod_designercl.exe
 // FUN_00426509 (oneshot flag writer).
 //
-// Byte 0 (u32 bits 0-7): reserved (always 0 in LU FEV files)
-// Byte 1 (u32 bits 8-15): rolloff type flags (mutually exclusive):
-//   bit 8  (0x0100): inverse rolloff (FMOD_EVENTPROPERTY_3D_ROLLOFF value 0)
-//   bit 9  (0x0200): linear squared rolloff (value 1)
-//   bit 10 (0x0400): linear rolloff (value 2)
-//   bit 11 (0x0800): logarithmic rolloff (value 3)
-//   bits 12-15: reserved
-// Byte 2 (u32 bits 16-23):
-//   bit 23 (0x800000): custom rolloff curve (FMOD_EVENTPROPERTY_3D_ROLLOFF value 4)
-//   bit 19 (0x080000): oneshot/continuous flag.
-//     Designer FUN_00426509: <oneshot>Yes</oneshot> CLEARS this bit;
-//     <oneshot>No</oneshot> SETS it. So bit=1 may mean "continuous/not oneshot".
-//   bits 22-20, 18-16: reserved
-// Byte 3 (u32 bits 24-31): reserved
+// Of the 32 bits, the 1.10.64 files set these:
+//   bit 19 (0x00080000): oneshot; Designer sets it for <oneshot>Yes</oneshot>
+//   bit 30 (0x40000000): <pitch_randomization_units> Semitones (3,497 of 6,211 events)
+//   bit 31 (0x80000000): <pitch_randomization_units> Tones (2 events); neither: Octaves
+// At runtime FMOD keeps the rolloff type in bits 8-11 and 23 (FMOD_EVENTPROPERTY_3D_ROLLOFF);
+// in the files these are 0, and the 3D flags hold the rolloff.
 struct FevEventFlags {
     uint8_t rolloff_type = 0;  // Byte 1: rolloff type bits (0x100-0x800, 0x800000)
     bool oneshot = false;      // Bit 19 (0x80000): oneshot flag
@@ -653,7 +642,6 @@ struct FevSoundDefinitionConfig {
     uint32_t maximum_spawned_sounds = 0;
     // All volume fields here are LINEAR multipliers (1.0 = unity gain = 0 dB).
     // FDP <volume_db> requires dB: convert with 20*log10(value).
-    // Unlike FevEvent::volume which is already in dB.
     float volume = 0.0f;
     uint32_t volume_rand_method = 0;    // <volume_randmethod> — randomization distribution method
     float volume_random_min = 0.0f;     // <volume_random_min> — lower bound (linear)

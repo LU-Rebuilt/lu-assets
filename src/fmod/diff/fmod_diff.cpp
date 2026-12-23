@@ -376,7 +376,7 @@ bool editor_tag(const std::string& tag, const std::string& parent) {
         "neweventusetemplate", "neweventlasttemplatename", "usetemplate", "presavecommands",
         "postsavecommands", "AuditionConsoleControlRepository", "CompositionUI", "SharedFile",
         "hasbuiltwithsyncpoints", "soundlock", "envlock", "speaker_config", "speaker_pan_r",
-        "speaker_pan_theta", "pitch_units", "pitch_randomization_units", "colour", "color",
+        "speaker_pan_theta", "pitch_units", "colour", "color",
         "default_soundbank_props"};
     if (tags.count(tag)) return true;
     if (tag == "guid" || tag == "GUID") return parent != "event";  // only an event's reaches the .fev
@@ -680,25 +680,37 @@ std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after)
     // Which values each setting has, by kind of object.
     using Setting = std::pair<std::string, std::string>;
     using Values = std::map<Setting, std::map<std::string, size_t>>;
-    auto collect = [](const auto& self, const FmodNode& n, Values& into) -> void {
+    std::map<std::string, size_t> objects_before, objects_after;
+    auto collect = [](const auto& self, const FmodNode& n, Values& into, std::map<std::string, size_t>& objects) -> void {
+        ++objects[n.kind];
         for (const auto& f : n.fields) ++into[{n.kind, f.name}][f.value];
-        for (const auto& c : n.children) self(self, c, into);
+        for (const auto& c : n.children) self(self, c, into, objects);
     };
     Values in_before, in_after;
-    collect(collect, before, in_before);
-    collect(collect, after, in_after);
+    collect(collect, before, in_before, objects_before);
+    collect(collect, after, in_after, objects_after);
+
+    // Two .fev files of one version have the same settings, so what only one has was set by hand.
+    auto version = [](const FmodNode& n) {
+        for (const auto& f : n.fields)
+            if (f.name == "format version") return f.value;
+        return std::string();
+    };
+    const bool same_version = !version(before).empty() && version(before) == version(after);
 
     std::vector<FmodChange> out;
     for (auto& c : all) {
         const Setting s{c.kind, c.field};
         const bool added = c.type == FmodChange::Type::Added;
-        if (!c.field.empty() && (added || c.type == FmodChange::Type::Removed) &&
+        if (!same_version && !c.field.empty() && (added || c.type == FmodChange::Type::Removed) &&
             !(added ? in_before : in_after).count(s)) {
             const auto& values = (added ? in_after : in_before)[s];
             size_t total = 0;
             for (const auto& [value, n] : values) total += n;
             const size_t same = values.at(added ? c.after : c.before);
-            if (same * 2 > total) c.editor_only = c.filled_in = true;
+            // A Designer version writes its settings on the objects in general; on a few, someone did.
+            const size_t objects = (added ? objects_after : objects_before)[c.kind];
+            if (same * 2 > total && total * 2 > objects) c.editor_only = c.filled_in = true;
         }
         c.rounding = c.type == FmodChange::Type::Changed && same_to_6_digits(c.before, c.after);
         out.push_back(std::move(c));

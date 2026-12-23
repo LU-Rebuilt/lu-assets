@@ -662,3 +662,16 @@ TEST(LUZ, WriterRefusesWhatItCannotStore) {
     long_name.raw_path.assign(256, 'x');
     EXPECT_THROW(luz_write(long_name), std::length_error);
 }
+
+TEST(LuzJson, AMisspeltPathTypeIsAnError) {
+    LuzPath path;
+    path.name = "p";
+    path.path_type = LuzPathType::Camera;
+    const nlohmann::json good = path;
+    EXPECT_EQ(good.get<LuzPath>().path_type, LuzPathType::Camera);
+    for (const auto& [name, value] : {std::pair{"path_type", "camera"}, std::pair{"behavior", "bounce"}}) {
+        nlohmann::json j = good;
+        j[name] = value;
+        EXPECT_THROW(j.get<LuzPath>(), LuzError) << name;
+    }
+}

@@ -69,11 +69,9 @@ namespace lu::assets {
 // i32[num_materials]    Material name string indices
 // i32[num_materials]    Material extra data indices
 // i32  active_material   Active material index
-// i32  shader_prop_ref   (v >= 20.2.0.7)
-// i32  alpha_prop_ref    (v >= 20.2.0.7)
 //
 // ---- NiTriShapeData ----
-// u32  group_id          (v >= 20.3.0.9)
+// u32  group_id          (v >= 10.1.0.114)
 // u16  num_vertices
 // u16  keep_flags        (v >= 10.1.0.0)
 // bool has_vertices
@@ -98,7 +96,7 @@ namespace lu::assets {
 // (u16 + u16[count])[num_match_groups]  Match group vertex index lists
 //
 // ---- NiMaterialProperty (inherits NiObjectNET) ----
-// u16  flags             *** ALWAYS u16, NOT u32 ***
+// u16  flags             (old files only: 1.10.64's have none)
 // Vec3 ambient           Ambient color (3x f32)
 // Vec3 diffuse           Diffuse color (3x f32)
 // Vec3 specular          Specular color (3x f32)
@@ -166,7 +164,7 @@ struct NifTriangle {
 struct NifMaterial {
     std::string name;
     uint32_t block_index = 0;
-    uint16_t flags = 0;                    // Material flags (u16 always)
+    uint16_t flags = 0;                    // Old files only
     Vec3 ambient  = {0.7f, 0.7f, 0.7f};   // Ambient color
     Vec3 diffuse  = {0.7f, 0.7f, 0.7f};   // Diffuse color
     Vec3 specular = {1.0f, 1.0f, 1.0f};   // Specular color
@@ -430,7 +428,8 @@ struct NifMesh {
 // ============================================================================
 // Animation block types (found in .kf files and animation NIFs)
 //
-// Block type frequency across 22,557 client .kf animation files:
+// Block type frequency across the .kf files of several clients (1.10.64 alone has
+// 2,584 files with 4,285 sequences):
 //    22,557 NiControllerSequence   -- Animation clip definition
 //    22,553 NiTextKeyExtraData     -- Event markers (timestamps + text)
 //    15,877 NiTransformInterpolator -- Keyframe transform interpolation reference
@@ -527,7 +526,7 @@ struct NifControllerSequence {
     std::vector<NifControlledBlock> controlled_blocks;
     float weight = 1.0f;
     int32_t text_keys_ref = -1;       // Block index of NiTextKeyExtraData
-    uint32_t cycle_type = 0;          // 0=loop, 2=clamp, 4=reverse
+    uint32_t cycle_type = 0;          // 0=loop, 1=reverse, 2=clamp
     float frequency = 1.0f;
     float start_time = 0.0f;
     float stop_time = 0.0f;

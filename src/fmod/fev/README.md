@@ -31,7 +31,7 @@ Offset  Size  Type      Field
 ------  ----  ----      -----
 0x00    4     u32       magic — 0x31564546 ("FEV1")
 0x04    4     u32       version — 0x00400000
-0x08    8     u32[2]    checksums
+0x08    8     u32[2]    name pool sizes (memory to reserve, see fev_types.h)
 
 --- Manifest ---
 +0x00   4     u32       manifest_count

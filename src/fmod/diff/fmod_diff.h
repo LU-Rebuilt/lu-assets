@@ -47,8 +47,8 @@ FmodNode fmod_tree(const FevFile& fev);
 // Throws FevError when the text is not a Designer project.
 FmodNode fmod_tree_from_project(std::string_view fdp_xml);
 
-// A setting that one file has on no object of a kind comes from another Designer version. The
-// value most objects have is marked filled_in, and editor only.
+// A setting that one file has on no object of a kind, and the other on most of them, comes from
+// another Designer version. The value most objects have is marked filled_in, and editor only.
 std::vector<FmodChange> fmod_diff(const FmodNode& before, const FmodNode& after);
 
 // Music segments of a project whose built length depends on how a file's length was rounded.
