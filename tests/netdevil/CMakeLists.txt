@@ -17,6 +17,7 @@ add_executable(test_netdevil
     test_ast.cpp
     test_scm.cpp
     test_ldf.cpp
+    test_locale.cpp
     test_pki.cpp
     test_pack_catalog.cpp
 )
