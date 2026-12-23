@@ -11,7 +11,8 @@ namespace lu::assets {
 // ============================================================================
 //
 // Semantics follow the Gamebryo animation key classes (NiAnimation in the SDK):
-//   - Outside the key range the first or last key's value holds.
+//   - Outside the key range the first or last key's value is used here. The game does not hold
+//     it, but no .kf of 1.10.64 is played there.
 //   - Between two keys the time is normalized to u in [0, 1] over that interval.
 //   - LINEAR (1): lerp for floats and vectors; slerp along the shorter arc for
 //     quaternions (NiRotKey::FillDerivedVals flips a key whose dot product with

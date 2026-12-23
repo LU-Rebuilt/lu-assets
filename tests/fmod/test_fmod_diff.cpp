@@ -1,4 +1,5 @@
 #include "fmod/diff/fmod_diff.h"
+#include "fmod/fev/fev_convert.h"
 
 #include <gtest/gtest.h>
 
@@ -210,4 +211,31 @@ TEST(FmodDiff, WarnsAboutLengthsBetweenTwoBeats) {
 TEST(FmodDiff, RejectsOtherFiles) {
     EXPECT_THROW(fmod_tree_from_project("not xml"), FevError);
     EXPECT_THROW(fmod_tree_from_project("<other/>"), FevError);
+}
+
+TEST(FevDowngrade, GlobalSegmentModesAreNotKeptWithoutAWord) {
+    auto fev = small_fev();
+    fev.version = 0x00450000;
+    FevMusicDataChunk mode{"smph", FevMdSmph{FevSamplePlaybackMode::SHUFFLED_GLOBAL, 1}, {}};
+    FevMusicDataChunk files{"smps", std::vector<FevMusicDataItem>{{0, {mode}}}, {}};
+    FevMdSgmd segment;
+    segment.segment_id = 394;
+    FevMusicDataChunk sgmd{"sgmd", segment, {{0, {files}}}};
+    fev.music_data.items = {{0, {sgmd}}};
+    EXPECT_THROW(fev_downgrade_to_v40(fev), FevError);
+
+    auto mode_of = [](const FevFile& f) {
+        const auto& inner = f.music_data.items[0].chunks[0].sgmd_nested_items[0].chunks[0];
+        return std::get<FevMdSmph>(std::get<std::vector<FevMusicDataItem>>(inner.body)[0].chunks[0].body).playback_mode;
+    };
+    FevDowngradeOptions options;
+    options.allow_lossy = true;
+    FevDowngradeReport report;
+    EXPECT_EQ(mode_of(fev_downgrade_to_v40(fev, options, &report)), FevSamplePlaybackMode::SHUFFLED);
+    ASSERT_EQ(report.lossy.size(), 1u);
+    EXPECT_NE(report.lossy[0].find("394"), std::string::npos);
+
+    options = {};
+    options.keep_global_segment_modes = true;
+    EXPECT_EQ(mode_of(fev_downgrade_to_v40(fev, options)), FevSamplePlaybackMode::SHUFFLED_GLOBAL);
 }

@@ -55,6 +55,27 @@ struct Downgrader {
         }
     }
 
+    void music(std::vector<FevMusicDataItem>& items, uint32_t segment = 0) {
+        for (auto& item : items) {
+            for (auto& chunk : item.chunks) {
+                if (auto* s = std::get_if<FevMdSgmd>(&chunk.body)) segment = s->segment_id;
+                if (auto* h = std::get_if<FevMdSmph>(&chunk.body)) {
+                    using Mode = FevSamplePlaybackMode;
+                    const Mode old = h->playback_mode;
+                    if (old == Mode::SEQUENTIAL_GLOBAL) h->playback_mode = Mode::SEQUENTIAL;
+                    if (old == Mode::RANDOM_WITHOUT_REPEAT_GLOBAL) h->playback_mode = Mode::RANDOM_WITHOUT_REPEAT;
+                    if (old == Mode::SHUFFLED_GLOBAL) h->playback_mode = Mode::SHUFFLED;
+                    if (old > Mode::SHUFFLED_GLOBAL) throw FevError("FEV downgrade: music segment " + std::to_string(segment) + " has an unknown play mode");
+                    if (old != h->playback_mode)
+                        lossy("music segment " + std::to_string(segment) + " has a global play mode, which 4.32 does not play "
+                              "(written as the same mode without \"global\")");
+                }
+                if (auto* inner = std::get_if<std::vector<FevMusicDataItem>>(&chunk.body)) music(*inner, segment);
+                music(chunk.sgmd_nested_items, segment);
+            }
+        }
+    }
+
     void group(FevEventGroup& g, const std::string& parent) {
         g.name_strr_index = -1;
         std::string path = parent.empty() ? g.name : parent + "/" + g.name;
@@ -116,6 +137,7 @@ FevFile fev_downgrade_to_v40(const FevFile& in, const FevDowngradeOptions& optio
     }
 
     for (auto& g : out.event_groups) d.group(g, "");
+    if (!options.keep_global_segment_modes) d.music(out.music_data.items);
 
     for (size_t i = 0; i < out.sound_definition_configs.size(); ++i) {
         auto& cfg = out.sound_definition_configs[i];

@@ -474,7 +474,7 @@ void write_music_data_chunk(BinaryWriter& w, const FevMusicDataChunk& chunk) {
         w.write_u16(static_cast<uint16_t>(scnd.cue_instances.size()));
         for (const auto& ci : scnd.cue_instances) {
             w.write_u32(ci.cue_id);
-            w.write_u32(ci.condition_id);
+            w.write_u32(ci.theme_id);
         }
     } else if (t == "prmd") {
         w.write_u32(std::get<uint32_t>(chunk.body));

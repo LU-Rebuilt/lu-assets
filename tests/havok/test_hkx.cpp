@@ -1590,6 +1590,12 @@ TEST(HkxWriter, RefusesWhatItWouldLeaveOut) {
     p.physicsData.push_back(data);
     refused(p, "further hkpPhysicsData");
     p = r;
+    p.physicsData[0].systems[0].rigidBodies[0].hasSavedMotion = true;
+    refused(p, "1 saved motion(s)");
+    p = r;
+    p.physicsData[0].systems[0].rigidBodies[0].shape.notKept = {"welding info"};
+    refused(p, "1 shape(s) with welding info");
+    p = r;
     p.rootContainers[0].namedVariants.push_back({"Scene Data", "hkxScene", 0});
     refused(p, "hkxScene");
 }

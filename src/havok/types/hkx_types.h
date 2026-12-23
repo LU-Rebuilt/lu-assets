@@ -249,6 +249,9 @@ struct ShapeInfo {
 	// Populated when type == CompressedMesh
 	std::shared_ptr<CompressedMeshData> compressedMesh;
 
+	// What the file has for this shape that is not kept here
+	std::vector<std::string> notKept;
+
 	// For container shapes
 	std::vector<ShapeInfo> children;
 	std::vector<uint32_t> childCollisionFilterInfos; // per-child filter info for ListShape
@@ -358,6 +361,10 @@ struct RigidBodyInfo {
 	float mass = 0.0f;      // 1.0 / motion.inertiaAndMassInv.w
 	float friction = 0.5f;  // from material
 	float restitution = 0.4f;
+
+	// A keyframed or fixed body can hold the motion it has once it is made dynamic. It is not
+	// kept here. Without one, setMotionType refuses (0x011f830b).
+	bool hasSavedMotion = false;
 
 	ShapeInfo shape;
 };

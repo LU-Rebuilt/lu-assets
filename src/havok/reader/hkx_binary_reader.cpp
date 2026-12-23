@@ -221,6 +221,7 @@ ShapeInfo HkxFile::ReadShape(uint32_t offset, int depth) {
 		break;
 
 	case ShapeType::ConvexVertices: {
+		if (ReadPtr(Field(offset, "connectivity")) != kNull) info.notKept.push_back("convex connectivity");
 		info.aabbHalfExtents = ReadVec(Field(offset, "aabbHalfExtents"));
 		info.aabbCenter = ReadVec(Field(offset, "aabbCenter"));
 		info.halfExtents = info.aabbHalfExtents;
@@ -298,13 +299,16 @@ ShapeInfo HkxFile::ReadShape(uint32_t offset, int depth) {
 			info.planeEquations.push_back(ReadVector4(m_DataSection + v.data + i * 16)); // vertex storage
 		}
 		ArrayRef t = ReadArray(Field(offset, "triangles"));
+		bool welding = false;
 		info.numTriangles = static_cast<int32_t>(t.count);
 		for (uint32_t i = 0; i < t.count && t.elementClass; i++) {
 			uint32_t e = t.data + i * t.stride;
 			info.triangles.push_back({static_cast<uint32_t>(ReadInt(FieldOf(t.elementClass, e, "a"))),
 			                          static_cast<uint32_t>(ReadInt(FieldOf(t.elementClass, e, "b"))),
 			                          static_cast<uint32_t>(ReadInt(FieldOf(t.elementClass, e, "c")))});
+			welding = welding || ReadInt(FieldOf(t.elementClass, e, "weldingInfo")) != 0;
 		}
+		if (welding) info.notKept.push_back("welding info");
 		break;
 	}
 
@@ -331,6 +335,9 @@ ShapeInfo HkxFile::ReadShape(uint32_t offset, int depth) {
 // 32-bit ones 4 (a, b, c and a material/padding slot) in LU's files.
 void HkxFile::ReadExtendedMeshShape(ShapeInfo& info, uint32_t offset) {
 	ArrayRef storage = ReadArray(Field(offset, "meshstorage"));
+	if (storage.count > 1) info.notKept.push_back("several triangle subparts");
+	const auto welding = ReadU16Array(Field(offset, "weldingInfo"));
+	if (std::any_of(welding.begin(), welding.end(), [](uint16_t w) { return w != 0; })) info.notKept.push_back("welding info");
 	ArrayRef subparts = ReadArray(Field(offset, "trianglesSubparts"));
 	const HkClass* subClass = subparts.elementClass;
 	if (subparts.count && !subClass) subparts.count = 0;
@@ -601,6 +608,7 @@ RigidBodyInfo HkxFile::ReadRigidBody(uint32_t offset) {
 	rb.rotation = ms.rotation1;
 
 	m.inertiaAndMassInv = ReadVec(F("motion.inertiaAndMassInv"));
+	rb.hasSavedMotion = ReadPtr(F("motion.savedMotion")) != kNull;
 	m.linearVelocity = ReadVec(F("motion.linearVelocity"));
 	m.angularVelocity = ReadVec(F("motion.angularVelocity"));
 	m.deactivationRefPosition[0] = ReadVec(F("motion.deactivationRefPosition"), 0);

@@ -72,7 +72,7 @@ the file name, as the export does. `peb_write` does not write this version.
 Compared with the `.psb` files that lie next to the projects (`tests/forkparticle/peb_export_check`),
 1,183 of 2,547 emitters are equal in every setting. The others were changed on one side after
 the export: other colors, rates, sizes. Not compared: the bounding box, which the editor
-measures while exporting and which `peb_to_psb` leaves as it was, and leftover bytes.
+measures while exporting and which `peb_to_psb` leaves as it was, emission assets, custom data and leftover bytes.
 
 A CONE path's points are Bezier control points. The export samples the curve at k/n (as
 `_frkPathCreate`, `0x007c7f50` in legouniverse.exe, does), about 5 samples per unit. The exact

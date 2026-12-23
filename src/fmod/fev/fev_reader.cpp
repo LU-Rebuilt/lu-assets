@@ -765,7 +765,7 @@ std::vector<FevMusicDataChunk> read_music_data_chunks(BinaryReader& r) {
             for (uint16_t i = 0; i < count; ++i) {
                 FevCueInstance ci;
                 ci.cue_id = r.read_u32();
-                ci.condition_id = r.read_u32();
+                ci.theme_id = r.read_u32();
                 scnd.cue_instances.push_back(ci);
             }
 

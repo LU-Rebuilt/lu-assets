@@ -29,7 +29,7 @@ struct PebEmitter {
     // Path control points, when psb.path_flags is not 0: 1 CONE, 2 LINE.
     std::vector<std::array<float, 3>> path_points;
     std::vector<uint32_t> path_point_objects;    // CONE: the scene object of each point
-    std::array<float, 3> path_origin{};          // CONE: never set by the editor
+    std::array<float, 3> path_origin{};          // copied to the .psb; the game does not use it
 
     std::array<uint8_t, 32> name_raw{};          // the name, then leftover bytes. Version
                                                  // 114 names that are longer are cut

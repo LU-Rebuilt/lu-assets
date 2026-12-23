@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <cstring>
+#include <map>
 #include <algorithm>
 #include <iostream>
 #include <filesystem>
@@ -966,16 +967,29 @@ static std::string NotWritten(const ParseResult& r) {
     auto add = [&](size_t n, const std::string& what) {
         if (n) out += (out.empty() ? "" : ", ") + std::to_string(n) + " " + what;
     };
-    size_t constraints = 0, actions = 0, phantoms = 0;
+    size_t constraints = 0, actions = 0, phantoms = 0, motions = 0;
+    std::map<std::string, size_t> shapes;
+    auto look = [&](const auto& self, const ShapeInfo& s) -> void {
+        for (const auto& what : s.notKept) ++shapes[what];
+        for (const auto& c : s.children) self(self, c);
+    };
+    auto body = [&](const RigidBodyInfo& b) {
+        motions += b.hasSavedMotion;
+        look(look, b.shape);
+    };
+    if (r.physicsData.empty()) for (const auto& b : r.rigidBodies) body(b);
     for (const auto& d : r.physicsData)
         for (const auto& s : d.systems) {
             constraints += s.constraintOffsets.size();
             actions += s.actionOffsets.size();
             phantoms += s.phantomOffsets.size();
+            for (const auto& b : s.rigidBodies) body(b);
         }
     add(constraints, "constraint(s)");
     add(actions, "action(s)");
     add(phantoms, "phantom(s)");
+    add(motions, "saved motion(s) of keyframed or fixed bodies");
+    for (const auto& [what, n] : shapes) add(n, "shape(s) with " + what);
     add(r.physicsData.size() > 1 ? r.physicsData.size() - 1 : 0, "further hkpPhysicsData");
     for (const auto& c : r.rootContainers)
         for (const auto& v : c.namedVariants)

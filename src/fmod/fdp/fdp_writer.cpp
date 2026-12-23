@@ -923,7 +923,7 @@ struct Writer {
         std::map<uint32_t, std::vector<uint32_t>> cues_of;
         for (const auto& sc : m.scenes)
             for (const auto& ci : sc.cue_instances) {
-                auto& c = cues_of[ci.condition_id];   // the sheet's (cue, theme) pair
+                auto& c = cues_of[ci.theme_id];   // the sheet's (cue, theme) pair
                 if (cue_names.count(ci.cue_id) && std::find(c.begin(), c.end(), ci.cue_id) == c.end())
                     c.push_back(ci.cue_id);
             }
@@ -1165,7 +1165,7 @@ struct Writer {
             std::string sheet;
             for (const auto& ci : sc.cue_instances) {
                 if (!sheet.empty()) sheet += ", ";
-                sheet += std::to_string(ci.cue_id) + ", " + std::to_string(ci.condition_id);
+                sheet += std::to_string(ci.cue_id) + ", " + std::to_string(ci.theme_id);
             }
             x.tag("CueSheet", sheet);
             x.close("Scene");

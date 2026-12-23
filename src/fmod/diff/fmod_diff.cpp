@@ -263,9 +263,9 @@ void music(FmodNode& root, const FevFile& fev) {
     }
     // A theme has no name in a .fev: use the cues that play it.
     for (const auto& s : m.scenes)
-        for (const auto& c : s.cue_instances)  // condition_id is the theme (see fdp_music.h)
+        for (const auto& c : s.cue_instances)
             if (cues.count(c.cue_id)) {
-                auto& t = themes[c.condition_id];
+                auto& t = themes[c.theme_id];
                 t += (t.empty() ? "" : ", ") + cues[c.cue_id];
             }
     auto name_of = [](const std::map<uint32_t, std::string>& names, uint32_t id) {
@@ -288,7 +288,8 @@ void music(FmodNode& root, const FevFile& fev) {
                      " " + text(std::bit_cast<float>(c.cprm.value_1));
                 if (c.cprm.condition_type >= FevConditionType_Cprm::BETWEEN) s += " and " + text(std::bit_cast<float>(c.cprm.value_2));
             } else {
-                s += c.cms.condition_type == FevConditionType_Cms::ON_THEME
+                s += c.cms.condition_type == FevConditionType_Cms::NO_THEME ? std::string("no theme")
+                     : c.cms.condition_type == FevConditionType_Cms::ON_THEME
                          ? "on theme " + theme_name(c.cms.theme_id) : "on cue " + name_of(cues, c.cms.cue_id);
             }
         }
@@ -326,7 +327,8 @@ void music(FmodNode& root, const FevFile& fev) {
         q.f("length (seconds)", h.length_seconds).f("tempo (BPM)", h.beats_per_minute)
          .f("time signature", text(h.time_signature_beats) + "/" + text(h.time_signature_beat_value))
          .ref("theme", theme_name(h.theme_id), text(h.theme_id)).f("timeline", h.timeline_id).f("step sequence", h.step_sequence)
-         .f("play mode", choice(s.play_mode, {"sequential", "random", "random, no repeat", "shuffled"}));
+         .f("play mode", choice(s.play_mode, {"sequential", "random", "random, no repeat", "shuffled", "sequential (global)",
+                                                 "random, no repeat (global)", "shuffled (global)"}));
         for (size_t i = 0; i < s.samples.size(); ++i) {
             Builder w("file", i < s.files.size() ? s.files[i] : "file " + std::to_string(i + 1));
             q.add(w.f("bank", s.samples[i].bank_name).f("place in bank", s.samples[i].index).n);
@@ -356,7 +358,7 @@ void music(FmodNode& root, const FevFile& fev) {
     for (const auto& s : m.scenes) {
         Builder q("scene", text(s.scene_id));
         for (const auto& c : s.cue_instances)
-            q.add(Builder("cue", name_of(cues, c.cue_id), text(c.cue_id)).ref("plays theme", theme_name(c.condition_id), text(c.condition_id)).n);
+            q.add(Builder("cue", name_of(cues, c.cue_id), text(c.cue_id)).ref("plays theme", theme_name(c.theme_id), text(c.theme_id)).n);
         b.add(q.n);
     }
     root.children.push_back(std::move(b.n));

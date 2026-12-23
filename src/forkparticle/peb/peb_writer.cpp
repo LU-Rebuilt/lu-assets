@@ -90,9 +90,8 @@ PsbPathCurve curve(const PebEmitter& e) {
                     for (int a = 0; a < 3; ++a) p[i][a] += (p[i + 1][a] - p[i][a]) * t;
             if (!p.empty()) c.points.push_back({float(p[0][0]), float(p[0][1]), float(p[0][2])});
         }
-    } else {
-        c.origin = e.path_origin;
     }
+    c.origin = e.path_origin;
     for (size_t i = 0; i < c.points.size(); ++i) {
         V s{};
         if (i) for (int a = 0; a < 3; ++a) s[a] = c.points[i][a] - c.points[i - 1][a];

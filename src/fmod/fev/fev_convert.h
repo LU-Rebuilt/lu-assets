@@ -17,6 +17,9 @@ struct FevDowngradeOptions {
     // Accept settings version 0x00400000 cannot express (see fev_downgrade_to_v40)
     // and drop them, listing each in the report. Off: such a file throws FevError.
     bool allow_lossy = false;
+    // Keep the global play modes of music segments, for a project that Designer 4.35 or newer
+    // builds. The 4.32 runtime does not play such segments.
+    bool keep_global_segment_modes = false;
 };
 
 struct FevDowngradeReport {
@@ -33,6 +36,7 @@ struct FevDowngradeReport {
 // conversion is exact except for what 0x00400000 has no field for:
 //   - sound-definition play modes newer Designers added (packed words with no older
 //     FevPlayMode; fev_play_mode_from_v41 returns false),
+//   - the global play modes of music segments (written as the same mode without "global"),
 //   - position_randomization_min on events and sound-definition configs,
 //   - auto_distance_filtering on events (and its centre frequency),
 //   - banks whose languages carry different checksums, or a non-zero per-language word.

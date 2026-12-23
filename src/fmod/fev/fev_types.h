@@ -827,13 +827,7 @@ struct FevMdEntl {
 // Ghidra: fmod_musicplayer.exe FUN_004c0d70 (fmod_compositionentities.cpp @ 0x515).
 struct FevCueInstance {
     uint32_t cue_id = 0;
-    // Condition or ordering ID for this cue instance within the scene.
-    // Read alongside cue_id as paired u32 values in a bulk read.
-    // Appears to control cue evaluation order or condition binding.
-    // Observed as small sequential integers in LU FEV files.
-    // Ghidra: fmod_musicplayer.exe FUN_004c0d70 @ 004c0ede (bulk read),
-    // FUN_004be200 (storage at scene data offset 0x14).
-    uint32_t condition_id = 0;
+    uint32_t theme_id = 0;  // the theme the cue starts
 };
 
 struct FevMdScnd {
@@ -874,6 +868,11 @@ enum class FevSamplePlaybackMode : uint8_t {
     RANDOM = 1,
     RANDOM_WITHOUT_REPEAT = 2,
     SHUFFLED = 3,
+    // From Designer 4.35. 1.10.64's FMOD 4.32 knows 0 to 3 only: a segment with another mode is
+    // silent (fmod_event.dll 4.32.06 0x10005f47, 0x10008c28).
+    SEQUENTIAL_GLOBAL = 4,
+    RANDOM_WITHOUT_REPEAT_GLOBAL = 5,
+    SHUFFLED_GLOBAL = 6,           // 1.11's Music_Global, segments 394 and 406
 };
 
 struct FevMdSmph {
@@ -948,6 +947,7 @@ struct FevMdTlnd {
 enum class FevConditionType_Cms : uint8_t {
     ON_THEME = 0,
     ON_CUE = 1,
+    NO_THEME = 2,                  // no theme is playing (fmod_event.dll 4.32.06 0x10005ae0)
 };
 
 struct FevMdCms {
@@ -994,7 +994,6 @@ struct FevMusicDataChunk {
     // For leaf types, one of the specific structs.
     // For simple u16 headers (thmh, scnh, prmh, sgmh, lnkh, lfsh, tlnh) we store a u16.
     // For prmd we store a u32.
-    // For smpm we store a u32.
 
     // We use a variant for all known chunk types.
     // Nested music data stored as vector of items.
