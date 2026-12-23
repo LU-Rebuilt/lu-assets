@@ -23,6 +23,7 @@ struct NifExtractedMesh {
     bool lod_never_drawn = false; // see NifRenderMesh::lod_never_drawn
     uint32_t block_index = 0;     // source NifMesh::block_index, for looking up the owning
                                    // NifNode (data_ref) e.g. to resolve its texturing property.
+    uint32_t node_block = 0;      // the NiTriShape/NiTriStrips node itself
 };
 
 struct NifExtractionResult {

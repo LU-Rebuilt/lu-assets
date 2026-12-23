@@ -230,6 +230,23 @@ order, and values of ±1e38, inf and NaN. Both are GarmadonBattleIntro (.nif and
 in the firetemple cinematics, version 20.3.0.9. They decode byte-exact, so the
 problem is in the file's data, not in how it is read.
 
+## A model in motion (`nif_scene_anim.h`, `nif_texture.h`)
+
+A NIF can move by itself: time controllers hang on its nodes and properties, and the game runs those that are
+active as soon as the model is there. `NifScenePlayer` gives the pose at a time: each node's place, what is
+visible, material colors, transparency and texture movement. `play()` puts a sequence of a `.kf` file on top.
+
+- Time (`NiTimeController::ComputeScaledTime` 0x0116e590): seconds * frequency + phase, then by bits 1-2 of the
+  flags again from the start (0), there and back (1) or stay at the end (2); bit 4 runs it backwards. Bit 3 is
+  "active" and bit 5 "a controller manager plays it" (`DontDoUpdate` 0x0040fc60)
+- Colors are cut to 0 to 1 (`NiMaterialColorController::Update` 0x01246a20). A visibility key holds until the next
+- `nif_skin` moves the vertices of a skin: bone to model * skin to bone (NiSkinData) * vertex, by the weights
+- Particles, lights and bone levels of detail are not played; `left_out()` names what a file has of them
+- `nif_texture_matrix` is `NiTextureTransform::UpdateMatrix` (0x0123cce0) for its three methods
+- `nif_embedded_texture` reads the pictures inside a file: DXT1, DXT3, DXT5, RGB and RGBA in any channel order
+- A texture slot's flags hold the coordinate set in the low byte, the filter in bits 8-11 and the clamp mode in
+  bits 12-13 (`NiTexturingProperty::Map::GetClampMode` 0x00419820)
+
 ## Extra text keys (.etk, `nif_etk.h`)
 
 LU patched `NiControllerSequence::LinkObject` (0x011bd180):

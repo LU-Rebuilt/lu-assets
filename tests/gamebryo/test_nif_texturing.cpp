@@ -166,9 +166,9 @@ TEST(NifTexturing, TexDescFlagsExposeClampMode) {
     propBlock.u16(0);
     propBlock.u32(2);
     propBlock.u8(1);
-    write_tex_desc(propBlock, 0, 3); // Wrap S, wrap T.
+    write_tex_desc(propBlock, 0, 0x3200); // Wrap S, wrap T.
     propBlock.u8(1);
-    write_tex_desc(propBlock, 0, 1); // Clamp S, wrap T.
+    write_tex_desc(propBlock, 0, 0x1201); // Clamp S, wrap T.
     propBlock.u8(0);
     propBlock.u8(0);
     propBlock.u8(0);
@@ -205,7 +205,7 @@ TEST(NifTexturing, TexDescPreservesTextureTransform) {
     propBlock.u16(0);
     propBlock.u32(1);
     propBlock.u8(1);
-    write_tex_desc_transform(propBlock, 0, 3);
+    write_tex_desc_transform(propBlock, 0, 0x3200);
     propBlock.u8(0);
     propBlock.u8(0);
     propBlock.u8(0);
@@ -252,13 +252,13 @@ TEST(NifTexturing, PreservesBumpNormalParallaxAndShaderTextureSlots) {
     propBlock.u8(0); // detail
     propBlock.u8(0); // gloss
     propBlock.u8(0); // glow
-    propBlock.u8(1); write_tex_desc(propBlock, 0, 3); // bump
+    propBlock.u8(1); write_tex_desc(propBlock, 0, 0x3200); // bump
     propBlock.f32(1.0f); propBlock.f32(0.0f);
     propBlock.f32(1.0f); propBlock.f32(0.0f); propBlock.f32(0.0f); propBlock.f32(1.0f);
-    propBlock.u8(1); write_tex_desc(propBlock, 0, 2); // normal
-    propBlock.u8(1); write_tex_desc(propBlock, 0, 1); propBlock.f32(0.125f); // parallax
+    propBlock.u8(1); write_tex_desc(propBlock, 0, 0x2200); // normal
+    propBlock.u8(1); write_tex_desc(propBlock, 0, 0x1201); propBlock.f32(0.125f); // parallax
     propBlock.u32(1); // shader texture count
-    propBlock.u8(1); write_tex_desc(propBlock, 0, 3); propBlock.u32(17);
+    propBlock.u8(1); write_tex_desc(propBlock, 0, 0x3200); propBlock.u32(17);
     uint32_t propBlockSize = static_cast<uint32_t>(propBlock.data.size());
 
     NifBuilder b;

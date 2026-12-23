@@ -560,6 +560,7 @@ NifExtractionResult extractNifGeometry(const NifFile& nif,
         em.lod_level = mesh.lod_level;
         em.lod_never_drawn = mesh.lod_never_drawn;
         em.block_index = mesh.source_mesh_block;
+        em.node_block = mesh.source_node_block;
 
         result.total_vertices += static_cast<uint32_t>(mesh.vertices.size());
         result.total_triangles += static_cast<uint32_t>(em.indices.size() / 3);

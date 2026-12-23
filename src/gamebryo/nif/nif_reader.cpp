@@ -809,9 +809,11 @@ TexDescInfo read_tex_desc(BinaryReader& r, uint32_t version) {
     desc.source_ref = r.read_s32(); // Source: Ref<NiSourceTexture>
 
     if (version >= 0x14010003) { // since="20.1.0.3"
-        uint16_t flags = r.read_u16(); // TexturingMapFlags: low two bits are TexClampMode.
+        // The texture coordinate set in the low byte, the filter in bits 8-11 and the clamp mode in
+        // 12-13 (NiTexturingProperty::Map::GetClampMode 0x00419820).
+        uint16_t flags = r.read_u16();
         desc.has_clamp_mode = true;
-        desc.clamp_mode = static_cast<uint8_t>(flags & 0x0003u);
+        desc.clamp_mode = static_cast<uint8_t>(flags >> 12 & 3);
     } else {
         uint32_t clamp_mode = r.read_u32(); // Clamp Mode
         desc.has_clamp_mode = true;
