@@ -960,6 +960,29 @@ uint32_t HkxWriter::WriteRootLevelContainer(const std::vector<NamedVariant>& var
 
 // --- Main write functions ---
 
+// What a parsed file has that Encode leaves out; empty when that is nothing.
+static std::string NotWritten(const ParseResult& r) {
+    std::string out;
+    auto add = [&](size_t n, const std::string& what) {
+        if (n) out += (out.empty() ? "" : ", ") + std::to_string(n) + " " + what;
+    };
+    size_t constraints = 0, actions = 0, phantoms = 0;
+    for (const auto& d : r.physicsData)
+        for (const auto& s : d.systems) {
+            constraints += s.constraintOffsets.size();
+            actions += s.actionOffsets.size();
+            phantoms += s.phantomOffsets.size();
+        }
+    add(constraints, "constraint(s)");
+    add(actions, "action(s)");
+    add(phantoms, "phantom(s)");
+    add(r.physicsData.size() > 1 ? r.physicsData.size() - 1 : 0, "further hkpPhysicsData");
+    for (const auto& c : r.rootContainers)
+        for (const auto& v : c.namedVariants)
+            if (v.className != "hkpPhysicsData" && v.className != "hkPhysicsData") add(1, v.className);
+    return out;
+}
+
 std::vector<uint8_t> HkxWriter::Encode(const ParseResult& result, const WriteOptions& options) {
     Reset();
     // Objects are laid out with the 7.1 class layouts (hkx_binary_offsets.h,
@@ -976,6 +999,10 @@ std::vector<uint8_t> HkxWriter::Encode(const ParseResult& result, const WriteOpt
 
     if (result.physicsData.empty() && result.rigidBodies.empty()) {
         m_Error = "No physics objects to write";
+        return {};
+    }
+    if (const std::string rest = NotWritten(result); !rest.empty() && !options.leaveOutTheRest) {
+        m_Error = "HkxWriter writes rigid bodies and shapes only; this file also has " + rest;
         return {};
     }
     // hkRootLevelContainer first (the header's contents object), naming one

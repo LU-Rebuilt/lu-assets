@@ -15,6 +15,10 @@ struct WriteOptions {
     std::string havokVersion = "Havok-7.1.0-r1";
     uint32_t fileVersion = 7;
     uint8_t pointerSize = 4;
+    // The writer knows rigid bodies and shapes only. A file read with anything else in it
+    // is refused, unless this is set: then the rest is left out. To change a file and keep
+    // all of it, use unified/ (hkx_parse, hkx_write).
+    bool leaveOutTheRest = false;
 };
 
 class HkxWriter {

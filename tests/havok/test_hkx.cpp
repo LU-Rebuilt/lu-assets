@@ -1562,3 +1562,34 @@ TEST(HKXWriter, MoppKeepsCodeOrFallsBackToChild) {
     ASSERT_EQ(t.children.size(), 1u);
     EXPECT_EQ(t.children[0].className, "hkpStorageExtendedMeshShape");
 }
+
+TEST(HkxWriter, RefusesWhatItWouldLeaveOut) {
+    using namespace Hkx;
+    ParseResult r;
+    PhysicsDataInfo data;
+    data.systems.emplace_back();
+    data.systems[0].rigidBodies.emplace_back();
+    data.systems[0].rigidBodies[0].shape.type = ShapeType::Box;
+    data.systems[0].rigidBodies[0].shape.className = "hkpBoxShape";
+    r.physicsData.push_back(data);
+    r.rootContainers.push_back({{{"hkpPhysicsData", "hkpPhysicsData", 0}}});
+    HkxWriter w;
+    EXPECT_FALSE(w.Encode(r).empty()) << w.GetError();
+
+    WriteOptions rest;
+    rest.leaveOutTheRest = true;
+    auto refused = [&](const ParseResult& p, const char* what) {
+        EXPECT_TRUE(w.Encode(p).empty()) << what;
+        EXPECT_NE(w.GetError().find(what), std::string::npos) << w.GetError();
+        EXPECT_FALSE(w.Encode(p, rest).empty()) << w.GetError();
+    };
+    auto p = r;
+    p.physicsData[0].systems[0].constraintOffsets = {16, 32};
+    refused(p, "2 constraint(s)");
+    p = r;
+    p.physicsData.push_back(data);
+    refused(p, "further hkpPhysicsData");
+    p = r;
+    p.rootContainers[0].namedVariants.push_back({"Scene Data", "hkxScene", 0});
+    refused(p, "hkxScene");
+}

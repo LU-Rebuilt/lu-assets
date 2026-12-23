@@ -308,7 +308,9 @@ int main(int argc, char** argv) {
         // 6. read -> HkxWriter -> read
         if (checkWriter && (!r.physicsData.empty() || !r.rigidBodies.empty())) {
             Hkx::HkxWriter w;
-            if (!w.Write(writeTmp, r)) { fail(st, md5, "writer: " + w.GetError()); continue; }
+            Hkx::WriteOptions only_bodies;
+            only_bodies.leaveOutTheRest = true;
+            if (!w.Write(writeTmp, r, only_bodies)) { fail(st, md5, "writer: " + w.GetError()); continue; }
             std::ifstream win(writeTmp, std::ios::binary);
             std::vector<uint8_t> wd((std::istreambuf_iterator<char>(win)), {});
             Stats ws; // the written file's counts are not the corpus's
