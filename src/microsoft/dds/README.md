@@ -127,3 +127,9 @@ parse, and header plus surface bytes write back byte-identical.
 ## References
 
 - Microsoft DDS documentation: https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-packing
+
+## Pictures
+
+`dds_decode` (`dds_pixels.h`) unpacks the largest level to RGBA: DXT1, DXT3, DXT5 and
+uncompressed 16, 24 and 32 bit. `dds_encode_rgba` makes an uncompressed 32-bit file, a kind the
+client's UI uses too (155 of its `.dds`).

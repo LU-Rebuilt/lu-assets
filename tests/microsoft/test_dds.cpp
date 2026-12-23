@@ -230,3 +230,59 @@ TEST(DDS, HeaderEditsReachTheOutput) {
     EXPECT_EQ(again.header.reserved1[9], 0x5454564eu);
     EXPECT_TRUE(std::equal(out.begin() + 128, out.end(), data.begin() + 128));
 }
+
+// ---- Pictures (dds_pixels.h) ----
+
+#include "microsoft/dds/dds_pixels.h"
+
+TEST(DDS, RgbaThereAndBack) {
+    const std::vector<uint8_t> rgba = {255, 0, 0, 255, 1, 2, 3, 4, 0, 255, 0, 0, 9, 8, 7, 128, 0, 0, 255, 255, 10, 20, 30, 40};
+    const auto file = dds_encode_rgba(3, 2, rgba);
+    EXPECT_EQ(file.size(), 128u + rgba.size());
+    EXPECT_FALSE(dds_parse_header(file).truncated());
+    const auto back = dds_decode(file);
+    EXPECT_EQ(back.width, 3u);
+    EXPECT_EQ(back.rgba, rgba);
+    EXPECT_THROW(dds_encode_rgba(3, 3, rgba), DdsError);
+    EXPECT_THROW(dds_decode(std::span(file).first(140)), DdsError);
+}
+
+TEST(DDS, UnpacksDxtBlocks) {
+    auto file = [](uint32_t four_cc, std::vector<uint8_t> block, uint32_t w = 4, uint32_t h = 4) {
+        DdsFile d{};
+        d.header.size = 124;
+        d.header.width = w;
+        d.header.height = h;
+        d.header.pixel_format = {32, DDPF_FOURCC, four_cc, 0, 0, 0, 0, 0};
+        return dds_write(d, block);
+    };
+    auto pixel = [](const DdsImage& i, int n) { return std::vector<uint8_t>(i.rgba.begin() + n * 4, i.rgba.begin() + n * 4 + 4); };
+    using P = std::vector<uint8_t>;
+    // red and blue; the first four pixels take the four colors in turn
+    const P colors = {0x00, 0xF8, 0x1F, 0x00, 0b11100100, 0, 0, 0};
+    auto i = dds_decode(file(FOURCC_DXT1, colors));
+    EXPECT_EQ(pixel(i, 0), (P{255, 0, 0, 255}));
+    EXPECT_EQ(pixel(i, 1), (P{0, 0, 255, 255}));
+    EXPECT_EQ(pixel(i, 2), (P{170, 0, 85, 255}));
+    EXPECT_EQ(pixel(i, 3), (P{85, 0, 170, 255}));
+    // The other order of the two: the fourth color is transparent
+    i = dds_decode(file(FOURCC_DXT1, {0x1F, 0x00, 0x00, 0xF8, 0b11100100, 0, 0, 0}));
+    EXPECT_EQ(pixel(i, 2), (P{127, 0, 127, 255}));
+    EXPECT_EQ(pixel(i, 3), (P{0, 0, 0, 0}));
+
+    P dxt3 = {0x10, 0xF8, 0, 0, 0, 0, 0, 0};
+    dxt3.insert(dxt3.end(), colors.begin(), colors.end());
+    i = dds_decode(file(FOURCC_DXT3, dxt3));
+    EXPECT_EQ(pixel(i, 0)[3], 0);
+    EXPECT_EQ(pixel(i, 1)[3], 17);
+    EXPECT_EQ(pixel(i, 2)[3], 136);
+    EXPECT_EQ(pixel(i, 3)[3], 255);
+
+    P dxt5 = {200, 60, 0b10001000, 0b00000110, 0, 0, 0, 0};  // indices 0, 1, 2, 3
+    dxt5.insert(dxt5.end(), colors.begin(), colors.end());
+    i = dds_decode(file(FOURCC_DXT5, dxt5, 3, 1));  // a part of a block
+    EXPECT_EQ(i.rgba.size(), 12u);
+    EXPECT_EQ(pixel(i, 0)[3], 200);
+    EXPECT_EQ(pixel(i, 1)[3], 60);
+    EXPECT_EQ(pixel(i, 2)[3], 180);
+}
