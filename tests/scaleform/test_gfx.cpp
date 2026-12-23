@@ -394,6 +394,29 @@ TEST(GfxScene, ShapesPlacementsAndStops) {
     EXPECT_EQ(s.root.stops, (std::set<size_t>{1}));
 }
 
+TEST(GfxScene, ReadsShadowsAndTheBlendModeBehindThem) {
+    const std::vector<uint8_t> place = {0x02, 0x03, 1, 0, 20, 0, 1,
+                                        0, 10, 20, 30, 128, 0, 0, 5, 0, 0, 0x80, 2, 0,  // shadow, blur 5 by 2.5
+                                        0, 0, 1, 0, 0, 0, 3, 0, 0x80, 1, 0x23,          // angle 1, distance 3, strength 1.5
+                                        3};
+    const GfxScene s = gfx_scene(gfx_parse(make_gfx(10, 30 * 256, 1, {{2, red_square()}, {70, place}, {1, {}}})));
+    ASSERT_TRUE(s.problems.empty()) << s.problems[0];
+    const auto& p = s.root.frames.at(0).at(0);
+    EXPECT_EQ(p.blend, 3);
+    ASSERT_TRUE(p.filters && p.filters->size() == 1);
+    const GfxFilter& f = (*p.filters)[0];
+    EXPECT_EQ(f.kind, GfxFilter::Kind::Shadow);
+    EXPECT_EQ(f.color, (GfxColor{10, 20, 30, 128}));
+    EXPECT_DOUBLE_EQ(f.blur_x, 5);
+    EXPECT_DOUBLE_EQ(f.blur_y, 2.5);
+    EXPECT_DOUBLE_EQ(f.angle, 1);
+    EXPECT_DOUBLE_EQ(f.distance, 3);
+    EXPECT_DOUBLE_EQ(f.strength, 1.5);
+    EXPECT_EQ(f.passes, 3);
+    EXPECT_TRUE(f.with_object);
+    EXPECT_FALSE(f.inner || f.knockout);
+}
+
 TEST(GfxScene, ATagThatEndsEarlyIsAProblemAndTheRestIsThere) {
     auto broken = red_square();
     broken.resize(6);

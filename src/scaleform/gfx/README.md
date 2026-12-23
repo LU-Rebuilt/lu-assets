@@ -111,7 +111,11 @@ movie is still there; all 1,010 movies of 1.10.64 read without one.
 - A picture is only named: decode the `.dds` beside the movie with `dds_decode`
 - Fonts whose outlines the exporter took out have no glyphs. The game takes them from its font library
 - Of the scripts, only a frame that does nothing but `stop()` is understood
-- Filters (shadows, glows, blurs) are noted on a placement but not read
+- Shadows, glows and blurs are on the placement they belong to. 1.10.64's movies have 187 shadows and
+  119 glows, all outside the object. The game draws them on anything, not only on text
+  (`GFxDisplayContext::BeginFilters` 0x006a8370)
+- `scale9`: a shape under a sprite with a grid keeps the corners' size when the sprite is stretched
+  (`GFxScale9GridInfo::Compute` 0x006a58e0), however deep it sits
 
 ## Writing
 

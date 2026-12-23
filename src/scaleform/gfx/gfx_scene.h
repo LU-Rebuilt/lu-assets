@@ -102,6 +102,19 @@ struct GfxBitmap {                  // a picture beside the movie, or a part of 
     GfxBox part;
 };
 
+// The game blurs with a box of blur_x by blur_y, `passes` times (GFxDisplayContext::EndFilters
+// 0x006a87f0). Lengths are of the stage: they do not grow with the thing they are on.
+struct GfxFilter {
+    enum class Kind { Shadow, Blur, Glow, Other } kind = Kind::Other;  // Other: only its presence is read
+    GfxColor color{0, 0, 0, 255};
+    double blur_x = 0, blur_y = 0;
+    double angle = 0, distance = 0; // of a shadow: radians, clockwise from the right
+    double strength = 1;            // multiplies the blurred alpha
+    bool inner = false, knockout = false;
+    bool with_object = true;        // else only the shadow is seen
+    int passes = 1;
+};
+
 struct GfxPlacement {
     bool remove = false;
     bool move = false;              // changes what is at this depth
@@ -114,7 +127,7 @@ struct GfxPlacement {
     std::string name;
     uint8_t blend = 0;              // 3 multiply, 4 screen, 5 lighten, 6 darken, 7 difference, 8 add,
                                     // 9 subtract, 10 invert, 11 alpha, 12 erase, 13 overlay, 14 hard light
-    bool filters = false;           // shadows, glows or blurs, which are not read
+    std::optional<std::vector<GfxFilter>> filters;
 };
 
 struct GfxTimeline {

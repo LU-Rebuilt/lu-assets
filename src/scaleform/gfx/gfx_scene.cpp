@@ -523,20 +523,44 @@ GfxPlacement read_placement(Bits& s, bool third) {
     if (flags & 32) p.name = s.text();
     if (flags & 64) p.clip = s.u16();
     if (more & 1) {
-        // Their sizes; only the blend mode behind them is wanted.
-        p.filters = true;
+        p.filters.emplace();
+        auto fixed = [&] { return static_cast<int32_t>(s.u32()) / 65536.0; };
+        auto flags_of = [&](GfxFilter& f) {
+            const uint8_t bits = s.u8();
+            f.inner = bits & 0x80;
+            f.knockout = bits & 0x40;
+            f.with_object = bits & 0x20;
+            f.passes = bits & 0x1f;
+        };
         for (int n = s.u8(); n > 0; --n) {
             const uint8_t type = s.u8();
+            GfxFilter f;
             switch (type) {
-                case 0: s.skip(23); break;  // drop shadow
-                case 1: s.skip(9); break;   // blur
-                case 2: s.skip(15); break;  // glow
+                case 0: case 2:
+                    f.kind = type == 0 ? GfxFilter::Kind::Shadow : GfxFilter::Kind::Glow;
+                    for (uint8_t& c : f.color) c = s.u8();
+                    f.blur_x = fixed();
+                    f.blur_y = fixed();
+                    if (type == 0) {
+                        f.angle = fixed();
+                        f.distance = fixed();
+                    }
+                    f.strength = static_cast<int16_t>(s.u16()) / 256.0;
+                    flags_of(f);
+                    break;
+                case 1:
+                    f.kind = GfxFilter::Kind::Blur;
+                    f.blur_x = fixed();
+                    f.blur_y = fixed();
+                    f.passes = s.u8() >> 3;
+                    break;
                 case 3: s.skip(27); break;  // bevel
                 case 4: case 7: { const size_t colors = s.u8(); s.skip(19 + colors * 5); break; }
                 case 5: { const size_t c = s.u8(), r = s.u8(); s.skip(13 + 4 * c * r); break; }
                 case 6: s.skip(80); break;  // color matrix
                 default: throw GfxError("it has a filter of unknown type");
             }
+            p.filters->push_back(f);
         }
     }
     if (more & 2) p.blend = s.u8();
