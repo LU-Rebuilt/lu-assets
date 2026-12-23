@@ -201,7 +201,8 @@ TEST(FdbWrite, SqliteTripKeepsEveryValue) {
 TEST(FdbWrite, KnowsTheOtherConvertersTypes) {
     TempFdb fdb("CREATE TABLE T (a INT32, b TEXT4, c TEXT_XML, d BLOB_NONE, e INT_BOOL, f INT64);", "");
     std::vector<FdbDataType> types;
-    for (const auto& c : fdb_parse(fdb.readBytes()).at(0).columns) types.push_back(c.type);
+    const auto tables = fdb_parse(fdb.readBytes());
+    for (const auto& c : tables.at(0).columns) types.push_back(c.type);
     EXPECT_EQ(types, (std::vector<FdbDataType>{FdbDataType::INT32, FdbDataType::TEXT_4, FdbDataType::TEXT_8,
                                                FdbDataType::NOTHING, FdbDataType::BOOL, FdbDataType::INT64}));
 }
