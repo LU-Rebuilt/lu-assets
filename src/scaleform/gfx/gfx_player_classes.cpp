@@ -266,7 +266,7 @@ bool GfxPlayer::Impl::set_special(GfxObject* of, const std::string& name, const 
             const std::string kind = text(get(f, "_filter"));
             out.kind = kind == "shadow" ? GfxFilter::Kind::Shadow : kind == "glow" ? GfxFilter::Kind::Glow : kind == "blur" ? GfxFilter::Kind::Blur : GfxFilter::Kind::Other;
             out.color = color_of(num("color", 0));
-            out.color[3] = static_cast<uint8_t>(std::clamp(num("alpha", 1), 0.0, 1.0) * 255);
+            out.color[3] = static_cast<uint8_t>(std::lround(std::clamp(num("alpha", 1), 0.0, 1.0) * 255));
             out.blur_x = num("blurX", 4);
             out.blur_y = num("blurY", 4);
             out.strength = num("strength", 1);
@@ -680,7 +680,7 @@ void GfxPlayer::Impl::add_clip_classes() {
         GfxLine l;
         l.width = width;
         l.color = color_of(c.p.number(c.arg(1)));
-        l.color[3] = static_cast<uint8_t>(std::clamp(alpha, 0.0, 100.0) * 2.55);
+        l.color[3] = static_cast<uint8_t>(std::lround(std::clamp(alpha, 0.0, 100.0) * 255 / 100));
         s.lines.push_back(l);
         return {};
     });
@@ -689,7 +689,7 @@ void GfxPlayer::Impl::add_clip_classes() {
         GfxFill f;
         f.color = color_of(c.p.number(c.arg(0)));
         const double alpha = c.args.size() > 1 ? c.p.number(c.arg(1)) : 100;
-        f.color[3] = static_cast<uint8_t>(std::clamp(std::isnan(alpha) ? 100 : alpha, 0.0, 100.0) * 2.55);
+        f.color[3] = static_cast<uint8_t>(std::lround(std::clamp(std::isnan(alpha) ? 100 : alpha, 0.0, 100.0) * 255 / 100));
         s.fills.push_back(f);
         s.layers.push_back({static_cast<int>(s.fills.size()) - 1, -1, {{}}, {}});
         Pen& pen = (*pens)[n.object];
@@ -703,7 +703,7 @@ void GfxPlayer::Impl::add_clip_classes() {
         auto *colors = list_of(c.arg(1)), *alphas = list_of(c.arg(2)), *ratios = list_of(c.arg(3));
         for (size_t i = 0; colors && i < colors->items.size(); ++i) {
             GfxColor col = color_of(c.p.number(colors->items[i]));
-            if (alphas && i < alphas->items.size()) col[3] = static_cast<uint8_t>(std::clamp(c.p.number(alphas->items[i]), 0.0, 100.0) * 2.55);
+            if (alphas && i < alphas->items.size()) col[3] = static_cast<uint8_t>(std::lround(std::clamp(c.p.number(alphas->items[i]), 0.0, 100.0) * 255 / 100));
             f.stops.push_back({ratios && i < ratios->items.size() ? c.p.number(ratios->items[i]) / 255 : 0, col});
         }
         const GfxValue m = c.arg(4);
@@ -776,7 +776,18 @@ void GfxPlayer::Impl::add_clip_classes() {
         const GfxValue f = c.args.empty() ? GfxValue() : c.args.back();
         if (!is_object(f)) return {};
         GfxTextState& t = c.p.text_state(n);
-        if (const double v = c.p.number(c.p.get(f, "size")); !std::isnan(v) && v > 0) t.size = v;
+        // It counts for all of the text that is there, whatever its tags say
+        const auto drop = [&](const std::string& attribute) {
+            for (size_t i = 0; t.html && (i = t.text.find(" " + attribute + "=", i)) != std::string::npos;) {
+                const size_t from = i + attribute.size() + 2;
+                if (from >= t.text.size() || (t.text[from] != '"' && t.text[from] != '\'')) { i = from; continue; }
+                const size_t end = t.text.find(t.text[from], from + 1);
+                if (end == std::string::npos) break;
+                t.text.erase(i, end + 1 - i);
+            }
+        };
+        for (const char* k : {"size", "color", "align"}) if (const GfxValue v = c.p.get(f, k); v.kind != Kind::Null && !v.is_undefined()) drop(k);
+        if (const double v = c.p.number(c.p.get(f, "size")); !std::isnan(v) && c.p.get(f, "size").kind != Kind::Null) t.size = std::max(0.0, v);
         if (const double v = c.p.number(c.p.get(f, "color")); !std::isnan(v)) t.color = color_of(v);
         if (const GfxValue v = c.p.get(f, "align"); v.kind == Kind::String) t.align = v.text;
         return {};

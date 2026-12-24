@@ -135,6 +135,11 @@ public:
     std::string shown_text(const GfxNode& node) const;
     GfxBox text_box(const GfxNode& node) const;
 
+    // The functions the movie itself has: what the game can call. members: what each reads from its
+    // first parameter, which often is an object with everything in it.
+    struct Callable { std::string name; std::vector<std::string> parameters, members; };
+    std::vector<Callable> functions();
+
     // The mouse, in the movie's pixels
     void mouse_move(double x, double y);
     void mouse_button(bool down);

@@ -608,6 +608,36 @@ GfxValue GfxPlayer::member(const GfxValue& of, const std::string& name) { return
 GfxBox GfxPlayer::text_box(const GfxNode& n) const { return n.field() ? impl_->field_box(n) : GfxBox{}; }
 std::string GfxPlayer::shown_text(const GfxNode& n) const { return impl_->shown_text(n); }
 
+std::vector<GfxPlayer::Callable> GfxPlayer::functions() {
+    std::vector<Callable> out;
+    if (!impl_->root) return out;
+    const GfxObject& top = *impl_->root->object;
+    for (const std::string& name : top.order) {
+        const auto it = top.props.find(name);
+        const auto* f = it == top.props.end() || it->second.value.kind != GfxValue::Kind::Object ? nullptr : dynamic_cast<const GfxFunction*>(it->second.value.object);
+        if (!f || !f->program) continue;
+        Callable c{name, {}, {}};
+        for (const auto& [reg, parameter] : f->info.parameters) c.parameters.push_back(parameter);
+        // push first, "member" / getMember, or push "first" / getVariable / push "member" / getMember
+        const auto text = [&](const GfxPushValue& v) -> std::string {
+            if (v.kind == GfxPushValue::Kind::String) return v.text;
+            return v.kind == GfxPushValue::Kind::Constant && f->pool && v.number < static_cast<double>(f->pool->size()) ? (*f->pool)[static_cast<size_t>(v.number)] : std::string();
+        };
+        const auto& a = f->program->actions;
+        for (size_t i = f->begin + 1; !c.parameters.empty() && i < f->end; ++i) {
+            if (a[i].code != 0x4E || a[i - 1].code != 0x96 || a[i - 1].values.empty()) continue;
+            const auto& pushed = a[i - 1].values;
+            const uint8_t reg = f->info.parameters[0].first;
+            const bool first = pushed.size() > 1 ? reg && pushed[pushed.size() - 2].kind == GfxPushValue::Kind::Register && pushed[pushed.size() - 2].number == reg
+                                                 : i >= f->begin + 3 && a[i - 2].code == 0x1C && a[i - 3].code == 0x96 && !a[i - 3].values.empty() && text(a[i - 3].values.back()) == c.parameters[0];
+            const std::string member = text(pushed.back());
+            if (first && !member.empty() && std::find(c.members.begin(), c.members.end(), member) == c.members.end()) c.members.push_back(member);
+        }
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
 GfxNode& GfxPlayer::root() { return *impl_->root; }
 double GfxPlayer::frames_per_second() const { return impl_->root && impl_->root->movie ? impl_->root->movie->scene.frames_per_second : 30; }
 size_t GfxPlayer::frames_run() const { return impl_->frames; }

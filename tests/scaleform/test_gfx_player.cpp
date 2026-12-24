@@ -180,6 +180,10 @@ TEST(GfxPlayer, TextsCanBeSetAndTheGameIsAsked) {
     p.player.set("title.htmlText", "<b>a</b> &lt; b<br>c");
     EXPECT_EQ(p.at("title.text"), "a < b\nc");
     EXPECT_EQ(p.player.root().children.begin()->second->text->text, "<b>a</b> &lt; b<br>c");
+    p.player.set("title.htmlText", "<p align=\"left\"><font size=\"24\" color='#FF0000'>a</font></p>");
+    p.player.run_line("title.setTextFormat({size: 9})");
+    EXPECT_EQ(p.at("title.htmlText"), "<p align=\"left\"><font color='#FF0000'>a</font></p>");
+    EXPECT_EQ(p.at("title.textHeight"), "10.8");  // nobody measures here: 1.2 times the size
     EXPECT_EQ(p.player.text_of(p.player.run_line("list = [1, {a: 'x'}, true]")), "1,[object Object],true");
     EXPECT_EQ(p.at("list.1.a"), "x");
     EXPECT_THROW(p.player.run_line("title.text = "), GfxError);
@@ -208,6 +212,21 @@ TEST(GfxPlayer, ErrorsAreCaughtOrWrittenDownAndNothingRunsForEver) {
     EXPECT_EQ(p.at("late"), "yes");  // and it goes on
     p.player.call("nobody");
     EXPECT_EQ(p.player.log().size(), 3u);
+}
+
+TEST(GfxPlayer, SaysWhatTheGameCanCall) {
+    Code c;
+    c.let("Show", [](Code& c) { c.function({"params", "more"}, Code().let("title", [](Code& c) { c.var("params").get("text"); }).let("n", [](Code& c) { c.var("params").get("count"); }).let("m", [](Code& c) { c.var("more").get("else"); })); });
+    c.let("number", [](Code& c) { c.push(3); });
+    Played p(movie({script(c), tag(1)}));
+    const auto f = p.player.functions();
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].name, "Show");
+    EXPECT_EQ(f[0].parameters, (std::vector<std::string>{"params", "more"}));
+    EXPECT_EQ(f[0].members, (std::vector<std::string>{"text", "count"}));
+    p.player.run_line("Show({text: \"Hi\", count: 2})");
+    EXPECT_EQ(p.at("title"), "Hi");
+    EXPECT_EQ(p.at("n"), "2");
 }
 
 TEST(GfxPlayer, TimersFramesAndTheMouse) {
