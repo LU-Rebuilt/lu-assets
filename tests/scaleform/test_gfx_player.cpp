@@ -131,12 +131,17 @@ TEST(GfxPlayer, FunctionsKeepWhatIsAroundThemAndClassesInherit) {
     c.let("it", [](Code& c) { c.push(4).push(1).push("Derived").op(0x40); });
     c.let("result", [](Code& c) { c.push(0).var("it").push("twice").op(0x52); });
     c.let("is_base", [](Code& c) { c.var("it").var("Base").op(0x54); });
+    c.let("Third", [](Code& c) { c.function({}, Code()); });
     Played p(movie({script(c), tag(1)}));
     EXPECT_EQ(p.at("seven"), "7");
     EXPECT_EQ(p.at("it.v"), "5");
     EXPECT_EQ(p.at("result"), "110");
     EXPECT_EQ(p.at("is_base"), "true");
     EXPECT_EQ(p.player.text_of(p.player.call("it.twice")), "110");
+    // Through Function.call a method two classes up still finds the super of its own class
+    p.player.run_line("Third.prototype.__proto__ = Derived.prototype");
+    p.player.run_line("it.__proto__ = Third.prototype");
+    EXPECT_EQ(p.player.text_of(p.player.run_line("it.twice.call(it)")), "110");
 }
 
 TEST(GfxPlayer, TimelinesPlayStopAndJump) {
@@ -212,6 +217,28 @@ TEST(GfxPlayer, ErrorsAreCaughtOrWrittenDownAndNothingRunsForEver) {
     EXPECT_EQ(p.at("late"), "yes");  // and it goes on
     p.player.call("nobody");
     EXPECT_EQ(p.player.log().size(), 3u);
+}
+
+TEST(GfxPlayer, ReadsXmlAndGivesWindowsTheirOwnRoot) {
+    Code c;
+    c.let("doc", [](Code& c) { c.push("<hud a='1'>\n <w n='x'>5</w><w/></hud>").push(1).push("XML").op(0x40); });
+    c.let("hud", [](Code& c) { c.var("doc").get("firstChild"); });
+    c.let("cast", [](Code& c) { c.var("hud").push(1).push("XMLNode").op(0x3D); });
+    Played q(movie({sprite(5, 1, {{0, Code().let("mine", [](Code& c) { c.var("_root"); })}}), place(1, 5, "window"), script(c), tag(1)}));
+    EXPECT_EQ(q.at("hud.nodeName"), "hud");
+    EXPECT_EQ(q.at("hud.attributes.a"), "1");
+    EXPECT_EQ(q.at("hud.childNodes.length"), "3");  // blanks count until ignoreWhite
+    EXPECT_EQ(q.at("hud.childNodes.1.firstChild.nodeValue"), "5");
+    EXPECT_EQ(q.at("hud.childNodes.1.nextSibling.nodeName"), "w");
+    EXPECT_EQ(q.at("hud.childNodes.1.nextSibling.firstChild"), "null");
+    EXPECT_EQ(q.at("cast.nodeType"), "1");
+    q.player.run_line("doc.ignoreWhite = true");
+    q.player.run_line("doc.parseXML('<a><b/> <c/></a>')");
+    EXPECT_EQ(q.at("doc.firstChild.childNodes.length"), "2");
+    EXPECT_EQ(q.at("window.mine"), "_level0");
+    q.player.run_line("window._lockroot = true");
+    EXPECT_EQ(q.at("window._root"), "_level0.window");
+    EXPECT_EQ(q.at("window._level0"), "_level0");
 }
 
 TEST(GfxPlayer, SaysWhatTheGameCanCall) {

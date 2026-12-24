@@ -42,14 +42,16 @@ struct GfxValue {
 };
 
 struct GfxHost {
-    // A file a movie names, by its path from the movie that names it. Returns its bytes and its own
-    // full path, or nothing.
+    // A file a movie names, another movie or XML, by its path from the movie that names it. Returns
+    // its bytes and its own full path, or nothing.
     struct File { std::string path; std::vector<uint8_t> bytes; };
     std::function<std::optional<File>(const std::string& name, const std::string& from)> load;
     // ExternalInterface.call and fscommand
     std::function<GfxValue(const std::string& name, const std::vector<GfxValue>& arguments)> call;
     // The size of a node's text in pixels
     std::function<std::pair<double, double>(const GfxNode& node)> measure;
+    // The size of a picture a script loads, by the name it gives; nothing: it is not there
+    std::function<std::optional<std::pair<double, double>>(const std::string& name, const std::string& from)> picture_size;
 };
 
 // A movie as the player keeps it.
@@ -75,6 +77,7 @@ struct GfxNode {
     const GfxMovie* movie = nullptr;
     const GfxCharacter* character = nullptr;  // nullptr: made by a script, only what it draws and holds
     bool whole = false;               // the movie's own timeline
+    bool own_root = false;            // _lockroot: what is inside has this as its _root
     uint16_t id = 0;
     uint8_t button = 0;               // 0 up, 1 the mouse is over it, 2 pressed
     std::string name;
@@ -92,6 +95,7 @@ struct GfxNode {
     std::vector<GfxShape> drawn;                // by beginFill, lineTo and so on
     std::vector<std::string> pictures;          // of the fills in `drawn`: GfxFill::bitmap counts in here
     std::string picture;                        // a picture loaded in place of a movie
+    double picture_width = 0, picture_height = 0;
     std::map<int, std::unique_ptr<GfxNode>> children;
     GfxNode* mask = nullptr;          // setMask
     bool is_mask = false;
@@ -115,6 +119,12 @@ public:
     // The time of one frame passes.
     void advance();
 
+    // The size of the window it is in, for movies that fit themselves to it (Stage.scaleMode
+    // "noScale"); before open() or later. Without it the stage has the size the movie names.
+    void resize(double width, double height);
+    GfxBox stage() const;
+    bool fits_itself();
+
     GfxNode& root();
     double frames_per_second() const;
     size_t frames_run() const;
@@ -130,6 +140,7 @@ public:
     GfxValue object(const std::vector<std::pair<std::string, GfxValue>>& members);
     GfxValue list(std::vector<GfxValue> items);
     GfxValue member(const GfxValue& of, const std::string& name);
+    std::vector<std::string> members(const GfxValue& of);  // their names
 
     // Of a text field: its text without tags, and its box, which can follow the text
     std::string shown_text(const GfxNode& node) const;
@@ -139,6 +150,7 @@ public:
     // first parameter, which often is an object with everything in it.
     struct Callable { std::string name; std::vector<std::string> parameters, members; };
     std::vector<Callable> functions();
+    std::optional<Callable> describe(const GfxValue& function) const;  // without its name; nothing: built in, or no function
 
     // The mouse, in the movie's pixels
     void mouse_move(double x, double y);

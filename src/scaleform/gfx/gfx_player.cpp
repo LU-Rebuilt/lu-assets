@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 namespace lu::assets {
@@ -121,7 +122,10 @@ void GfxPlayer::Impl::run_classes(GfxMovie& m) {
     auto* clip = root && root->object ? static_cast<GfxClipObject*>(root->object) : nullptr;
     for (const GfxCode& c : m.code.code)
         if (c.where == GfxCode::Where::Class) {
-            const auto run_it = [this, &c, clip] { run_code(c.code, clip); };
+            const auto run_it = [this, &c, clip, &m] {
+                struct Back { const GfxMovie*& r; const GfxMovie* was; ~Back() { r = was; } } back{running, std::exchange(running, &m)};
+                run_code(c.code, clip);
+            };
             if (depth > 0) run_it();
             else {
                 steps = 0;
@@ -187,16 +191,16 @@ void GfxPlayer::Impl::give_object(GfxNode& n) {
 
 GfxNode* GfxPlayer::Impl::add_node(GfxNode& parent, const GfxMovie* m, uint16_t id, int at, const std::string& name, const GfxPlacement* placement, size_t born, GfxObject* init) {
     // The character is here, or in the movie it is imported from
-    std::vector<std::string> links;
+    std::vector<std::pair<const GfxMovie*, std::string>> links;
     auto linked = [&] {
         for (const auto& [n, i] : m->scene.exports)
-            if (i == id) links.push_back(n);
+            if (i == id) links.emplace_back(m, n);
     };
     linked();
     for (int hop = 0; hop < 8 && !m->scene.characters.contains(id); ++hop) {
         const auto it = m->scene.imports.find(id);
         if (it == m->scene.imports.end()) return nullptr;
-        links.push_back(it->second.second);
+        links.emplace_back(m, it->second.second);
         const GfxMovie* other = movie(it->second.first, m->path);
         if (!other) return nullptr;
         const auto there = other->scene.exports.find(it->second.second);
@@ -358,7 +362,14 @@ bool GfxPlayer::Impl::load_into(GfxNode& n, const std::string& name) {
         if (m) show_movie(n, *m);
         return m;
     }
+    const auto size = host.picture_size ? host.picture_size(name, n.movie ? n.movie->path : std::string()) : std::nullopt;
+    if (host.picture_size && !size) {
+        say("There is no picture " + name);
+        n.picture.clear();
+        return false;
+    }
     n.picture = name;
+    if (size) std::tie(n.picture_width, n.picture_height) = *size;
     return !name.empty();
 }
 
@@ -366,6 +377,11 @@ GfxNode* GfxPlayer::Impl::child(GfxNode& n, const std::string& name) {
     for (const auto& [d, c] : n.children)
         if (c->object && c->name == name) return c.get();
     return nullptr;
+}
+GfxNode* GfxPlayer::Impl::root_of(GfxNode* n) const {
+    for (; n; n = n->parent)
+        if (n->own_root) return n;
+    return root.get();
 }
 GfxNode* GfxPlayer::Impl::node_of(const GfxValue& v) {
     auto* o = v.kind == GfxValue::Kind::Object ? dynamic_cast<GfxClipObject*>(v.object) : nullptr;
@@ -430,6 +446,7 @@ GfxBox GfxPlayer::Impl::bounds(const GfxNode& n) const {
                         add_to(out, moved(part.placement.matrix.value_or(GfxMatrix{}), box));
                     }
     for (const GfxShape& s : n.drawn) add_to(out, s.bounds);
+    if (!n.picture.empty()) add_to(out, {0, 0, n.picture_width, n.picture_height});
     for (const auto& [d, c] : n.children) {
         const GfxBox b = bounds(*c);
         if (b.x1 > b.x0 || b.y1 > b.y0) add_to(out, moved(c->matrix(), b));
@@ -605,6 +622,7 @@ GfxValue GfxPlayer::object(const std::vector<std::pair<std::string, GfxValue>>& 
 }
 GfxValue GfxPlayer::list(std::vector<GfxValue> items) { return impl_->array(std::move(items)); }
 GfxValue GfxPlayer::member(const GfxValue& of, const std::string& name) { return impl_->get(of, name); }
+std::vector<std::string> GfxPlayer::members(const GfxValue& of) { return of.kind == GfxValue::Kind::Object ? impl_->names_of(of.object) : std::vector<std::string>{}; }
 GfxBox GfxPlayer::text_box(const GfxNode& n) const { return n.field() ? impl_->field_box(n) : GfxBox{}; }
 std::string GfxPlayer::shown_text(const GfxNode& n) const { return impl_->shown_text(n); }
 
@@ -612,31 +630,44 @@ std::vector<GfxPlayer::Callable> GfxPlayer::functions() {
     std::vector<Callable> out;
     if (!impl_->root) return out;
     const GfxObject& top = *impl_->root->object;
-    for (const std::string& name : top.order) {
-        const auto it = top.props.find(name);
-        const auto* f = it == top.props.end() || it->second.value.kind != GfxValue::Kind::Object ? nullptr : dynamic_cast<const GfxFunction*>(it->second.value.object);
-        if (!f || !f->program) continue;
-        Callable c{name, {}, {}};
-        for (const auto& [reg, parameter] : f->info.parameters) c.parameters.push_back(parameter);
-        // push first, "member" / getMember, or push "first" / getVariable / push "member" / getMember
-        const auto text = [&](const GfxPushValue& v) -> std::string {
-            if (v.kind == GfxPushValue::Kind::String) return v.text;
-            return v.kind == GfxPushValue::Kind::Constant && f->pool && v.number < static_cast<double>(f->pool->size()) ? (*f->pool)[static_cast<size_t>(v.number)] : std::string();
-        };
-        const auto& a = f->program->actions;
-        for (size_t i = f->begin + 1; !c.parameters.empty() && i < f->end; ++i) {
-            if (a[i].code != 0x4E || a[i - 1].code != 0x96 || a[i - 1].values.empty()) continue;
-            const auto& pushed = a[i - 1].values;
-            const uint8_t reg = f->info.parameters[0].first;
-            const bool first = pushed.size() > 1 ? reg && pushed[pushed.size() - 2].kind == GfxPushValue::Kind::Register && pushed[pushed.size() - 2].number == reg
-                                                 : i >= f->begin + 3 && a[i - 2].code == 0x1C && a[i - 3].code == 0x96 && !a[i - 3].values.empty() && text(a[i - 3].values.back()) == c.parameters[0];
-            const std::string member = text(pushed.back());
-            if (first && !member.empty() && std::find(c.members.begin(), c.members.end(), member) == c.members.end()) c.members.push_back(member);
-        }
-        out.push_back(std::move(c));
-    }
+    for (const std::string& name : top.order)
+        if (const auto it = top.props.find(name); it != top.props.end())
+            if (auto c = describe(it->second.value)) {
+                c->name = name;
+                out.push_back(std::move(*c));
+            }
     return out;
 }
+
+std::optional<GfxPlayer::Callable> GfxPlayer::describe(const GfxValue& function) const {
+    const auto* f = function.kind == GfxValue::Kind::Object ? dynamic_cast<const GfxFunction*>(function.object) : nullptr;
+    if (!f || !f->program) return std::nullopt;
+    Callable c;
+    for (const auto& [reg, parameter] : f->info.parameters) c.parameters.push_back(parameter);
+    // push first, "member" / getMember, or push "first" / getVariable / push "member" / getMember
+    const auto text = [&](const GfxPushValue& v) -> std::string {
+        if (v.kind == GfxPushValue::Kind::String) return v.text;
+        return v.kind == GfxPushValue::Kind::Constant && f->pool && v.number < static_cast<double>(f->pool->size()) ? (*f->pool)[static_cast<size_t>(v.number)] : std::string();
+    };
+    const auto& a = f->program->actions;
+    for (size_t i = f->begin + 1; !c.parameters.empty() && i < f->end; ++i) {
+        if (a[i].code != 0x4E || a[i - 1].code != 0x96 || a[i - 1].values.empty()) continue;
+        const auto& pushed = a[i - 1].values;
+        const uint8_t reg = f->info.parameters[0].first;
+        const bool first = pushed.size() > 1 ? reg && pushed[pushed.size() - 2].kind == GfxPushValue::Kind::Register && pushed[pushed.size() - 2].number == reg
+                                             : i >= f->begin + 3 && a[i - 2].code == 0x1C && a[i - 3].code == 0x96 && !a[i - 3].values.empty() && text(a[i - 3].values.back()) == c.parameters[0];
+        const std::string member = text(pushed.back());
+        if (first && !member.empty() && std::find(c.members.begin(), c.members.end(), member) == c.members.end()) c.members.push_back(member);
+    }
+    return c;
+}
+
+void GfxPlayer::resize(double width, double height) {
+    impl_->window = GfxBox{0, 0, width, height};
+    if (impl_->root) impl_->safely("onResize", [&] { impl_->broadcast(impl_->get(GfxValue(impl_->global), "Stage"), "onResize", {}); });
+}
+GfxBox GfxPlayer::stage() const { return impl_->stage(); }
+bool GfxPlayer::fits_itself() { return text_of(get("Stage.scaleMode")) == "noScale"; }
 
 GfxNode& GfxPlayer::root() { return *impl_->root; }
 double GfxPlayer::frames_per_second() const { return impl_->root && impl_->root->movie ? impl_->root->movie->scene.frames_per_second : 30; }

@@ -3,6 +3,8 @@
 
 #include "scaleform/gfx/gfx_player_internal.h"
 
+#include <pugixml.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -105,7 +107,9 @@ std::optional<GfxValue> GfxPlayer::Impl::special(GfxObject* of, const std::strin
         if (name == "_totalframes" || name == "_framesloaded") return static_cast<double>(n.timeline() ? n.timeline()->frames.size() : 1);
         if (name == "_name") return n.parent ? n.name : std::string();
         if (name == "_parent") return n.parent ? GfxValue(n.parent->object) : GfxValue();
-        if (name == "_root" || name == "_level0") return root ? GfxValue(root->object) : GfxValue();
+        if (name == "_root") return GfxValue(root_of(&n)->object);
+        if (name == "_level0") return root ? GfxValue(root->object) : GfxValue();
+        if (name == "_lockroot") return n.own_root;
         if (name == "_target") {
             std::string path = path_of(n);
             path = path.size() > 7 ? path.substr(7) : ".";
@@ -209,6 +213,7 @@ bool GfxPlayer::Impl::set_special(GfxObject* of, const std::string& name, const 
             return true;
         }
         if (name == "_name") { n.name = text(v); return true; }
+        if (name == "_lockroot") { n.own_root = truth(v); return true; }
         for (const char* fixed : {"_parent", "_currentframe", "_totalframes", "_framesloaded", "_target", "_url", "_xmouse", "_ymouse", "_quality", "_root", "_level0"})
             if (name == fixed) return true;
         if (name == "_x") to = &n.x, value = number(v);
@@ -304,8 +309,9 @@ void GfxPlayer::Impl::add_classes() {
     // Object
     GfxFunction* object_class = add_class(global, "Object", [](GfxCall& c) -> GfxValue { return is_object(c.arg(0)) ? c.arg(0) : c.made ? c.self : GfxValue(c.p.object()); }, object_proto);
     method(object_class, "registerClass", [](GfxCall& c) -> GfxValue {
-        if (is_object(c.arg(1))) c.p.registered[c.p.text(c.arg(0))] = c.arg(1).object;
-        else c.p.registered.erase(c.p.text(c.arg(0)));
+        const GfxMovie* m = c.p.running ? c.p.running : c.p.root ? c.p.root->movie : nullptr;
+        if (is_object(c.arg(1))) c.p.registered[{m, c.p.text(c.arg(0))}] = c.arg(1).object;
+        else c.p.registered.erase({m, c.p.text(c.arg(0))});
         return true;
     });
     method(object_proto, "toString", [](GfxCall& c) -> GfxValue { return is_object(c.self) && dynamic_cast<GfxFunction*>(c.self.object) ? "[type Function]" : "[object Object]"; });
@@ -539,7 +545,7 @@ void GfxPlayer::Impl::add_classes() {
     for (const auto& [n, v] : {std::pair{"BACKSPACE", 8}, {"TAB", 9}, {"ENTER", 13}, {"SHIFT", 16}, {"CONTROL", 17}, {"CAPSLOCK", 20}, {"ESCAPE", 27}, {"SPACE", 32}, {"PGUP", 33}, {"PGDN", 34}, {"END", 35}, {"HOME", 36}, {"LEFT", 37}, {"UP", 38}, {"RIGHT", 39}, {"DOWN", 40}, {"INSERT", 45}, {"DELETEKEY", 46}}) define(key, n, v);
     for (const char* n : {"isDown", "isToggled"}) method(key, n, [](GfxCall&) -> GfxValue { return false; });
     for (const char* n : {"getCode", "getAscii"}) method(key, n, [](GfxCall&) -> GfxValue { return 0; });
-    auto stage_box = [](GfxCall& c) { return c.p.root && c.p.root->movie ? c.p.root->movie->scene.stage : GfxBox{}; };
+    auto stage_box = [](GfxCall& c) { return c.p.stage(); };
     accessor(stage, "width", [stage_box](GfxCall& c) -> GfxValue { const GfxBox b = stage_box(c); return b.x1 - b.x0; }, nullptr);
     accessor(stage, "height", [stage_box](GfxCall& c) -> GfxValue { const GfxBox b = stage_box(c); return b.y1 - b.y0; }, nullptr);
     accessor(stage, "visibleRect", [stage_box](GfxCall& c) -> GfxValue { const GfxBox b = stage_box(c); GfxObject* o = c.p.object(); put(o, "x", b.x0); put(o, "y", b.y0); put(o, "width", b.x1 - b.x0); put(o, "height", b.y1 - b.y0); return o; }, nullptr);
@@ -551,6 +557,72 @@ void GfxPlayer::Impl::add_classes() {
     method(selection, "setSelection", [](GfxCall&) -> GfxValue { return {}; });
 
     add_clip_classes();
+}
+
+// XML and XMLNode, to read. Nodes are plain objects: nodeName, nodeType (1 element, 3 text),
+// nodeValue, attributes, childNodes, firstChild, lastChild, nextSibling, previousSibling, parentNode.
+void GfxPlayer::Impl::add_xml_classes() {
+    xml_proto = object();
+    add_class(global, "XMLNode", [](GfxCall& c) -> GfxValue {
+        if (!c.made && is_object(c.arg(0))) return c.arg(0);  // XMLNode(x) says what x is
+        if (is_object(c.self)) { put(c.self.object, "nodeType", c.arg(0)); put(c.self.object, "nodeValue", c.arg(1)); put(c.self.object, "childNodes", c.p.array()); }
+        return c.self;
+    }, xml_proto);
+    method(xml_proto, "hasChildNodes", [](GfxCall& c) -> GfxValue { auto* a = list_of(c.p.get(c.self, "childNodes")); return a && !a->items.empty(); });
+
+    // Fills `into` with what is in the text. false: it is no XML
+    const auto parse = [](Impl& p, GfxObject* into, const std::string& text) {
+        pugi::xml_document doc;
+        const bool blanks = !truth(p.get(GfxValue(into), "ignoreWhite"));
+        const auto result = doc.load_buffer(text.data(), text.size(), pugi::parse_default | (blanks ? pugi::parse_ws_pcdata : 0u));
+        const auto fill = [&](const auto& self, const pugi::xml_node& from, GfxObject* to) -> void {
+            GfxArray* list = p.array();
+            put(to, "childNodes", list);
+            GfxObject* last = nullptr;
+            for (const pugi::xml_node& n : from.children()) {
+                const bool element = n.type() == pugi::node_element;
+                if (!element && n.type() != pugi::node_pcdata && n.type() != pugi::node_cdata) continue;
+                GfxObject* o = p.make<GfxObject>(p.xml_proto);
+                put(o, "nodeType", element ? 1 : 3);
+                put(o, "nodeName", element ? GfxValue(std::string(n.name())) : GfxValue::null());
+                put(o, "nodeValue", element ? GfxValue::null() : GfxValue(std::string(n.value())));
+                put(o, "parentNode", to);
+                put(o, "previousSibling", last ? GfxValue(last) : GfxValue::null());
+                put(o, "nextSibling", GfxValue::null());
+                if (last) put(last, "nextSibling", o);
+                GfxObject* attributes = p.object();
+                for (const auto& a : n.attributes()) put(attributes, a.name(), std::string(a.value()));
+                put(o, "attributes", attributes);
+                if (element) self(self, n, o);
+                else { put(o, "childNodes", p.array()); put(o, "firstChild", GfxValue::null()); put(o, "lastChild", GfxValue::null()); }
+                list->items.push_back(o);
+                last = o;
+            }
+            put(to, "firstChild", list->items.empty() ? GfxValue::null() : list->items.front());
+            put(to, "lastChild", list->items.empty() ? GfxValue::null() : list->items.back());
+        };
+        fill(fill, doc, into);
+        put(into, "status", result ? 0 : -9);
+        return static_cast<bool>(result);
+    };
+    GfxObject* proto = make<GfxObject>(xml_proto);
+    add_class(global, "XML", [parse](GfxCall& c) -> GfxValue { if (is_object(c.self)) parse(c.p, c.self.object, c.args.empty() ? std::string() : c.p.text(c.arg(0))); return c.self; }, proto);
+    method(proto, "parseXML", [parse](GfxCall& c) -> GfxValue { if (is_object(c.self)) parse(c.p, c.self.object, c.p.text(c.arg(0))); return {}; });
+    method(proto, "load", [parse](GfxCall& c) -> GfxValue {
+        const std::string name = c.p.text(c.arg(0));
+        const auto file = c.p.host.load ? c.p.host.load(name, c.p.root && c.p.root->movie ? c.p.root->movie->path : std::string()) : std::nullopt;
+        if (!file) c.p.say("There is no file " + name);
+        Impl* p = &c.p;
+        const GfxValue self = c.self;
+        p->queue.push_back({nullptr, [p, self, parse, file] {
+            bool done = false;
+            if (file && is_object(self)) done = parse(*p, self.object, std::string(file->bytes.begin(), file->bytes.end()));
+            if (is_object(self)) put(self.object, "loaded", done);
+            p->call_method(self, "onLoad", {done});
+        }});
+        return file.has_value();
+    });
+    for (const char* n : {"send", "sendAndLoad"}) method(proto, n, [](GfxCall&) -> GfxValue { return {}; });
 }
 
 void GfxPlayer::Impl::add_clip_classes() {
@@ -850,14 +922,13 @@ void GfxPlayer::Impl::add_clip_classes() {
     for (const char* n : {"attachSound", "start", "stop", "setVolume", "setPan", "loadSound", "setTransform"}) method(sound, n, [](GfxCall&) -> GfxValue { return {}; });
     method(sound, "getVolume", [](GfxCall&) -> GfxValue { return 100; });
     method(sound, "getPan", [](GfxCall&) -> GfxValue { return 0; });
-    for (const char* name : {"XML", "LoadVars"}) {
+    add_xml_classes();
+    {
         GfxObject* proto = object();
-        add_class(global, name, [](GfxCall& c) -> GfxValue { if (is_object(c.self)) put(c.self.object, "childNodes", c.p.array()); return c.self; }, proto);
+        add_class(global, "LoadVars", [](GfxCall& c) -> GfxValue { return c.self; }, proto);
         method(proto, "load", [](GfxCall& c) -> GfxValue { c.p.say("There is no file " + c.p.text(c.arg(0))); const GfxValue self = c.self; Impl* p = &c.p; p->queue.push_back({nullptr, [p, self] { p->call_method(self, "onLoad", {false}); }}); return false; });
-        for (const char* n : {"parseXML", "send", "sendAndLoad"}) method(proto, n, [](GfxCall&) -> GfxValue { return {}; });
-        method(proto, "hasChildNodes", [](GfxCall&) -> GfxValue { return false; });
+        for (const char* n : {"send", "sendAndLoad"}) method(proto, n, [](GfxCall&) -> GfxValue { return {}; });
     }
-    add_class(global, "XMLNode", [](GfxCall& c) -> GfxValue { return c.self; });
     GfxFunction* shared = add_class(global, "SharedObject", [](GfxCall& c) -> GfxValue { return c.self; });
     method(shared, "getLocal", [](GfxCall& c) -> GfxValue { GfxObject* o = c.p.object(); put(o, "data", c.p.object()); c.p.method(o, "flush", [](GfxCall&) -> GfxValue { return true; }); return o; });
     GfxObject* menu = object();
@@ -926,7 +997,10 @@ void GfxPlayer::Impl::add_clip_classes() {
     filter("ColorMatrixFilter", "other", {{"matrix", GfxValue()}});
     filter("BevelFilter", "other", {{"distance", 4.0}, {"angle", 45.0}});
     GfxFunction* bitmap = fields(display, "BitmapData", {{"width", 0.0}, {"height", 0.0}});
-    method(bitmap, "loadBitmap", [bitmap](GfxCall& c) -> GfxValue { const GfxValue o = c.p.create(GfxValue(bitmap), {}); c.p.set(o, "_file", c.p.text(c.arg(0))); return o; });
+    method(bitmap, "loadBitmap", [bitmap](GfxCall& c) -> GfxValue { const GfxValue o = c.p.create(GfxValue(bitmap), {}); c.p.set(o, "_file", c.p.text(c.arg(0)));
+        if (c.p.host.picture_size)
+            if (const auto size = c.p.host.picture_size(c.p.text(c.arg(0)), c.p.root && c.p.root->movie ? c.p.root->movie->path : std::string())) { c.p.set(o, "width", size->first); c.p.set(o, "height", size->second); }
+        return o; });
     method(prototype_of(bitmap), "dispose", [](GfxCall&) -> GfxValue { return {}; });
 }
 

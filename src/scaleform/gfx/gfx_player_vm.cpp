@@ -307,7 +307,9 @@ GfxValue GfxPlayer::Impl::call(const GfxValue& what, const GfxValue& self, const
     if (!f) return {};
     if (++depth > kDepth) {
         depth = 0;
-        throw GfxStop{"its functions call each other without end"};
+        std::string last;
+        for (size_t i = methods.size() - std::min<size_t>(methods.size(), 4); i < methods.size(); ++i) last += (last.empty() ? "" : ", ") + methods[i];
+        throw GfxStop{"its functions call each other without end: " + last};
     }
     struct Leave { int& d; ~Leave() { if (d > 0) --d; } } leave{depth};
     if (f->native) {
@@ -321,7 +323,14 @@ GfxValue GfxPlayer::Impl::call(const GfxValue& what, const GfxValue& self, const
     frame.home = frame.target = f->home;
     if (auto* clip = self.kind == Kind::Object ? dynamic_cast<GfxClipObject*>(self.object) : nullptr; clip && clip->node && !f->home) frame.home = frame.target = clip;
     frame.self = self;
-    if (!base && self.kind == Kind::Object) base = self.object->proto;
+    // Whose function it is, for super: also after Function.call and for getters
+    if (!base && self.kind == Kind::Object) {
+        int n = 0;
+        for (GfxObject* at = self.object->proto; at && !base && n++ < 256; at = at->proto)
+            for (const auto& [name, p] : at->props)
+                if (p.getter == f || p.setter == f || (p.value.kind == Kind::Object && p.value.object == f)) base = at;
+        if (!base) base = self.object->proto;
+    }
     frame.base = base;
     GfxObject* locals = make<GfxObject>(nullptr);
     frame.scope.push_back(locals);
@@ -345,7 +354,7 @@ GfxValue GfxPlayer::Impl::call(const GfxValue& what, const GfxValue& self, const
         if (flags & 0x01) preload(self); else if (!(flags & 0x02)) define(locals, "this", self);
         if (flags & 0x04) preload(arguments()); else if (!(flags & 0x08)) define(locals, "arguments", arguments());
         if (flags & 0x10) preload(super()); else if (!(flags & 0x20)) define(locals, "super", super());
-        if (flags & 0x40) preload(root && root->object ? GfxValue(root->object) : GfxValue());
+        if (flags & 0x40) { const GfxNode* top = root_of(frame.target ? frame.target->node : nullptr); preload(top && top->object ? GfxValue(top->object) : GfxValue()); }
         if (flags & 0x80) preload(frame.target && frame.target->node && frame.target->node->parent ? GfxValue(frame.target->node->parent->object) : GfxValue());
         if (flags & 0x100) preload(global);
     } else {
@@ -367,6 +376,8 @@ GfxValue GfxPlayer::Impl::call_method(const GfxValue& on, const std::string& nam
     if (name.empty()) return call(on, on.kind == Kind::Object ? on : GfxValue(), args);
     GfxObject* holder = nullptr;
     const GfxValue f = get(on, name, &holder);
+    methods.push_back(name);
+    struct Leave { std::vector<std::string>& m; ~Leave() { m.pop_back(); } } leave{methods};
     if (auto* s = on.kind == Kind::Object ? dynamic_cast<GfxSuper*>(on.object) : nullptr) return call(f, s->self, args, holder);
     // What is found above the thing itself has its own super
     GfxObject* base = holder && on.kind == Kind::Object && holder != on.object ? holder : nullptr;
@@ -455,7 +466,7 @@ void GfxPlayer::Impl::run_code(const std::vector<uint8_t>& code, GfxClipObject* 
     f.self = clip;
     f.home = f.target = clip;
     f.registers.resize(4);
-    run(p, 0, p->actions.size(), f);
+    run(p, 0, p->actions.size(), f);  // what throws is caught at the top, where `running` starts anew
 }
 
 void GfxPlayer::Impl::drain() {

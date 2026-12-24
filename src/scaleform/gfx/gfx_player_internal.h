@@ -70,13 +70,18 @@ struct GfxPlayer::Impl {
     GfxObject* global = nullptr;
     GfxObject *object_proto = nullptr, *function_proto = nullptr, *array_proto = nullptr, *string_proto = nullptr, *number_proto = nullptr, *boolean_proto = nullptr,
               *clip_proto = nullptr, *text_proto = nullptr, *button_proto = nullptr;
-    std::map<std::string, GfxObject*> registered;  // Object.registerClass
+    // Object.registerClass, for each movie: two can use one name
+    std::map<std::pair<const GfxMovie*, std::string>, GfxObject*> registered;
+    const GfxMovie* running = nullptr;             // whose code it is
     double time = 0;                 // milliseconds
     size_t frames = 0;
     size_t steps = 0;                // of the script that runs
     int depth = 0;                   // of calls
+    std::vector<std::string> methods;  // that run now, for messages
     int names = 0;
     double mouse_x = 0, mouse_y = 0;
+    std::optional<GfxBox> window;    // resize()
+    GfxBox stage() const { return window ? *window : root && root->movie ? root->movie->scene.stage : GfxBox{}; }
     GfxClipObject *over = nullptr, *pressed = nullptr;
     GfxValue focus;
 
@@ -174,6 +179,7 @@ struct GfxPlayer::Impl {
     GfxBox moved_box(const GfxNode& n) const;  // in what it is in
     static GfxMatrix to_root(const GfxNode& n);
     static std::string path_of(const GfxNode& n);
+    GfxNode* root_of(GfxNode* n) const;
     int next_depth(const GfxNode& n) const;
     std::vector<GfxNode*> all_nodes();
     std::string shown_text(const GfxNode& n) const;
@@ -186,6 +192,8 @@ struct GfxPlayer::Impl {
 
     void add_classes();
     void add_clip_classes();
+    void add_xml_classes();
+    GfxObject* xml_proto = nullptr;
 };
 
 GfxMatrix gfx_times(const GfxMatrix& outer, const GfxMatrix& inner);
