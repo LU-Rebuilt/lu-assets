@@ -121,12 +121,25 @@ movie is still there; all 1,010 movies of 1.10.64 read without one.
 
 - A picture is only named: decode the `.dds` beside the movie with `dds_decode`
 - Fonts whose outlines the exporter took out have no glyphs. The game takes them from its font library
-- Of the scripts, only a frame that does nothing but `stop()` is understood
+- Scripts are not run here, only a frame that does nothing but `stop()` is understood: see below
 - Shadows, glows and blurs are on the placement they belong to. 1.10.64's movies have 187 shadows and
   119 glows, all outside the object. The game draws them on anything, not only on text
   (`GFxDisplayContext::BeginFilters` 0x006a8370)
 - `scale9`: a shape under a sprite with a grid keeps the corners' size when the sprite is stretched
   (`GFxScale9GridInfo::Compute` 0x006a58e0), however deep it sits
+
+## Running a movie
+
+`GfxPlayer` (`gfx_player.h`) runs a movie with its scripts and keeps what is on the stage as a tree of
+`GfxNode` to draw. All 1,010 movies of 1.10.64 run for 60 frames without an action it does not know.
+
+- Built in is what the game's movies use of ActionScript 2: `Object`, `Array`, `String`, `Math`,
+  `MovieClip` with its drawing, `TextField`, `Color`, `MovieClipLoader`, `flash.geom`, `flash.filters`
+  and more. The controls (CLIK) and the tweens are in the movies themselves
+- What a movie asks the game (`ExternalInterface.call`, `fscommand`) goes to `GfxHost::call`; what the game
+  tells a movie is a `call()` or `set()`. Without a game, screens that wait for data stay empty
+- Not there: sounds, XML files, typing into texts, dragging. A script that runs too long is stopped
+- Written after Adobe's description of the actions and checked with the movies, not against the client
 
 ## Writing
 
