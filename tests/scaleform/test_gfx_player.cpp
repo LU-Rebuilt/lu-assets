@@ -103,6 +103,9 @@ TEST(GfxPlayer, CountsJoinsAndCompares) {
     c.let("strictly", [](Code& c) { c.push(2).push("2").op(0x66); });
     c.let("half", [](Code& c) { c.push(1).push(2).op(0x0D); });
     c.let("nothing", [](Code& c) { c.var("not_there"); });
+    c.let("nan", [](Code& c) { c.push("x").op(0x4A); });
+    c.let("nan_is_nan", [](Code& c) { c.var("nan").var("nan").op(0x49); });
+    c.let("nan_is_undefined", [](Code& c) { c.var("nan").var("not_there").op(0x49); });
     Played p(movie({script(c), tag(1)}));
     EXPECT_EQ(p.at("sum"), "5");
     EXPECT_EQ(p.at("joined"), "a3");
@@ -113,6 +116,8 @@ TEST(GfxPlayer, CountsJoinsAndCompares) {
     EXPECT_EQ(p.at("strictly"), "false");
     EXPECT_EQ(p.at("half"), "0.5");
     EXPECT_EQ(p.at("nothing"), "undefined");
+    EXPECT_EQ(p.at("nan_is_nan"), "true");
+    EXPECT_EQ(p.at("nan_is_undefined"), "false");
     EXPECT_TRUE(p.player.log().empty());
 }
 
@@ -211,9 +216,11 @@ TEST(GfxPlayer, ErrorsAreCaughtOrWrittenDownAndNothingRunsForEver) {
     EXPECT_EQ(p.at("late"), "yes");
     EXPECT_TRUE(p.player.log().empty());
     p.player.call("ever");
-    p.player.call("deep");
+    EXPECT_EQ(p.at("late"), "yes");
+    p.player.call("deep");  // comes back by itself, after 255 calls
     ASSERT_EQ(p.player.log().size(), 2u);
     EXPECT_NE(p.player.log()[0].find("does not end"), std::string::npos);
+    EXPECT_NE(p.player.log()[1].find("255"), std::string::npos);
     EXPECT_EQ(p.at("late"), "yes");  // and it goes on
     p.player.call("nobody");
     EXPECT_EQ(p.player.log().size(), 3u);
@@ -239,6 +246,18 @@ TEST(GfxPlayer, ReadsXmlAndGivesWindowsTheirOwnRoot) {
     q.player.run_line("window._lockroot = true");
     EXPECT_EQ(q.at("window._root"), "_level0.window");
     EXPECT_EQ(q.at("window._level0"), "_level0");
+}
+
+TEST(GfxPlayer, WithTakesVariablesAndMethodsFromTheThing) {
+    Code c;
+    const Code inside = Code().push(0).push("getDepth").op(0x3D).push("depth_there").op(0x4D).op(0x1D).push("name_there").var("_name").op(0x1D);
+    c.var("window").op(0x94, {static_cast<uint8_t>(inside.d.size()), 0});
+    c.d.insert(c.d.end(), inside.d.begin(), inside.d.end());
+    c.let("after", [](Code& c) { c.var("_name"); });
+    Played p(movie({sprite(5, 1, {}), place(3, 5, "window"), script(c), tag(1)}));
+    EXPECT_EQ(p.at("depth_there"), "-16381");
+    EXPECT_EQ(p.at("name_there"), "window");
+    EXPECT_EQ(p.at("after"), "");
 }
 
 TEST(GfxPlayer, SaysWhatTheGameCanCall) {
@@ -274,6 +293,9 @@ TEST(GfxPlayer, TimersFramesAndTheMouse) {
     p.player.run_line("button.beginFill(255)");
     for (const char* l : {"button.moveTo(10, 10)", "button.lineTo(30, 10)", "button.lineTo(30, 30)", "button.lineTo(10, 30)", "button.endFill()"}) p.player.run_line(l);
     EXPECT_EQ(p.at("button._width"), "20");
+    for (const char* l : {"button._width = 0", "button._width = -5", "button._width = 40"}) p.player.run_line(l);
+    EXPECT_EQ(p.at("button._xscale"), "200");  // also after it was nothing
+    p.player.run_line("button._xscale = 100");
     p.player.run_line("button.onRollOver = tick");
     p.player.run_line("button.onRelease = tick");
     p.player.mouse_move(5, 5);

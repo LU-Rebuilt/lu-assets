@@ -9,6 +9,7 @@
 #include <cmath>
 #include <ctime>
 #include <limits>
+#include <utility>
 
 namespace lu::assets {
 
@@ -232,10 +233,14 @@ bool GfxPlayer::Impl::set_special(GfxObject* of, const std::string& name, const 
                 n.made_field = f;
                 return true;
             }
+            if (!(wanted >= 0)) return true;  // less than nothing changes nothing
+            // Measured without its own scale, which can be 0
+            to = name == "_width" ? &n.x_scale : &n.y_scale;
+            const double was = std::exchange(*to, 1.0);
             const GfxBox b = moved_box(n);
             const double is = name == "_width" ? b.x1 - b.x0 : b.y1 - b.y0;
-            to = name == "_width" ? &n.x_scale : &n.y_scale;
-            value = is > 0 ? *to * wanted / is : *to;
+            *to = was;
+            value = is > 0 ? wanted / is : was;
         } else return false;
         if (std::isfinite(value)) *to = value;
         n.scripted = true;
@@ -734,7 +739,18 @@ void GfxPlayer::Impl::add_clip_classes() {
     clip(clip_proto, "getBytesLoaded", [](GfxCall&, GfxNode&) -> GfxValue { return 1000; });
     clip(clip_proto, "getBytesTotal", [](GfxCall&, GfxNode&) -> GfxValue { return 1000; });
     clip(clip_proto, "setMask", [](GfxCall& c, GfxNode& n) -> GfxValue { if (n.mask) n.mask->is_mask = false; n.mask = node_of(c.arg(0)); if (n.mask) n.mask->is_mask = true; return {}; });
-    for (const char* name : {"startDrag", "stopDrag", "attachBitmap", "attachAudio", "getSWFVersion", "focusGroupMask"}) clip(clip_proto, name, [](GfxCall&, GfxNode&) -> GfxValue { return {}; });
+    for (const char* name : {"startDrag", "stopDrag", "attachAudio", "getSWFVersion", "focusGroupMask"}) clip(clip_proto, name, [](GfxCall&, GfxNode&) -> GfxValue { return {}; });
+
+    clip(clip_proto, "attachBitmap", [](GfxCall& c, GfxNode& n) -> GfxValue {
+        const std::string file = c.p.text(c.p.get(c.arg(0), "_file"));
+        const double depth = c.p.number(c.arg(1));
+        if (!is_object(c.arg(0)) || std::isnan(depth)) return {};
+        GfxNode* made = c.p.add_empty(n, {}, static_cast<int>(depth));
+        made->picture = file;
+        made->picture_width = c.p.number(c.p.get(c.arg(0), "width"));
+        made->picture_height = c.p.number(c.p.get(c.arg(0), "height"));
+        return {};
+    });
 
     // Drawing
     auto pens = std::make_shared<std::map<GfxObject*, Pen>>();
@@ -911,7 +927,7 @@ void GfxPlayer::Impl::add_clip_classes() {
             if (done) p->broadcast(self, "onLoadInit", {GfxValue(o)});
             else p->broadcast(self, "onLoadError", {GfxValue(o), "URLNotFound"});
         }});
-        return done;
+        return true;  // whether it is there is heard later
     });
     method(loader, "unloadClip", [](GfxCall& c) -> GfxValue { c.p.call_method(c.arg(0), "unloadMovie", {}); return true; });
     method(loader, "getProgress", [](GfxCall& c) -> GfxValue { GfxObject* o = c.p.object(); put(o, "bytesLoaded", 1000); put(o, "bytesTotal", 1000); return o; });
@@ -999,7 +1015,13 @@ void GfxPlayer::Impl::add_clip_classes() {
     GfxFunction* bitmap = fields(display, "BitmapData", {{"width", 0.0}, {"height", 0.0}});
     method(bitmap, "loadBitmap", [bitmap](GfxCall& c) -> GfxValue { const GfxValue o = c.p.create(GfxValue(bitmap), {}); c.p.set(o, "_file", c.p.text(c.arg(0)));
         if (c.p.host.picture_size)
-            if (const auto size = c.p.host.picture_size(c.p.text(c.arg(0)), c.p.root && c.p.root->movie ? c.p.root->movie->path : std::string())) { c.p.set(o, "width", size->first); c.p.set(o, "height", size->second); }
+        {
+            // One that is not there is the player's own small picture, and scripts look for its size
+            const auto [w, h] = c.p.host.picture_size(c.p.text(c.arg(0)), c.p.root && c.p.root->movie ? c.p.root->movie->path : std::string()).value_or(std::pair{57.0, 36.0});
+            c.p.set(o, "width", w);
+            c.p.set(o, "height", h);
+            c.p.set(o, "rectangle", c.p.create(c.p.resolve("flash.geom.Rectangle", root_object(c.p)), {0.0, 0.0, w, h}));
+        }
         return o; });
     method(prototype_of(bitmap), "dispose", [](GfxCall&) -> GfxValue { return {}; });
 }

@@ -14,7 +14,7 @@ namespace {
 using Kind = GfxValue::Kind;
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr size_t kSteps = 4000000;  // of one script; the game stops none, but the longest of 1.10.64 need far less
-constexpr int kDepth = 200;
+constexpr int kDepth = 255;
 
 double parse_number(const std::string& s) {
     size_t from = s.find_first_not_of(" \t\r\n"), to = s.find_last_not_of(" \t\r\n");
@@ -133,6 +133,7 @@ bool GfxPlayer::Impl::same(const GfxValue& a, const GfxValue& b) {
 bool GfxPlayer::Impl::equal(const GfxValue& a, const GfxValue& b) {
     const bool none_a = a.kind == Kind::Undefined || a.kind == Kind::Null, none_b = b.kind == Kind::Undefined || b.kind == Kind::Null;
     if (none_a || none_b) return none_a && none_b;
+    if (a.kind == Kind::Number && b.kind == Kind::Number && std::isnan(a.number) && std::isnan(b.number)) return true;  // so in the client
     if (a.kind == b.kind) return same(a, b);
     if (a.kind == Kind::Object || b.kind == Kind::Object) {
         const GfxValue p = primitive(a), q = primitive(b);
@@ -305,12 +306,15 @@ GfxValue GfxPlayer::Impl::call(const GfxValue& what, const GfxValue& self, const
     }
     auto* f = dynamic_cast<GfxFunction*>(what.object);
     if (!f) return {};
-    if (++depth > kDepth) {
-        depth = 0;
+    // As the client: a call too deep does nothing, and the one that made it goes on
+    if (depth >= kDepth) {
         std::string last;
-        for (size_t i = methods.size() - std::min<size_t>(methods.size(), 4); i < methods.size(); ++i) last += (last.empty() ? "" : ", ") + methods[i];
-        throw GfxStop{"its functions call each other without end: " + last};
+        for (size_t i = methods.size() - std::min<size_t>(methods.size(), 3); i < methods.size(); ++i) last += (last.empty() ? "" : ", ") + methods[i];
+        const std::string line = "More than 255 calls inside each other: " + last;
+        if (std::find(log.begin(), log.end(), line) == log.end()) say(line);
+        return {};
     }
+    ++depth;
     struct Leave { int& d; ~Leave() { if (d > 0) --d; } } leave{depth};
     if (f->native) {
         GfxCall c{*this, self, args, made};
@@ -624,7 +628,13 @@ GfxPlayer::Impl::Outcome GfxPlayer::Impl::run(const std::shared_ptr<const GfxPro
                 const auto args = arguments();
                 const GfxValue fn = variable(f, name);
                 if (fn.kind == Kind::Object && dynamic_cast<GfxSuper*>(fn.object)) push(call(fn, f.self, args));
-                else push(call(fn, f.target ? GfxValue(f.target) : GfxValue(), args));
+                else {
+                    // In with (x) it is a method of x, if x has one of that name
+                    GfxValue on = f.target ? GfxValue(f.target) : GfxValue();
+                    for (size_t w = withs.size(); w-- > 0;)
+                        if (withs[w].scopes < f.scope.size() && has(f.scope[withs[w].scopes], name)) { on = f.scope[withs[w].scopes]; break; }
+                    push(call(fn, on, args));
+                }
                 break;
             }
             case 0x3E: return {Outcome::Return, pop(), 0};

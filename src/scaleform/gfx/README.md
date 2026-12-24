@@ -138,8 +138,11 @@ movie is still there; all 1,010 movies of 1.10.64 read without one.
   and more. The controls (CLIK) and the tweens are in the movies themselves
 - What a movie asks the game (`ExternalInterface.call`, `fscommand`) goes to `GfxHost::call`; what the game
   tells a movie is a `call()` or `set()`. Without a game, screens that wait for data stay empty
-- Not there: sounds, XML files, typing into texts, dragging. A script that runs too long is stopped
-- Written after Adobe's description of the actions and checked with the movies, not against the client
+- Not there: sounds, writing XML, typing into texts, dragging. A script that runs too long is stopped
+- `hud.gfx` runs the whole interface: it reads `hud.xml` and loads its windows. The game calls
+  `processGameStateChanges` in every frame and tells the windows things with `_global.sendUIMessage`
+- Written after Adobe's description of the actions. Comparing NaN and the limit of 255 calls are as in the
+  client; the rest was checked with the movies only
 
 ## Writing
 
