@@ -2,8 +2,10 @@
 #include "havok/reader/hkx_reader.h"
 #include "havok/reader/hkx_tagged_reader.h"
 #include "havok/classes/hk_classes.h"
+#include "havok/converters/hkx_geometry.h"
 #include "havok/converters/nif_to_hkx.h"
 #include "havok/types/hkx_types.h"
+#include "havok/writer/hkx_writer.h"
 
 #include <cstring>
 #include <vector>
@@ -466,6 +468,20 @@ TEST(HKX, MeshConverterMakesAFixedBody) {
     const auto& rb = r.physicsData.at(0).systems.at(0).rigidBodies.at(0);
     EXPECT_EQ(rb.material.responseType, 1);
     EXPECT_EQ(rb.motion.type, MotionType::Fixed);
+}
+
+// The written file holds the mesh where it was, the same side up and facing the same way.
+TEST(HKX, MeshConverterKeepsAxesAndWinding) {
+    const std::vector<float> vertices = {0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3};
+    const std::vector<uint32_t> indices = {0, 2, 1, 0, 3, 2, 0, 1, 3, 1, 2, 3};
+    const auto path = std::filesystem::temp_directory_path() / "lu_assets_mesh_axes_test.hkx";
+    HkxWriter writer;
+    ASSERT_TRUE(writer.Write(path, convertMeshToHkx(vertices, indices))) << writer.GetError();
+    HkxFile file;
+    const auto collision = extractCollision(file.Parse(path));
+    std::filesystem::remove(path);
+    EXPECT_EQ(collision.vertices, vertices);
+    EXPECT_EQ(collision.indices, indices);
 }
 
 // A packfile with a hkpSphereShape object must produce one sphere shape with

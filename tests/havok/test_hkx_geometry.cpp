@@ -110,3 +110,64 @@ TEST(HkxGeometry, ConvexVerticesFormsHull) {
         EXPECT_LE(std::abs(m.vertices[i + 2]), 1.001f);
     }
 }
+
+// Where a turned body's corner ends up, in absolute numbers: Havok keeps the images of
+// the x, y and z axis as columns. A quarter turn about Y takes +X to -Z and +Z to +X
+// (right-handed, as everything in the client); read as rows it would turn the other way.
+TEST(HkxGeometry, TurnedBodyKeepsUpAndHandedness) {
+    ParseResult pr;
+    pr.success = true;
+    RigidBodyInfo rb;
+    rb.shape.type = ShapeType::ExtendedMesh;
+    // The origin and points 1 along X, 2 along Y and 3 along Z
+    for (const Vector4& v : {Vector4{0, 0, 0, 0}, Vector4{1, 0, 0, 0}, Vector4{0, 2, 0, 0}, Vector4{0, 0, 3, 0}}) rb.shape.planeEquations.push_back(v);
+    rb.shape.triangles = {{0, 1, 2}, {0, 2, 3}};
+    auto& t = rb.motion.motionState.transform;
+    t.col0 = {0, 0, -1, 0};
+    t.col1 = {0, 1, 0, 0};
+    t.col2 = {1, 0, 0, 0};
+    t.translation = {10, 20, 30, 1};
+    pr.rigidBodies.push_back(rb);
+
+    const std::vector<float> expected = {10, 20, 30, 10, 20, 29, 10, 22, 30, 13, 20, 30};
+    const auto collision = extractCollision(pr);
+    ASSERT_EQ(collision.vertices.size(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) EXPECT_FLOAT_EQ(collision.vertices[i], expected[i]) << i;
+    EXPECT_EQ(collision.indices, (std::vector<uint32_t>{0, 1, 2, 0, 2, 3}));
+    const auto drawn = extractGeometry(pr);
+    ASSERT_EQ(drawn.meshes.size(), 1u);
+    EXPECT_EQ(drawn.meshes[0].vertices, collision.vertices);
+}
+
+// The readers list a body alone, in its system and in the physics data. It is one body.
+// Without an offset (XML) nothing says that two are the same, and both count.
+TEST(HkxGeometry, ABodyListedThreeTimesCountsOnce) {
+    RigidBodyInfo a;
+    a.shape.type = ShapeType::Box;
+    a.shape.halfExtents = {1, 2, 3, 0};
+    a.dataOffset = 100;
+    RigidBodyInfo b = a;
+    b.dataOffset = 200;
+    b.motion.motionState.transform.translation = {50, 0, 0, 1};
+    PhysicsSystemInfo sys;
+    sys.rigidBodies = {a, b};
+    PhysicsDataInfo data;
+    data.systems = {sys};
+    ParseResult pr;
+    pr.success = true;
+    pr.rigidBodies = {a, b};
+    pr.physicsSystems = {sys};
+    pr.physicsData = {data};
+    EXPECT_EQ(extractCollision(pr).indices.size(), 2u * 36);
+    EXPECT_EQ(extractGeometry(pr).rigidBodyCount, 2);
+    EXPECT_EQ(extractGeometry(pr).meshes.size(), 2u);
+
+    ParseResult xml;
+    xml.success = true;
+    a.dataOffset = b.dataOffset = 0;
+    sys.rigidBodies = {a, b};
+    data.systems = {sys};
+    xml.physicsData = {data};
+    EXPECT_EQ(extractCollision(xml).indices.size(), 2u * 36);
+    EXPECT_EQ(extractGeometry(xml).rigidBodyCount, 2);
+}

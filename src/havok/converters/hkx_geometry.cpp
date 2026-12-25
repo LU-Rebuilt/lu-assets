@@ -328,22 +328,23 @@ static void collectOffsets(const ShapeInfo& shape, std::set<uint32_t>& offsets) 
     for (const auto& child : shape.children) collectOffsets(child, offsets);
 }
 
+// Every rigid body of the file, once. The packfile and tagged readers list a body up to three
+// times: alone, in its physics system, and in the physics data that has the system. dataOffset
+// tells which are the same. The XML reader leaves it 0 and lists each body only once.
+static std::vector<const RigidBodyInfo*> rigidBodiesOf(const ParseResult& result) {
+    std::vector<const RigidBodyInfo*> bodies;
+    for (const auto& sys : result.physicsSystems) for (const auto& rb : sys.rigidBodies) bodies.push_back(&rb);
+    for (const auto& pd : result.physicsData) for (const auto& sys : pd.systems) for (const auto& rb : sys.rigidBodies) bodies.push_back(&rb);
+    for (const auto& rb : result.rigidBodies) bodies.push_back(&rb);
+    std::stable_sort(bodies.begin(), bodies.end(), [](auto* a, auto* b) { return a->dataOffset < b->dataOffset; });
+    bodies.erase(std::unique(bodies.begin(), bodies.end(), [](auto* a, auto* b) { return a->dataOffset != 0 && a->dataOffset == b->dataOffset; }), bodies.end());
+    return bodies;
+}
+
 ExtractionResult extractGeometry(const ParseResult& result) {
     ExtractionResult out;
 
-    // Collect all rigid bodies
-    std::vector<const RigidBodyInfo*> bodies;
-    for (auto& sys : result.physicsSystems) for (auto& rb : sys.rigidBodies) bodies.push_back(&rb);
-    for (auto& pd : result.physicsData) for (auto& sys : pd.systems) for (auto& rb : sys.rigidBodies) bodies.push_back(&rb);
-    for (auto& rb : result.rigidBodies) bodies.push_back(&rb);
-    // Dedup by dataOffset — but only for binary-parsed data where offsets are meaningful.
-    // XML-parsed data has dataOffset=0 for all objects, so skip dedup in that case.
-    bool hasOffsets = false;
-    for (auto* b : bodies) if (b->dataOffset != 0) { hasOffsets = true; break; }
-    if (hasOffsets) {
-        std::sort(bodies.begin(), bodies.end(), [](auto*a,auto*b){return a->dataOffset<b->dataOffset;});
-        bodies.erase(std::unique(bodies.begin(), bodies.end(), [](auto*a,auto*b){return a->dataOffset==b->dataOffset;}), bodies.end());
-    }
+    const auto bodies = rigidBodiesOf(result);
     out.rigidBodyCount = static_cast<int>(bodies.size());
 
     std::set<uint32_t> renderedOffsets;
@@ -406,22 +407,8 @@ CollisionMesh extractCollision(const ParseResult& result, const Transform& world
         }
     };
 
-    // Extract from all rigid bodies
-    for (auto& rb : result.rigidBodies) {
-        Transform t = xformCombine(worldTransform, rb.motion.motionState.transform);
-        addShapeCollision(rb.shape, t);
-    }
-    for (auto& sys : result.physicsSystems)
-        for (auto& rb : sys.rigidBodies) {
-            Transform t = xformCombine(worldTransform, rb.motion.motionState.transform);
-            addShapeCollision(rb.shape, t);
-        }
-    for (auto& pd : result.physicsData)
-        for (auto& sys : pd.systems)
-            for (auto& rb : sys.rigidBodies) {
-                Transform t = xformCombine(worldTransform, rb.motion.motionState.transform);
-                addShapeCollision(rb.shape, t);
-            }
+    for (const auto* rb : rigidBodiesOf(result))
+        addShapeCollision(rb->shape, xformCombine(worldTransform, rb->motion.motionState.transform));
 
     // Also extract scene meshes (for files that store collision as scene data)
     Transform sceneRoot = worldTransform;
