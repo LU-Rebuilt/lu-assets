@@ -103,7 +103,7 @@ file, so they differ from file to file without meaning anything, and no reader l
 | `.psb` custom data of type 10: one float | `forkparticle/psb` | 2 files. The type is the kind of editor plugin that wrote it. The Media FX at hand (2007) has kinds 0 to 8 and none of its plugins is kind 10; LU's artists had a later one. The game does not read custom data |
 | What wrote "DDSX" into 4 `.dds` files | `microsoft/dds` | The mark is in none of the clients' programs or libraries. Nothing reads it |
 | Why 96 `.settings` files have a zero debug scale and time step | `gamebryo/settings` | The tool reads and writes the numbers as they are; the files do not say who set them |
-| The bank checksum in 27 banks of the 0.179 client (header mode 0x20, not 0), and the header MD5 of two pre-release FSBs | `fmod/fsb` | From an FMOD Designer between 4.08 and 4.28, of which no copy was found. Tried without a match: MD5 and SHA-1 of the names, sample headers, file header and audio in some 900 combinations, and the name with every 32-bit number before or after it |
+| The bank checksum in 33 banks of the 0.179 client (header mode 0x20, not 0), and the header MD5 of two pre-release FSBs | `fmod/fsb` | From an FMOD Designer between 4.08 and 4.28, of which no copy was found. Tried without a match: MD5 and SHA-1 of the names, sample headers, file header and audio in some 900 combinations, and the name with every 32-bit number before or after it |
 | The length of a file in a `.pkg` | `forkparticle/pkg` | Only the length padded to 32 is stored, so up to 31 zeros at the end cannot be told from data |
 
 ## Not worked out
