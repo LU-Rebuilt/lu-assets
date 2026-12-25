@@ -235,7 +235,7 @@ LU's particle physics (`sub_01093fc0`) reads:
 
 The custom data is a list of chunks. Each chunk is a 0x2c-byte header (key char[32], i32 type, i32 size, i32 version) followed by `size` bytes. Particle Studio plugins write the chunks. The type is the kind of plugin, a fixed number each DLL returns from `GetPluginType`; the rest is whatever data the plugin returns.
 
-In the 2007 Media FX the kinds are 0 version control (SourceSafe), 1 models (GeomObjectDLL), 2 sprites (RenderParticleDLL), 3 custom data, 4 import and export, 5 particle birth, 6 particle dynamics, 7 Perforce and 8 shaders; its table of plugins (`0x0058c540` in mediafx.exe) ends there. LU's artists had a later version. Its kind 10 is in none of the programs at hand, so what the one float of the two type 10 chunks sets cannot be known.
+In the 2007 Media FX the kinds are 0 version control (SourceSafe), 1 models (GeomObjectDLL), 2 sprites (RenderParticleDLL), 3 custom data, 4 import and export, 5 particle birth, 6 particle dynamics, 7 Perforce and 8 shaders; its table of plugins (`0x0058c540` in mediafx.exe) ends there. Kind 10 is what the shader plug-in writes: the parameters of the shader the emitter names. The two LU files that have it name Glow.txt, so their one float is that shader's glow setting, 0.5 unless changed.
 
 **LU never reads custom data.** None of the `frkPChunk*` or `frkPCustomData*` accessors (0x007ced20–0x007cede0) has a caller, and LU's own emitter code does not read 0x11c or 0x120.
 
