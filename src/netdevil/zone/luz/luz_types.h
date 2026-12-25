@@ -75,8 +75,10 @@ struct LuzScene {
     // development client starts a scene at 255,255,255, writes the three bytes of the scene
     // in memory as they are, and has no way left to change them, so newer files are white.
     // It never reads one of them as red, green or blue: the order here (R, B, G) is the
-    // community's and cannot be checked.
-    uint8_t color_r = 0, color_g = 0, color_b = 0;
+    // community's and cannot be checked. No client draws with it: the scene map view has a fixed
+    // palette by scene number. Versions 33 to 35 always have 189,189,189, 36 is mixed (the 0.179
+    // client's editor saved unset memory), 37 to 41 white in all but 2 of 2,792 scenes.
+    uint8_t color_r = 255, color_g = 255, color_b = 255;
 };
 
 // ── Boundaries ────────────────────────────────────────────────────────────────

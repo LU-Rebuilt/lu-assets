@@ -83,9 +83,9 @@ void from_json(const json& j, LuzScene& s) {
     s.name = j.value("name", "");
     s.scene_position = j.value("scene_position", Vec3{});
     s.scene_radius = j.contains("scene_radius") ? float_from_json(j.at("scene_radius")) : 0.0f;
-    s.color_r = j.value("color_r", uint8_t(0));
-    s.color_g = j.value("color_g", uint8_t(0));
-    s.color_b = j.value("color_b", uint8_t(0));
+    s.color_r = j.value("color_r", uint8_t(255));
+    s.color_g = j.value("color_g", uint8_t(255));
+    s.color_b = j.value("color_b", uint8_t(255));
 }
 
 // ── Boundary ─────────────────────────────────────────────────────────────────

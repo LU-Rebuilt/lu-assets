@@ -76,6 +76,9 @@ unless another program is named; the READMEs of the formats have the details.
 | `.gfx` tag 71, two bytes after the address | `GfxAssets::reserved` | Fixed by SWF: 1 and 0 |
 | The bank checksum of FMOD Designer 4.28 | `fsb_bank_checksum_428` | MD5 of each file name with its extension and four bytes of the sample's mode; found by building banks with it |
 | The last digits of numbers in LXFML | `lego/lxfml/crt_number` | The rounding of Microsoft's older C runtimes, reproduced |
+| `.psb` custom data of type 10: one float | `forkparticle/psb` | Parameters of the shader the emitter names, written by Media FX's shader plug-in. Both files name Glow.txt, so it is that shader's glow setting (0.5 unless changed) |
+| The length of a file in a `.pkg` | `forkparticle/pkg` | There is no other than the padded one: Media FX always adds 1 to 32 zeros and keeps them on reading. The real length has to come from the content |
+| Which bank checksums FMOD accepts | `fmod/fsb` | `fmod_event.dll` only compares the 8 bytes in the `.fev` with those in the `.fsb` (error 88 if they differ); zeros in the `.fev` switch that off. It never computes them, so any 8 bytes work as long as both files have them |
 | `.scm`: lines without `/` | `scm_run_steps` | The rules of a development client's `/runmacro` |
 
 ## Bytes that hold nothing
@@ -98,12 +101,10 @@ file, so they differ from file to file without meaning anything, and no reader l
 
 | What | Where | Looked at, and why it stays open |
 |------|-------|----------------------------------|
-| Which of a scene's three colour bytes is red, green and blue | `LuzScene::color_r` | The game skips them. The editor in a development client only copies them and sets white. No program that lets them be chosen or draws them is left, and most of the colours are greys |
-| The 16 bytes per scene in version 33 `.luz` files | `LuzScene::scene_position` | The client skips 12 and 4 bytes. The fourth number is infinite in all 9 files. No program of that time is at hand |
-| What the empty section of pre-BG01 `.g` files was for | `BrickGeometry::section_counts` | It is empty in all 1,036 files, and no program that reads them is known. Studs would fit: nothing else in the files has them |
-| `.psb` custom data of type 10: one float | `forkparticle/psb` | 2 files. The type is the kind of editor plugin that wrote it. The Media FX at hand (2007) has kinds 0 to 8 and none of its plugins is kind 10; LU's artists had a later one. The game does not read custom data |
+| Which of a scene's three colour bytes is red, green and blue | `LuzScene::color_r` | No client uses them: they are saved and skipped, and the scene map view has a palette of its own. So nothing shows the order. White (255 three times) is what the later editor writes for every new scene |
+| What the 16 bytes per scene in version 33 `.luz` files were for | `LuzScene::scene_position` | Already the 0.179 client skips them (12 and 4) and writes version 36 without them. In all 9 files the 12 bytes are leftover memory and the last number is infinite |
+| What the empty section of pre-BG01 `.g` files was for | `BrickGeometry::section_counts` | It is empty in all 1,036 files. The 0.179 client has no reader for them, and its COP.dll takes only BG01. Studs would fit: the templates for them are files of their own |
 | The last 0x84 bytes of the emitter settings and the scene of a version 114 `.peb` | `PebEditorSettings::v114_raw`, `PebFile::v114_scene` | 3 files, all in a fan-made update. The Media FX at hand writes version 109, and Fork's 2017 SDK only covers the emitters. The game does not read projects |
-| What wrote "DDSX" into 4 `.dds` files | `microsoft/dds` | The mark is in none of the clients' programs or libraries. Nothing reads it |
-| Why 96 `.settings` files have a zero debug scale and time step | `gamebryo/settings` | The tool reads and writes the numbers as they are; the files do not say who set them |
-| The bank checksum in 27 banks of the 0.179 client (header mode 0x20, not 0), and the header MD5 of two pre-release FSBs | `fmod/fsb` | From an FMOD Designer between 4.08 and 4.28, of which no copy was found. Tried without a match: MD5 and SHA-1 of the names, sample headers, file header and audio in some 900 combinations, and the name with every 32-bit number before or after it |
-| The length of a file in a `.pkg` | `forkparticle/pkg` | Only the length padded to 32 is stored, so up to 31 zeros at the end cannot be told from data |
+| What wrote "DDSX" into 4 `.dds` files | `microsoft/dds` | It stands in the header's unused third capability word, which Gamebryo's reader skips. The mark is in no game program from 0.179 to 1.10.64, nor in LDD 4.3.11, Media FX or Gamebryo 2.3 |
+| Why 96 `.settings` files have a zero debug scale and time step | `gamebryo/settings` | Of 344 different files with physics settings, 248 have 1 and 0.01 and 96 have 0 and 0; the tool version is the same in both groups. No game client reads `.settings`, and the tool is not at hand |
+| The bank checksum in 33 banks of the 0.179 client (header mode 0x20, not 0), and the header MD5 of two pre-release FSBs | `fmod/fsb` | From an FMOD Designer between 4.08 and 4.28, of which no copy was found. Tried without a match: MD5 and SHA-1 of the names, sample headers, file header and audio in some 900 combinations, and the name with every 32-bit number before or after it |
