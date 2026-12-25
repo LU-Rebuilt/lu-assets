@@ -113,8 +113,10 @@ significant digits, written by other tools (LDD, the LU server, the LU tools).
   elements.
 - `lxfml_write` regenerates the XML from the typed model in the style most files use:
   17 significant digits, the usual attribute order, and the file's own line ending.
-  Corpus result: 2,027 files come back byte for byte. The other 1,717 come back with the
-  same content in a different spelling: other float formatting, alphabetical attribute
+  The digits are those of Microsoft's older C runtimes, whose rounding is reproduced
+  ([crt_number.h](crt_number.h)). In the 1.10.64 client 2,322 of 2,332 different files come
+  back byte for byte, and 3,601 of 4,342 over all clients. The others come back with the
+  same content in a different spelling: numbers written by hand, alphabetical attribute
   order (LDD part database), tabs, " />", and the two stray-text files. The round-trip
   sweep checks this by parsing the written file again and comparing models.
 

@@ -73,6 +73,8 @@ unless another program is named; the READMEs of the formats have the details.
 | `.gfx` external pictures | `scaleform/gfx` | DDS and TGA (JPEG where built in). The movies name DDS only |
 | `.gfx` tags from 1000 | `scaleform/gfx` | Three occur, 1000, 1001 and 1003, and all are read |
 | `.gfx` tag 71, two bytes after the address | `GfxAssets::reserved` | Fixed by SWF: 1 and 0 |
+| The bank checksum of FMOD Designer 4.28 | `fsb_bank_checksum_428` | MD5 of each file name with its extension and four bytes of the sample's mode; found by building banks with it |
+| The last digits of numbers in LXFML | `lego/lxfml/crt_number` | The rounding of Microsoft's older C runtimes, reproduced |
 | `.scm`: lines without `/` | `scm_run_steps` | The rules of a development client's `/runmacro` |
 
 ## Bytes that hold nothing
@@ -101,12 +103,11 @@ file, so they differ from file to file without meaning anything, and no reader l
 | `.psb` custom data of type 10: one float | `forkparticle/psb` | 2 files. The type is the kind of editor plugin that wrote it. The Media FX at hand (2007) has kinds 0 to 8 and none of its plugins is kind 10; LU's artists had a later one. The game does not read custom data |
 | What wrote "DDSX" into 4 `.dds` files | `microsoft/dds` | The mark is in none of the clients' programs or libraries. Nothing reads it |
 | Why 96 `.settings` files have a zero debug scale and time step | `gamebryo/settings` | The tool reads and writes the numbers as they are; the files do not say who set them |
+| The bank checksum in 27 banks of the 0.179 client (header mode 0x20, not 0), and the header MD5 of two pre-release FSBs | `fmod/fsb` | From an FMOD Designer between 4.08 and 4.28, of which no copy was found. Tried without a match: MD5 and SHA-1 of the names, sample headers, file header and audio in some 900 combinations, and the name with every 32-bit number before or after it |
 | The length of a file in a `.pkg` | `forkparticle/pkg` | Only the length padded to 32 is stored, so up to 31 zeros at the end cannot be told from data |
 
 ## Not worked out
 
 | What | Where | State |
 |------|-------|-------|
-| The checksum of banks from old Designers, and the two pre-release FSBs whose header MD5 differs | `fmod/fsb` | Computed in another way than Designer 4.32 does. Kept as read |
-| The last digit of some numbers in LXFML | `lego/lxfml/lxfml_writer.cpp` | Values that lie exactly between two texts of 17 digits: which one the original tool took |
 | Media FX's own settings in a `.peb`: 0x1f9 bytes per emitter, the force slots, single numbers of the lights and of the render output | `forkparticle/peb` | Their places and values are in the README. They set up the editor's windows; naming each would take reading its dialogs. Neither the game nor an exported `.psb` has them |

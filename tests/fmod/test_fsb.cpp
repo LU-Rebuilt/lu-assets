@@ -668,6 +668,19 @@ TEST(FSB, SourceFromLoopPointsAndLength) {
 }
 
 // fsb_replace_samples: the shipped audio goes back in, the project's settings stay.
+// Banks built with Designer 4.28.00
+TEST(FSB, BankChecksumOfDesigner428) {
+    auto bytes = [](std::array<uint32_t, 2> c) {
+        char out[17];
+        snprintf(out, sizeof(out), "%02x%02x%02x%02x%02x%02x%02x%02x", c[0] & 255, c[0] >> 8 & 255, c[0] >> 16 & 255, c[0] >> 24, c[1] & 255, c[1] >> 8 & 255, c[1] >> 16 & 255, c[1] >> 24);
+        return std::string(out);
+    };
+    EXPECT_EQ(bytes(fsb_bank_checksum_428(std::vector<FsbNamedMode>{{"media/a.ogg", 0x4042a00}})), "1afc5498125d50b3");
+    EXPECT_EQ(bytes(fsb_bank_checksum_428(std::vector<FsbNamedMode>{{"D:\\x\\interactive_music_6channel.ogg", 0x4042a00}})), "73b5c5de309ebcf1");
+    // One of LU's own
+    EXPECT_EQ(bytes(fsb_bank_checksum_428(std::vector<FsbNamedMode>{{"TEST_music_TEST.wav", 0x42240}})), "13ce3d3d8a768839");
+}
+
 TEST(FSB, ReplaceSamplesPutsOriginalAudioBack) {
     std::vector<uint8_t> built_audio(40, 0x11);   // "re-encoded": 40 bytes, pads to 64
     built_audio.resize(64, 0);

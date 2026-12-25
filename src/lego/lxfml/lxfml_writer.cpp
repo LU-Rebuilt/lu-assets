@@ -1,4 +1,5 @@
 #include "lego/lxfml/lxfml_writer.h"
+#include "lego/lxfml/crt_number.h"
 
 #include <cstdio>
 #include <cmath>
@@ -11,86 +12,13 @@ namespace {
 
 // ── Float formatting ──────────────────────────────────────────────────────────
 //
-// v5 Bricks / v4 Scene: 17 significant digits, round-half-away-from-zero, trailing
-// zeros stripped. Verified against every float-typed attribute in the real corpus
-// (134,861/134,906 = 99.97% exact match): the only mismatches are (a) a genuine
-// exact-decimal-tie at the 18th significant digit — the true value sits precisely
-// between two 17-digit decimal strings, and LDD/LU's .NET-based tool's internal
-// Grisu3/Dragon4 tie-break isn't reproducible without its exact algorithm (see
-// lxfml_writer.h) — or (b) individual values that look hand-edited after export
-// (e.g. "-0.6" in a file that's 2-space/CRLF-formatted like every other real sample
-// everywhere else) or from a distinct older LDD tool version (exactly 1 file in the
-// whole corpus uses tab indentation and 15-digit fixed-precision floats) — neither
-// of which this format-preserving-by-value (not by-source-text) writer can recover.
-//
-// %.20Le (long double, 21 significant digits) is used as the intermediate instead of
-// %.17e/%.16e (double) because round-tripping a double-widened-from-float32 through
-// two separate double-precision snprintf calls at 17 and 18 digits (as an earlier
-// version of this function did) can itself introduce a spurious rounding difference
-// between the two calls, causing false tie detection. Extended precision gives enough
-// guard digits that a single %.20Le call's digit-17-onward truncation reliably matches
-// the value's true decimal expansion for tie detection and final rounding alike.
+// v5 Bricks / v4 Scene: "%.17G" of the float as a double, as Microsoft's older C runtimes write it
+// (crt_number.h). 221,643 of the 221,651 different numbers in the 1.10.64 client's models are
+// written that way to the last digit; the other 8 are not a float's value: they were a double, or
+// written by hand.
 std::string format_float17(float value) {
     if (value == 0.0f) return std::signbit(value) ? "-0" : "0";
-    double d = static_cast<double>(value);
-    bool neg = d < 0;
-    long double ld = neg ? -static_cast<long double>(d) : static_cast<long double>(d);
-
-    char buf[80];
-    std::snprintf(buf, sizeof(buf), "%.20Le", ld);
-    std::string s(buf);
-    size_t epos = s.find('e');
-    std::string mantissa_full = s.substr(0, epos); // "D.DDDDDDDDDDDDDDDDDDDD" (21 digits)
-    int exp = std::atoi(s.c_str() + epos + 1);
-
-    std::string digits_full;
-    for (char c : mantissa_full) if (c != '.') digits_full += c;
-
-    // Round to 17 significant digits, half-away-from-zero, using digit 18 as the
-    // decider (this is exact, not another rounding pass, since digits_full already
-    // carries 21 significant digits of guard precision).
-    std::string digits = digits_full.substr(0, 17);
-    if (digits_full[17] >= '5') {
-        int carry = 1;
-        for (int i = 16; i >= 0 && carry; --i) {
-            int d2 = (digits[i] - '0') + carry;
-            digits[i] = static_cast<char>('0' + (d2 % 10));
-            carry = d2 / 10;
-        }
-        if (carry) {
-            digits = "1" + digits;
-            digits.pop_back();
-            exp += 1;
-        }
-    }
-    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
-
-    // Below 1e-4 in magnitude, real files switch to scientific notation (.NET's
-    // general/round-trip formatter threshold: exponent < -4), as "D.DDDE-0EE" with a
-    // 3-digit zero-padded signed exponent and the same trailing-zero-stripped mantissa.
-    // No real sample in the corpus needs the symmetric large-magnitude case (exponent
-    // >= 17), so only the small-magnitude threshold is implemented.
-    if (exp < -4) {
-        std::string mantissa = digits.size() > 1 ? digits.substr(0, 1) + "." + digits.substr(1)
-                                                  : digits;
-        char exp_buf[16];
-        std::snprintf(exp_buf, sizeof(exp_buf), "%+04d", exp);
-        return (neg ? "-" : "") + mantissa + "E" + exp_buf;
-    }
-
-    // Place the decimal point: value = 0.digits * 10^(exp+1), i.e. digit[0] has
-    // place value 10^exp.
-    std::string out;
-    if (exp >= 0) {
-        if (static_cast<size_t>(exp) + 1 >= digits.size()) {
-            out = digits + std::string(exp + 1 - digits.size(), '0');
-        } else {
-            out = digits.substr(0, exp + 1) + "." + digits.substr(exp + 1);
-        }
-    } else {
-        out = "0." + std::string(-exp - 1, '0') + digits;
-    }
-    return (neg ? "-" : "") + out;
+    return crt_number_g17(static_cast<double>(value));
 }
 
 // v2 Models: fixed 8-decimal-place formatting of a double (v2's fields are double, not

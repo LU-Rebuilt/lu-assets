@@ -202,6 +202,20 @@ std::array<uint32_t, 2> fsb_bank_checksum(std::span<const std::string> source_fi
             static_cast<uint32_t>(d[4] | d[5] << 8 | d[6] << 16 | uint32_t(d[7]) << 24)};
 }
 
+std::array<uint32_t, 2> fsb_bank_checksum_428(std::span<const FsbNamedMode> samples) {
+    Md5 md5;
+    for (const auto& s : samples) {
+        const size_t slash = s.source_file.find_last_of("/\\");
+        md5.update(slash == std::string::npos ? s.source_file : s.source_file.substr(slash + 1));
+        const uint32_t mode = s.mode & 0x102800;
+        const std::array<uint8_t, 4> bytes{static_cast<uint8_t>(mode), static_cast<uint8_t>(mode >> 8), static_cast<uint8_t>(mode >> 16), static_cast<uint8_t>(mode >> 24)};
+        md5.update(std::span<const uint8_t>(bytes));
+    }
+    auto d = md5.finish();
+    return {static_cast<uint32_t>(d[0] | d[1] << 8 | d[2] << 16 | uint32_t(d[3]) << 24),
+            static_cast<uint32_t>(d[4] | d[5] << 8 | d[6] << 16 | uint32_t(d[7]) << 24)};
+}
+
 std::array<uint8_t, 16> fsb_header_md5(const FsbFile& fsb) {
     BinaryWriter header;
     write_headers(header, fsb, true);
