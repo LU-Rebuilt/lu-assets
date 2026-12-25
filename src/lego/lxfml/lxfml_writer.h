@@ -11,8 +11,8 @@ namespace lu::assets {
 // uses_double_cr_line_endings). v2 Models files use fixed 8-decimal floats and
 // alphabetical attributes, matching all 6 corpus samples.
 //
-// Of the 3,730 corpus files, 2,020 come back byte for byte; the rest come back with the
-// same content in another spelling (float digits, attribute order, tabs, " />"). To keep
+// Of 4,342 different files of all clients, 3,601 come back byte for byte; the rest come back with the
+// same content in another spelling (attribute order, tabs, " />", numbers by hand). To keep
 // a file's exact bytes, edit its XmlDocument (common/xml) instead. Content listed in
 // LxfmlFile::unmodeled is not written.
 std::string lxfml_write(const LxfmlFile& lxfml);

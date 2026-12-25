@@ -122,12 +122,8 @@ struct FsbFile {
     // read, so a file whose digest is not Designer 4.32's still writes back as it was.
     std::array<uint8_t, 16> header_reserved = {};
     std::vector<FsbSampleHeader> samples;
-    // Zero-padding bytes between the true end of the sample header block (sum of
-    // each sample's own declared 2-byte size field) and where sample_header_size
-    // says the block ends. Genuinely real, not a parsing artifact: confirmed across
-    // the full 98-file corpus this gap is either exactly 0 or exactly 16 bytes, in
-    // both cases all-zero, with no num_samples/mode/filename correlation found for
-    // which files get the 16-byte gap. Preserved verbatim rather than assumed.
+    // Zero bytes after the last sample header, counted in sample_header_size: they bring the start
+    // of the audio to a multiple of 32 (0 or 16 bytes in every bank of the LU clients).
     std::vector<uint8_t> sample_header_padding;
     size_t   data_offset        = 0;  // offset where audio data begins
     // Bytes of the audio region (data_offset + data_size) missing from the file: 0

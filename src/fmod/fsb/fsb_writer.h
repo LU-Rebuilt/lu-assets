@@ -87,6 +87,15 @@ bool fsb_sample_built_from(const FsbSampleHeader& sample, std::string_view sourc
 // whose sample names the FEV holds.
 std::array<uint32_t, 2> fsb_bank_checksum(std::span<const std::string> source_files);
 
+// The same field as Designer 4.28 writes it, whose sample names keep their extension: the file name
+// without folders, then its sample's mode (FsbSampleHeader::mode & 0x102800, a u32), for each sample
+// in bank order. Read from fmod_designercl.exe 4.28.00 and checked by building with it; it gives
+// the stored value of every bank of LU's pre-release clients with header mode 0x40 whose names are
+// known in full. Banks with header mode 0x20 are from a still older Designer, which writes something
+// else there, or 0.
+struct FsbNamedMode { std::string source_file; uint32_t mode; };
+std::array<uint32_t, 2> fsb_bank_checksum_428(std::span<const FsbNamedMode> samples);
+
 // Header offset 32 (FsbFile::header_reserved): the MD5 of the sample headers (as
 // written, without the padding after them), then of the 48-byte header with its
 // checksum fields (offsets 24-47) zero. The audio is not part of it. Matches all

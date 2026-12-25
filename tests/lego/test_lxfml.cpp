@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "lego/lxfml/crt_number.h"
 #include "lego/lxfml/lxfml_reader.h"
 #include "lego/lxfml/lxfml_writer.h"
 #include "lego/lxfml/lxfml_convert.h"
@@ -368,6 +369,17 @@ TEST(LXFML, V2BrickAssemblyAttributes) {
     EXPECT_TRUE(b.has_assembly);
     EXPECT_EQ(b.assembly_id, 75535);
     EXPECT_EQ(b.assembly_ref_id, 75535);
+}
+
+// Numbers of the client's models. The exact value of most of them lies halfway between two of 17
+// digits, and which one is taken follows from the old runtime's lost bits
+TEST(LXFML, NumbersAsTheOldRuntimeWritesThem) {
+    for (const char* text : {"5.6800003051757812", "8.3199996948242187", "119.99996948242187", "10.028457641601562", "10.000381469726562", "0.10341262817382812",
+                             "0.99999994039535522", "0.80000001192092896", "2.6764231733977795E-005", "1.52587890625E-005", "3.6000008583068848", "1", "0.5", "-0.40000000596046448"})
+        EXPECT_EQ(crt_number_g17(static_cast<double>(std::stof(text))), text);
+    EXPECT_EQ(crt_number_g17(1e17), "1E+017");
+    EXPECT_EQ(crt_number_g17(123456789012.0), "123456789012");
+    EXPECT_EQ(crt_number_g17(0), "0");
 }
 
 TEST(LXFML, FormatDetection) {
