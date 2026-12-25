@@ -17,8 +17,8 @@ Offset  Size  Type      Field
 0x00    2     u16       version
 0x02    1     u8        dev_flag — development/debug flag
 0x03    4     u32       chunk_count
-0x07    4     u32       chunks_width — grid width in chunks
-0x0B    4     u32       chunks_height — grid height in chunks
+0x07    4     u32       chunks_width — chunks along Z
+0x0B    4     u32       chunks_height — chunks along X
 ```
 
 ### Per Chunk
@@ -68,6 +68,10 @@ legouniverse.exe: `HeightFieldChunk::BuildChunkFullMesh` (0x01073430),
 `TerrainManager::PointToChunk` (0x010660c0) and `GetHeightFieldValue` (0x01069330).
 `terrain_generate_mesh` follows this. Before 2026-12-16 it swapped the axes, so the
 terrain was mirrored across each chunk's diagonal.
+
+The chunks are in the same order: chunk `i` is number `i % chunks_width` along Z and
+`i / chunks_width` along X (all 39 terrain files of 1.10.64; the ones that are not square,
+such as `earthgauntlet.raw` with 9 x 15, settle which is which).
 
 The header's third byte (`dev_flag`) is 0 in every terrain file. When it is not, the
 client reads nothing else from the file (ReadNewTerrainFormat @ 0103b920); `terrain_parse`

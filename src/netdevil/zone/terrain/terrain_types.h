@@ -118,8 +118,8 @@ struct TerrainFile {
     uint16_t version = 0;
     uint8_t dev_flag = 0;           // Development/debug flag byte
     uint32_t chunk_count = 0;
-    uint32_t chunks_width = 0;
-    uint32_t chunks_height = 0;
+    uint32_t chunks_width = 0;      // along world Z; chunk i is at Z number i % chunks_width
+    uint32_t chunks_height = 0;     // along world X; and at X number i / chunks_width
     std::vector<TerrainChunk> chunks;
 };
 } // namespace lu::assets
