@@ -23,7 +23,8 @@ come along.
 Offset  Type     Field                Seen in the files
 0x00    u32      version              1
 0x04    u32      address              of the editor
-0x08    u32      kind                 1 sound (415), 3 music script (41), 2 (9), 0 (1)
+0x08    u32      kind                 1 sound (415), 3 music script (41), 2 placed sound (9),
+                                      0 none (1); see below
 0x0C    f32x3    position             0, except in 12 files
 0x18    f32      loop restart delay   0, or 7, 12, 13
 0x1C    f32      loop random delay    0, or whole numbers from 6 to 50
@@ -45,10 +46,24 @@ then per sound, to the end of the file (148 bytes each; the count is not stored)
 ```
 
 In 343 of the 424 files whose one sound we have, the length equals the `.ogg`'s duration to
-within 0.02 s. What kinds 0 and 2 stand for is not known; the files with kind 2 all have a
-world position.
+within 0.02 s.
 
-454 files have one sound, 7 have none, and 5 have one or two extra empty records.
+**Kind.** The editor keeps the game's sound code of that time (`soundsequence.cpp`), which says
+what the numbers are: it has 512 slots for playing sequences, and `kind` is the slot's type.
+
+| Kind | Meaning | Files |
+|------|---------|-------|
+| 0 | The slot is free. A sequence saved while it was not loaded | 1 |
+| 1 | A sound without a place | 415 |
+| 2 | A sound with a place in the world: `position` counts | 9 |
+| 3 | A music script ("Music Script" in the editor); it can have a place too | 41 |
+
+Setting a position works for kinds 2 and 3 only (`0x00417d30`). Loading a file (`0x00416a80`)
+keeps its kind only if it is 3. Otherwise whoever plays the sequence says which kind it is, so
+the 1 or 2 in a file only shows how it was last used. Nine of the twelve files with a position
+are the ones of kind 2.
+
+The loader reads the first sound record only. 454 files have one sound, 7 have none, and 5 have one or two extra empty records.
 
 A `<project>.fev.seq` next to an FMOD project is something else: a single 4-byte number. The
 reader rejects it.

@@ -32,7 +32,7 @@ AUD files are single-element XML documents that define the audio environment for
 | groupName         | string | FMOD event group name                             |
 | programName       | string | FMOD program/project name                         |
 | musicParamValue   | f32    | Default value for the music parameter             |
-| boredomTime       | f32    | Boredom timer; every corpus file has -1 (see below) |
+| boredomTime       | f32    | Seconds until the music stops by itself, negative for never; every corpus file has -1 |
 
 ## How the client reads it
 
@@ -43,9 +43,12 @@ the two floats in the order of the table above.
 The client does not take the file's name from the zone. For each scene it loads, it swaps the
 extension of the scene's `.lvl` for `.aud` (`0x01080b20`), whatever the scene's layer is.
 
-`boredomTime` is stored at +0x94 of the scene's audio settings, after `musicParamValue` at
-+0x90. We found no code that reads it from there. The `ActivateNDAudioMusicCue` game message
-has an `m_BoredomTime` of its own, but we have not shown that the two are connected.
+When a scene becomes the current one, `Scene::ApplyEnvironmentSettings` (`0x0107d1b0`) starts its
+music. `Scene::ActivateMusicCue` (`0x01074b90`) sends an `ActivateNDAudioMusicCue` message with
+`musicCue` and with `boredomTime` as its `m_BoredomTime`; `Scene::SetMusicParameter`
+(`0x01074ae0`) sends `musicParamName` and `musicParamValue`. The cue counts the boredom time
+down in seconds and stops itself when it runs out; a negative one, as in every file, never does
+(`CNDAudioMusicCue::UpdateBoredomTiming`, `0x0063fba0`).
 
 ## Reading and writing in lu-assets
 

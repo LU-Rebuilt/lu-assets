@@ -33,7 +33,8 @@ struct SeqSound {
 struct SeqFile {
     uint32_t version = 1;                  // +0x00 1 in every file
     uint32_t saved_pointer_04 = 0;         // +0x04 an address of the editor
-    uint32_t kind = 1;                     // +0x08 1 sound, 3 "Music Script"; 0 and 2 occur
+    uint32_t kind = 1;                     // +0x08 0 free slot, 1 sound, 2 sound with a
+                                           // position, 3 "Music Script"; see README.md
     std::array<float, 3> position{};       // +0x0c world position; set in 12 files
     float loop_restart_delay = 0.0f;       // +0x18 "Looping delay restart time"
     float loop_random_delay = 0.0f;        // +0x1c "Looping delay random time"

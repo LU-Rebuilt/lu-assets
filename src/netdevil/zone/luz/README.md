@@ -8,9 +8,10 @@ camera, spawner, showcase, racing and rail)
 ## Versions in the client history
 
 The first u32 is the version. Distinct files per version, over every client in the
-history (560 distinct contents: 498 readable files, 62 damaged SD0 copies in the
-1.7.45/1.9.76 archives; 46 of those inflate to one of the 498, the other 16 are counted
-here under their own version):
+history (560 distinct contents: 498 plain files and 62 that the 1.7.45 and 1.9.76 dumps
+keep as SD0 cut from a pack, which `sd0_unwrap` opens, see
+[SD0](../../archive/sd0/README.md); 46 of those inflate to one of the 498, the other 16 are
+counted here under their own version):
 
 | Version | Files | Where |
 |---------|-------|-------|
@@ -45,7 +46,7 @@ scene count: u8 (rev < 37) or u32 (rev >= 37), then per scene (ReadScenes @ 0104
              rev > 32:  u32 scene id, u32 layer (scene type),
                         u8-length string name,
                         rev == 33 only: f32[3] position + f32 radius (skipped by the client),
-                        u8[3] (skipped by the client; an editor colour, order R, B, G)
+                        u8[3] (skipped by the client; the scene's colour in the editor)
 u8        boundary count, then per boundary (ReadZoneBoundaryLines @ 01018490), 40 bytes:
             f32[3] normal, f32[3] point,
             u32 zone id (map id in the low 16 bits, instance id in the high 16),
@@ -116,16 +117,22 @@ config: u32 count (the client rejects more than 99), then count × (wstr8 key, w
 
 Over the 514 distinct readable `.luz` files:
 
-- No file has a boundary line: the boundary count is 0 everywhere, so the 40-byte
-  boundary layout above comes from the client code only, never from data
+- No file has a boundary line: the count is 0 everywhere, and the zone saver of the level
+  editor in a development client writes it as a constant 0. The 40-byte layout above comes
+  from the client's reader. The client stores the boundaries (a plane from normal and point,
+  the target zone, the target scene with its layer set to 0, and the spawn point) and has
+  no code that uses them
 - Scene types (layer): 0 for 2,524 scenes, 1 for 530 (all named `Audio`/`Sound`), 2 for
-  61 (Nexus Tower's `FXs` scenes, `*_fxs.lvl`). The client keeps scenes in a map from
-  scene id to layer to scene (`ReadScenes`, `0x01043400`), so the layer tells apart scenes
-  that share an id. The scene loader (`0x0105d4d1`) treats every layer the same way: it
-  looks for a `.lutriggers` and an `.aud` named like the scene's `.lvl`. We found no code
-  that gives layer 1 or 2 a meaning of its own, but did not follow every use.
-- The three skipped bytes per scene look like an RGB colour (255,255,255 in 2,499
-  scenes, 189,189,189 in 379, 0,0,0 in 76, ...)
+  61 (Nexus Tower's `FXs` scenes, `*_fxs.lvl`). Layers 1 and 2 have those names in every
+  zone of every client. The client keeps scenes in a map from scene id to layer
+  (`ReadScenes`, `0x01043400`). Every layer of a scene is a `.lvl` of its own, and all are
+  loaded together; the scene loader (`0x0105d4d1`) treats each the same way. The numbers
+  have no meaning of their own, with two exceptions: a scene without a layer 0 is skipped,
+  and the triggers file is the one of layer 0
+- The three skipped bytes per scene are its colour in the level editor: 255,255,255 in 2,499
+  scenes, 189,189,189 in 379, 0,0,0 in 76, 40 others in the rest. The editor in a development
+  client sets white for a new scene and writes the bytes back as they are; it can no longer
+  change them. Which byte is which colour cannot be told: nothing left uses them
 - Version 33's skipped scene radius is +inf in all 9 files
 - Path chunk version 0 in 15 files, 1 in 499; path versions 2 to 18 occur (16 is the
   commonest, 8,811 paths); the 75 paths below version 3 name their type `npc` or
@@ -156,10 +163,10 @@ Over the 514 distinct readable `.luz` files:
 
 ## Round trip
 
-All 498 readable distinct `.luz` files, and the 16 damaged SD0 copies whose first
-stream is not one of them, round-trip byte for byte; the JSON round trip and an
+All 498 plain distinct `.luz` files, and the 16 from the SD0 copies that are not
+one of them, round-trip byte for byte; the JSON round trip and an
 edit-every-field check (parse, change, write, re-parse) also pass on all of them. The
-other 46 damaged copies inflate to one of the 498.
+other 46 copies inflate to one of the 498.
 
 ## References
 

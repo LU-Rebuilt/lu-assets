@@ -60,18 +60,22 @@ struct Quat {
 struct LuzScene {
     std::string filename;  // Relative path to .lvl file (backslashes normalized to /)
     uint32_t id = 0;
-    // layerId. In the client files: 0 for ordinary scenes, 1 for scenes named
-    // "Audio"/"Sound", 2 for Nexus Tower's "FXs" scenes (*_fxs.lvl). How the client
-    // treats each value has not been checked in the client.
+    // The layer. A scene (one `id`) is made of layers, each a .lvl of its own; all of them
+    // are loaded together. The client gives the numbers no meaning beyond this: layer 0 must
+    // exist or the scene is skipped, and the scene's .lutriggers file belongs to layer 0.
+    // Level designers used 1 for sounds ("Audio"/"Sound") and 2 for effects ("FXs").
     uint32_t type = 0;
     std::string name;
-    // Version 33 only: 16 bytes the client skips, thought to be an editor bounding sphere
-    // (the radius is +inf in all 9 version-33 files of the client history).
-    // Identified via community RE'd SceneData::m_point + Ghidra RE of all 3 client builds.
+    // Version 33 only: 16 bytes the client skips in two steps, 12 and 4 (ReadScenes): a point
+    // and a number, by the community's names a bounding sphere. The number is +inf in all 9
+    // version-33 files of the client history, and no program that writes them is known.
     Vec3 scene_position = {0, 0, 0};
     float scene_radius = 0.0f;
-    // The 3 bytes after the scene name, which the client skips. Thought to be an editor
-    // colour; the field names follow the R,B,G order the community uses for them.
+    // The scene's colour in the level editor; the client skips it. The editor built into a
+    // development client starts a scene at 255,255,255, writes the three bytes of the scene
+    // in memory as they are, and has no way left to change them, so newer files are white.
+    // It never reads one of them as red, green or blue: the order here (R, B, G) is the
+    // community's and cannot be checked.
     uint8_t color_r = 0, color_g = 0, color_b = 0;
 };
 
@@ -80,6 +84,9 @@ struct LuzScene {
 // Zone boundary line for transitions between zones (40 bytes on disk).
 // ReadZoneBoundaryLines @ 01018490: normal, point, a u32 zone id (map id in the low 16
 // bits, instance id in the high 16), u32 scene id, spawn location. There is no clone id.
+// The client makes a plane of normal and point, sets the target scene's layer to 0, keeps
+// the list in its Zone, and nothing was found that uses it. No file has one: the level
+// editor of a development client writes the count as a constant 0.
 struct LuzBoundary {
     Vec3 normal;
     Vec3 point;

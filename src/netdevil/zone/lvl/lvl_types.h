@@ -129,15 +129,17 @@ struct LvlEnvironmentData {
 
 // A single render attribute on an object's render technique, as
 // SceneLoader::ReadLvlObjectData @ 0103ba20 reads it: a 64-byte name, a u32, a byte
-// and SIXTEEN floats (ReadFloats with count 0x10 at 0x0103bced). lu_formats' lvl.ksy
-// has 4 floats here; the client reads 16 (its struct holds 4 and the rest overrun into
-// the next entry). No known file has a render technique, so the two have never been
-// told apart by data; this reader follows the client.
+// and SIXTEEN floats (ReadFloats with count 0x10 at 0x0103bced). Its struct holds 4 and
+// the rest overrun into the next entry: a bug, the count is one of bytes. The level editor
+// of a development client writes 16 bytes, 4 floats, as lu_formats' lvl.ksy has it. So a file
+// with a render technique written by the editor would be misread by the game, and none
+// exists. This reader follows the game, which is what a file has to work in.
 struct LvlRenderAttr {
     std::string name;           // Shader parameter name (64-byte field, up to its first NUL)
     std::vector<uint8_t> name_field; // the whole 64-byte field as stored
-    uint32_t    num_floats = 0; // stored verbatim; nothing in the client reads it
-    bool        is_color   = false;  // the byte after it; nothing in the client reads it
+    // The names of these two are lu_formats'. The client copies both and uses neither.
+    uint32_t    num_floats = 0;
+    bool        is_color   = false;  // the byte after it
     uint8_t     is_color_byte = 0;   // that byte as stored
     float       values[16] = {};
 };
@@ -154,6 +156,8 @@ struct LvlRenderTechnique {
 // The reader keeps the u32 exactly as stored (any value, not only these). The client
 // itself (SceneLoader::ReadLvlObjectData @ 0103ba20) uses a stored value only when it
 // is 0..10 and treats anything else as 1 (Building); see lvl_client_node_type().
+// 11 and 12 are what an editor's load gives a file's sounds and particle effects, and the
+// level editor leaves objects of type 14 out when it saves.
 enum class LvlNodeType : uint32_t {
     EnvironmentObj    = 0,
     Building          = 1,
@@ -213,7 +217,9 @@ struct LvlParticle {
     Vec3        position;
     Quat        rotation;           // File is WXYZ; stored as XYZW
     std::string effect_names;       // PSB path(s), ';'-separated, UTF-8 (lossless)
-    // version < 46: one u16 the client reads and ignores (0 in every known file).
+    // version < 46: the NUL that ends effect_names. The level editor of a development client
+    // from that time writes the names' length and then one character more, their terminator;
+    // the game skips it. 0 in every file.
     uint16_t    unused_u16   = 0;
     // version >= 46: the config string, UTF-8, and parsed (see LvlObject::config_text).
     std::string config_text;
@@ -245,7 +251,10 @@ struct LvlChunkVersion {
 };
 
 struct LvlFile {
-    uint32_t version  = 0;          // From fib chunk (chunk 1000)
+    // From the FIB (chunk 1000), or an old file's header. It selects the fields. An old-layout
+    // file above 48 is refused by the client with an error and its scene does not load; in the
+    // chunked layout nothing checks it. The client's own FIB writer puts 48.
+    uint32_t version  = 0;
     uint32_t revision = 0;          // Build revision from fib chunk (old format: version >= 37)
 
     // Old pre-chunked container (no CHNK framing; the 1.10.64 client still reads it).
@@ -281,8 +290,10 @@ struct LvlFile {
 
     // CHNK header_version / data_version of each chunk, as stored and written back. In
     // every known file all are 1, except the environment chunk's data version: 1 in
-    // version 44 files, 2 from version 45. lvl_write always lays a chunk out as the editor
-    // does (20-byte header, 12 bytes of 0xCD, payload, 0xCD padding to 16 bytes).
+    // version 44 files, 2 from version 45. The client reads both and checks neither.
+    // lvl_write always lays a chunk out as the editor does: 20-byte header, 0xCD up to the
+    // next multiple of 16, payload, 0xCD up to the next multiple of 16 (at least one byte).
+    // 0xCD is what a debug build of the editor finds in memory it has not written to.
     LvlChunkVersion    fib_chunk;
     LvlChunkVersion    objects_chunk;
     LvlChunkVersion    particles_chunk;

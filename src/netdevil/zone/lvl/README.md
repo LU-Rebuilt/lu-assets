@@ -16,9 +16,9 @@ The 1.10.64 client reads both (`SceneLoader::LoadLvlFile` @ 01048a90).
 
 ## Versions in the client history
 
-Distinct readable files per version (2,366 files, plus 90 damaged SD0 copies from the
-1.7.45/1.9.76 archives whose first stream is not one of them; 248 more damaged copies
-inflate to one of the 2,366):
+Distinct files per version (2,366 plain files, plus 90 more that the 1.7.45 and 1.9.76 dumps
+keep as SD0 cut from a pack, which `sd0_unwrap` opens; 248 further SD0 copies inflate to one of the
+2,366):
 
 | Layout | Version | Files |
 |--------|---------|-------|
@@ -64,8 +64,11 @@ In every file the payload starts 32 bytes into the chunk (the header, then 12 by
 0xCD) and the chunk ends in 1 to 16 bytes of 0xCD padding up to a multiple of 16. The
 header version is 1 everywhere and so is the data version, except the environment
 chunk's: 1 in version 44 files, 2 from 45. The field layouts are chosen by the file
-version (in the FIB), not by these chunk versions. The chunks follow each other with
-no gap: FIB, environment, objects, particles.
+version (in the FIB), not by these chunk versions: the client reads both of them and checks
+neither. The chunks follow each other with no gap: FIB, environment, objects, particles.
+
+The 0xCD bytes are unwritten memory of the editor, a debug build: it starts the payload and
+the next chunk at a multiple of 16 and does not clear what lies between.
 
 ### Chunk 1000 — FIB (file info block), first in the file
 
@@ -74,8 +77,14 @@ u32 version, u32 revision,
 u32 environment chunk offset, u32 object chunk offset, u32 particle chunk offset
 ```
 
-An offset of 0 means the chunk is absent. The client follows these offsets; it does not
-scan for chunks.
+An offset of 0 means the chunk is absent. The client follows these offsets; it neither scans
+for chunks nor looks at the ids it finds there. (`lvl_parse` does check them: in every file
+they are right.)
+
+`version` only selects fields. In the chunked layout it is not checked against a maximum:
+version 49 files load in 1.10.64, which itself writes 48. An old-layout file above 48 is
+refused ("Level file ... is newer than the client understands") and its scene does not load.
+Objects are only read from version 3 on.
 
 ### Chunk 2000 — environment
 
@@ -84,8 +93,8 @@ u32 lighting offset, u32 skydome offset, u32 editor settings offset   (absolute)
 then the three parts the offsets point to (in this order in every file)
 ```
 
-With a lighting offset of 0 the client reads none of the three parts (`has_lighting`
-false): 281 chunked files have an environment chunk with no lighting.
+With a lighting offset of 0 the client reads none of the three parts, whatever the other two
+offsets are (`has_lighting` false): 281 chunked files have an environment chunk with no lighting.
 
 ### Chunk 2001 — objects: `u32 count`, then that many objects
 
@@ -150,7 +159,8 @@ version >= 7: u32 render attribute count; if not 0: char[64] technique name, the
               attribute: char[64] name, u32, u8, f32[16]
 ```
 
-No file in the history has a render technique (all 194,649 objects have count 0).
+No file in the history has a render technique (all 194,649 objects have count 0). It could not
+work: the level editor of a development client writes 4 floats per attribute, the game reads 16.
 The node types used are 1 (183,023 objects), 2 (11,178), 4, 6, 7, 8, 9 and 10; the
 client uses a stored value only when it is 0 to 10 and treats others as 1.
 
@@ -160,13 +170,15 @@ client uses a stored value only when it is 0 to 10 and treats others as 1.
 version >= 43: s16 priority
 f32[3] position, f32[4] rotation (W first)
 u32 character count + UTF-16LE effect names (';'-separated .psb paths)
-version < 46:  u16 (not used)
+version < 46:  u16, the NUL that ends the names (not counted in their length)
 version >= 46: u32 character count + UTF-16LE config text
 ```
 
 The client stops at the first particle whose effect names are empty; in no file does
 that leave particles unread.
-In all 20,715 particles of the history the priority and the version < 46 u16 are 0.
+In all 20,715 particles of the history the priority is 0. The u16 before version 46 is the end of
+the effect names: the level editor of a development client from July 2010 writes the length and
+then the text with its terminating NUL. The game skips it.
 
 ## Config text
 
@@ -199,7 +211,7 @@ Object, particle and sound configs are UTF-16LE on disk and kept losslessly as U
 
 ## Round trip
 
-All 2,366 readable distinct `.lvl` files and the 90 damaged copies' first streams
+All 2,366 plain distinct `.lvl` files and the 90 from SD0 copies
 round-trip byte for byte; the JSON round trip and an edit-every-field check (parse,
 change, write, re-parse) also pass on all 2,456.
 

@@ -67,3 +67,29 @@ TEST(SCM, LinesThatWouldNotReadBackThrow) {
     scm.lines = {{"", ""}};
     EXPECT_THROW(scm_write(scm), ScmError);
 }
+
+TEST(SCM, RunSteps) {
+    auto steps = scm_run_steps(scm_parse(to_bytes(
+        "#Sentinel\r\n"
+        "/gmadditem 1  \r\n"
+        "\r\n"
+        "   \r\n"
+        "-Zen Bamboo Model\r\n"
+        "-p20\r\n"
+        "/teleport 1 2 3\r\n"
+        " /setinventorysize 1000\r\n"
+        "-p\r\n"
+        "-\r\n"
+        "Done!")));
+    ASSERT_EQ(steps.size(), 4u);
+    EXPECT_EQ(steps[0].text, "/gmadditem 1");
+    EXPECT_FALSE(steps[0].pause);
+    EXPECT_TRUE(steps[0].is_command());
+    EXPECT_EQ(steps[1].text, "/teleport 1 2 3");
+    EXPECT_EQ(steps[1].pause, 20);
+    EXPECT_FALSE(steps[2].is_command());  // the space is typed into the chat too
+    EXPECT_EQ(steps[2].pause, 20);
+    EXPECT_EQ(steps[3].text, "Done!");
+    EXPECT_FALSE(steps[3].is_command());
+    EXPECT_EQ(steps[3].pause, 0);
+}
