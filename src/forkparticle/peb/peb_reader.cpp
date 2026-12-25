@@ -1,8 +1,10 @@
 #include "forkparticle/peb/peb_reader.h"
 
+#include "forkparticle/peb/peb_internal.h"
 #include "forkparticle/psb/psb_internal.h"
 
 #include <cstring>
+#include <type_traits>
 
 namespace lu::assets {
 
@@ -28,11 +30,24 @@ public:
     }
     template <class T, size_t N>
     void read(std::array<T, N>& out, const char* what) { std::memcpy(out.data(), take(sizeof(out), what).data(), sizeof(out)); }
+    size_t left() const { return d_.size() - pos_; }
     std::span<const uint8_t> rest() { return d_.subspan(pos_); }
 
 private:
     std::span<const uint8_t> d_;
     size_t pos_ = 0;
+};
+
+// Fills fixed fields one after the other.
+struct FieldReader {
+    Cursor& c;
+    const char* what;
+
+    template <class... T>
+    void operator()(T&... fields) {
+        static_assert((std::is_trivially_copyable_v<T> && ...));
+        (std::memcpy(&fields, c.take(sizeof(T), what).data(), sizeof(T)), ...);
+    }
 };
 
 template <size_t N>
@@ -52,9 +67,15 @@ std::vector<PsbAsset> assets(Cursor& c, bool wide, const char* what) {
 PebEmitter emitter(Cursor& c, bool wide) {
     PebEmitter e;
     const size_t settings = c.count("editor settings");
-    if (settings != (wide ? 0x279u : 0x1f9u)) throw PebError("PEB: unknown size of the editor settings");
-    auto raw = c.take(settings, "editor settings");
-    e.editor_settings.assign(raw.begin(), raw.end());
+    if (settings != (wide ? peb_detail::kSettingsSize114 : peb_detail::kSettingsSize)) throw PebError("PEB: unknown size of the editor settings");
+    FieldReader settings_io{c, "editor settings"};
+    peb_detail::settings_fields(settings_io, e.editor_settings);
+    if (wide) {
+        auto rest = c.take(settings - peb_detail::kSettingsCommon, "editor settings");
+        e.editor_settings.v114_raw.assign(rest.begin(), rest.end());
+    } else {
+        settings_io(e.editor_settings.on_canvas);
+    }
 
     // The info says how long it is: 0x19c before emitter version 112, which added the delay.
     auto head = c.take(8, "emitter info");
@@ -63,7 +84,7 @@ PebEmitter emitter(Cursor& c, bool wide) {
     if (std::memcmp(head.data(), "PSB", 3) != 0 || (wide ? size != 0x200 : size != 0x19c && size != kPsbInfoSize))
         throw PebError("PEB: no emitter info where one should be");
     std::vector<uint8_t> info(head.begin(), head.end());
-    raw = c.take(size - 8, "emitter info");
+    auto raw = c.take(size - 8, "emitter info");
     info.insert(info.end(), raw.begin(), raw.end());
     info.resize(std::max<size_t>(size, kPsbInfoSize));
     psb_detail::read_info_fields(psb_detail::Image(info, wide), 0, e.psb);
@@ -104,20 +125,55 @@ PebEmitter emitter(Cursor& c, bool wide) {
     if (emitter_version >= 0x6e) e.psb.shader_assets = assets(c, wide, "shader asset");
     if (emitter_version >= 0x6f) e.psb.ref_assets = assets(c, wide, "reference asset");
     if (forces) {
-        auto keep = [&](size_t n) {
-            auto s = c.take(n, "force names");
-            e.force_slots.insert(e.force_slots.end(), s.begin(), s.end());
-            return s;
-        };
-        for (int k = 0; k < 8; ++k)
-            if (std::memcmp(keep(32).data(), ";;", 3) != 0) keep(72);  // an unused slot is only its name
+        FieldReader io{c, "force slots"};
+        for (auto& s : e.force_slots) {
+            io(s.name_raw);
+            if (s.used()) peb_detail::slot_fields(io, s);
+        }
     }
     c.read(e.parent_raw, "parent name");
     psb_detail::fill_views(e.psb);
     return e;
 }
 
+// Room for n records of `size` bytes, checked before they are allocated.
+template <class T>
+void make_room(const Cursor& c, std::vector<T>& v, size_t n, size_t size, const char* what) {
+    if (n > c.left() / size) throw PebError(std::string("PEB: impossible ") + what + " count");
+    v.resize(n);
+}
+
+PebScene scene(Cursor& c) {
+    PebScene s;
+    FieldReader io{c, "scene"};
+    peb_detail::camera_fields(io, s.camera);
+    int32_t objects;
+    io(objects);
+    if (objects > 0) {
+        make_room(c, s.objects, objects, peb_detail::kSceneObjectSize, "scene object");
+        for (auto& o : s.objects) peb_detail::object_fields(io, o);
+    } else {
+        s.empty_object_count = objects;
+    }
+    uint32_t lights;
+    io(lights, s.lighting, s.ambient_light);
+    make_room(c, s.lights, lights, peb_detail::kLightSize, "light");
+    for (auto& l : s.lights) peb_detail::light_fields(io, l);
+    peb_detail::scene_tail_fields(io, s);
+    return s;
+}
+
 } // namespace
+
+std::string PebEditorSettings::texture() const { return text(texture_raw); }
+
+bool PebForceSlot::used() const { return std::memcmp(name_raw.data(), ";;", 3) != 0; }
+std::string PebForceSlot::name() const { return used() ? text(name_raw) : std::string(); }
+
+std::string PebSceneObject::type() const { return text(type_raw); }
+std::string PebSceneObject::name() const { return text(name_raw); }
+
+std::string PebScene::background() const { return text(background_raw); }
 
 std::string PebEmitter::name() const { return text(name_raw); }
 
@@ -126,7 +182,7 @@ std::string PebEmitter::parent() const {
     return p == "NULL" ? std::string() : p;
 }
 
-bool PebEmitter::hidden() const { return editor_settings.size() > 0x1d8 && editor_settings[0x1d8] != 0; }
+bool PebEmitter::hidden() const { return editor_settings.hidden != 0; }
 
 PebFile peb_parse(std::span<const uint8_t> data) {
     Cursor c(data);
@@ -138,8 +194,14 @@ PebFile peb_parse(std::span<const uint8_t> data) {
         throw PebError("PEB: version " + std::to_string(f.version) + " (only 110 and 114 are known)");
     const int32_t n = c.count("emitter");
     for (int32_t i = 0; i < n; ++i) f.emitters.push_back(emitter(c, f.version == 114));
-    auto rest = c.rest();
-    f.scene.assign(rest.begin(), rest.end());
+    if (f.version == 114) {
+        auto rest = c.rest();
+        f.v114_scene.assign(rest.begin(), rest.end());
+    } else {
+        f.scene = scene(c);
+        auto rest = c.rest();
+        f.trailing.assign(rest.begin(), rest.end());
+    }
     return f;
 }
 

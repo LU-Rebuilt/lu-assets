@@ -27,7 +27,7 @@ scene  everything else (below)
 Each emitter:
 
 ```
-u32 0x1f9, then the editor settings: slider ranges, default texture, hidden flag (+0x1d8), ...
+u32 0x1f9, then the editor settings (below)
 0x1a4  emitter info, as in a .psb, except: 0x00 is "PSB" and the emitter version (112)
        as one byte, and every offset is an address of the saving program
        custom data chunks (size at 0x11c)
@@ -38,45 +38,65 @@ u32 0x1f9, then the editor settings: slider ranges, default texture, hidden flag
 u32    size, then the animation track, laid out as in a .psb (offsets from the track's start)
 u32    count, then the point forces (0x20 bytes each)
 u32    count, then the assets; the same for emission, shader and reference assets (0x40 each)
-       if there are forces: 8 named slots with the editor's settings for them. An unused slot
-       is 32 bytes starting with ";;", a used one is 104
+       if there are forces: 8 slots with the editor's settings for them. An unused slot is
+       32 bytes starting with ";;" and a NUL, a used one is 104 (below)
 32     parent name, "NULL" without one
 ```
 
-`PebFile::scene` keeps the rest as bytes:
+The scene (`PebScene`) follows the last emitter:
 
 ```
 0x68   camera: position, target, up, view size (+0x48), field of view (+0x60), aspect (+0x64)
 i32    scene object count (-1: none); per object: 8-byte type (".x" model, ".lht" light, ".ctl"
        path point, ".frc" force, ".grp" group), 32-byte name, 64-byte transform, i32 number
 u32    light count, u32 lighting on, f32x4 ambient light, then 149 bytes per light
-64     view settings
+64     canvas
 0x71   render output settings
 0x200  path of a background picture on the artist's computer, then leftover memory
-12     timeline: f32 frames, f32 frames per second, u32 0
+12     timeline: f32 frames, f32 frames per second; u32 1 when "DirectorData" follows (0 in
+       every version 110 file)
 ```
 
 The background path and the bytes after it can hold user names and other private data of the
 artist's computer. `peb_write` keeps them.
 
-What the parts hold in the 306 version 110 files:
+### Media FX's own settings
 
-| Part | What is set |
-|------|-------------|
-| Camera, 0x68 | position, target and up vector (always 0, 1, 0) as f32x4 each, two more that are 0, view size 1024 x 768 with offset 0, field of view 0.7, aspect 4/3 or so |
-| Light, 149 | 261 lights: u32 1, f32 50 (267.9 and 100.5 in three), color f32x4 at +0x18, ones at +0x38, f32 45 and two more at +0x49, a 4x4 matrix at +0x55 |
-| View settings, 64 | 0 in every file |
-| Render output, 0x71 | mostly the same: u32 10 and 6 at the start, picture size 1024 x 768 (167) or 768 x 576 (139) as f32 at +0x38, a few on/off numbers |
+The numbers were named by reading Media FX: the code that saves and loads each part, the
+dialogs (the control numbers its code ties to each number, and the labels beside those
+controls) and its text export. `peb_types.h` has every field with its offset.
 
-The single numbers of the last part, of the lights and of the 0x1f9 bytes of editor settings are
-not named here. They configure Media FX's own windows; neither the exported `.psb` nor the
-game has a trace of them.
+| Part | Struct | What it is |
+|------|--------|------------|
+| Editor settings, 0x1f9 | `PebEditorSettings` | the minimum and maximum of all 29 sliders of the emitter panel as f32 pairs, the default texture's name, hidden, rotation in degrees, "Canvas" |
+| Force slot, 104 | `PebForceSlot` | name twice (the second is the text of the "Name" box, which loading skips), strength with its range, radius with its range, u32 repel / attract / noise, position |
+| Camera, 0x68 | `PebCamera` | position, target, up, view rectangle, field of view, aspect |
+| Light, 149 | `PebLight` | u32 0 point / 1 directional, radius, ambient, diffuse, specular and emissive color, hidden, rotation, matrix |
+| Canvas, 64 | `PebCanvas` | on, width, height, axis, four corners. 0 in every file |
+| Render output, 0x71 | `PebRenderOutput` | every box and list of the "Render Output" window |
+
+Some numbers have a place but no effect:
+
+- The path radius minimum (+0x1e5) is 1 in every file. The slider takes its minimum from the
+  emitter's own path radius instead.
+- Specular and emissive color have sliders, but Media FX does not pass them on when it draws.
+- Eight floats of the camera (+0x30, +0x50) are 0; no code of Media FX touches them.
+- The first number of the render output is always written as 10 and never read.
+
+The Media FX we have (build 6.09.06.2.2) writes version 109. Version 110 adds the last u32 of
+the file. Its meaning is taken from the version 114 files, where it is 1 and the director's data
+follows it.
 
 ## Version 114
 
 Emitter version 116 has longer records: editor settings 0x279, info 0x200, assets 0x120 with
 room for a full path, names 0x100. `peb_parse` reads the emitters and shortens asset paths to
 the file name, as the export does. `peb_write` does not write this version.
+
+The first 0x1f5 bytes of the editor settings are as in version 110. The 0x84 bytes after them
+(`v114_raw`) and the scene (`v114_scene`: names of 0x100 bytes, a UTF-16 background path, the
+director's event tracks) are kept as bytes: no program that reads or writes them is at hand,
+and three files are too few to tell what the numbers do.
 
 ## Exporting to the game
 

@@ -1,11 +1,13 @@
 #include "forkparticle/peb/peb_writer.h"
 
+#include "forkparticle/peb/peb_internal.h"
 #include "forkparticle/psb/psb_internal.h"
 #include "forkparticle/psb/psb_writer.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <type_traits>
 
 namespace lu::assets {
 
@@ -20,13 +22,21 @@ struct Writer {
         u32(v.size());
         psb_detail::write_assets(out, out.buf.size(), v);
     }
+
+    // Fixed fields one after the other.
+    template <class... T>
+    void operator()(const T&... fields) {
+        static_assert((std::is_trivially_copyable_v<T> && ...));
+        (bytes(&fields, sizeof(T)), ...);
+    }
 };
 
 void emitter(Writer& w, const PebEmitter& e) {
     const PsbFile& p = e.psb;
     if (p.data_size != kPsbInfoSize && p.data_size != 0x19c) throw PebError("PEB write: unknown emitter info size");
-    w.u32(e.editor_settings.size());
-    w.bytes(e.editor_settings.data(), e.editor_settings.size());
+    w.u32(peb_detail::kSettingsSize);
+    peb_detail::settings_fields(w, e.editor_settings);
+    w(e.editor_settings.on_canvas);
     const size_t info = w.out.buf.size();
     psb_detail::write_info_fields(w.out, info, p);
     w.out.buf.resize(info + p.data_size);
@@ -60,10 +70,25 @@ void emitter(Writer& w, const PebEmitter& e) {
     const uint32_t emitter_version = p.header_size >> 24;  // "PSB" and the version
     if (emitter_version >= 0x6e) w.assets(p.shader_assets);
     if (emitter_version >= 0x6f) w.assets(p.ref_assets);
-    if (p.forces.empty() != e.force_slots.empty())
-        throw PebError("PEB write: forces without the editor's settings for them");
-    w.bytes(e.force_slots.data(), e.force_slots.size());
+    const bool used = std::any_of(e.force_slots.begin(), e.force_slots.end(), [](auto& s) { return s.used(); });
+    if (used && p.forces.empty()) throw PebError("PEB write: a used force slot, but no force");
+    if (!p.forces.empty()) {
+        for (const auto& s : e.force_slots) {
+            w(s.name_raw);
+            if (s.used()) peb_detail::slot_fields(w, s);
+        }
+    }
     w.bytes(e.parent_raw.data(), e.parent_raw.size());
+}
+
+void scene(Writer& w, const PebScene& s) {
+    peb_detail::camera_fields(w, s.camera);
+    w(s.objects.empty() ? s.empty_object_count : static_cast<int32_t>(s.objects.size()));
+    for (const auto& o : s.objects) peb_detail::object_fields(w, o);
+    w.u32(s.lights.size());
+    w(s.lighting, s.ambient_light);
+    for (const auto& l : s.lights) peb_detail::light_fields(w, l);
+    peb_detail::scene_tail_fields(w, s);
 }
 
 // The linear curve the exporter makes of the control points: a CONE path's are Bezier
@@ -109,7 +134,8 @@ std::vector<uint8_t> peb_write(const PebFile& f) {
     w.bytes(f.header.data(), f.header.size());
     w.u32(f.emitters.size());
     for (const auto& e : f.emitters) emitter(w, e);
-    w.bytes(f.scene.data(), f.scene.size());
+    scene(w, f.scene);
+    w.bytes(f.trailing.data(), f.trailing.size());
     return std::move(w.out.buf);
 }
 

@@ -2,7 +2,7 @@
 
 Every place in this library that once called something unknown, unverified, reserved or kept as
 raw bytes, and what became of it. "Solved" says how it is known. "Cannot be known" says what was
-looked at and why that does not settle it. "Not worked out" is honest about the rest.
+looked at and why that does not settle it.
 
 Counts are of distinct files over all clients at hand (pre-release 2010 builds to 1.10.64, the
 unreleased 1.11 files and development builds). Addresses are of `legouniverse.exe` 1.10.64
@@ -57,6 +57,7 @@ unless another program is named; the READMEs of the formats have the details.
 | Batch tables 0x42/0x43 and 2/0x10 | `forkparticle/psb` | Shader number and render phase of each batch |
 | Types of custom data chunks | `forkparticle/psb` | The kind of plugin, 0 to 8 (`GetPluginType` of each plugin); 3 is the custom data plugin |
 | Size in a `.peb` header | `PebFile::header` | The editor adds up its writes wrongly, so it is wrong in nearly every file; nothing checks it |
+| Media FX's own settings in a `.peb`: 0x1f9 bytes per emitter, force slots, lights, canvas, render output | `PebEditorSettings`, `PebForceSlot`, `PebScene` | Named by reading Media FX's save and load code and its dialogs: slider ranges, scene lights, and every box of the "Render Output" window |
 
 ### Models, physics, pictures, interface
 
@@ -101,13 +102,8 @@ file, so they differ from file to file without meaning anything, and no reader l
 | The 16 bytes per scene in version 33 `.luz` files | `LuzScene::scene_position` | The client skips 12 and 4 bytes. The fourth number is infinite in all 9 files. No program of that time is at hand |
 | What the empty section of pre-BG01 `.g` files was for | `BrickGeometry::section_counts` | It is empty in all 1,036 files, and no program that reads them is known. Studs would fit: nothing else in the files has them |
 | `.psb` custom data of type 10: one float | `forkparticle/psb` | 2 files. The type is the kind of editor plugin that wrote it. The Media FX at hand (2007) has kinds 0 to 8 and none of its plugins is kind 10; LU's artists had a later one. The game does not read custom data |
+| The last 0x84 bytes of the emitter settings and the scene of a version 114 `.peb` | `PebEditorSettings::v114_raw`, `PebFile::v114_scene` | 3 files, all in a fan-made update. The Media FX at hand writes version 109, and Fork's 2017 SDK only covers the emitters. The game does not read projects |
 | What wrote "DDSX" into 4 `.dds` files | `microsoft/dds` | The mark is in none of the clients' programs or libraries. Nothing reads it |
 | Why 96 `.settings` files have a zero debug scale and time step | `gamebryo/settings` | The tool reads and writes the numbers as they are; the files do not say who set them |
 | The bank checksum in 27 banks of the 0.179 client (header mode 0x20, not 0), and the header MD5 of two pre-release FSBs | `fmod/fsb` | From an FMOD Designer between 4.08 and 4.28, of which no copy was found. Tried without a match: MD5 and SHA-1 of the names, sample headers, file header and audio in some 900 combinations, and the name with every 32-bit number before or after it |
 | The length of a file in a `.pkg` | `forkparticle/pkg` | Only the length padded to 32 is stored, so up to 31 zeros at the end cannot be told from data |
-
-## Not worked out
-
-| What | Where | State |
-|------|-------|-------|
-| Media FX's own settings in a `.peb`: 0x1f9 bytes per emitter, the force slots, single numbers of the lights and of the render output | `forkparticle/peb` | Their places and values are in the README. They set up the editor's windows; naming each would take reading its dialogs. Neither the game nor an exported `.psb` has them |

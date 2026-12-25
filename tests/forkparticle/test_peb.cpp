@@ -14,7 +14,8 @@ namespace {
 
 PebEmitter make_emitter(const char* name) {
     PebEmitter e;
-    e.editor_settings.assign(0x1f9, 0);
+    e.editor_settings.life = {0.01f, 10.0f};
+    std::strcpy(reinterpret_cast<char*>(e.editor_settings.texture_raw.data()), "Default.dtx");
     e.psb.header_size = 0x70425350;  // "PSBp"
     e.psb.section_offset = 0;
     e.psb.life_min = e.psb.life_var = 2.0f;
@@ -36,7 +37,14 @@ PebFile make_project() {
     const uint32_t v[] = {110, 112, 0};
     std::memcpy(f.header.data() + 4, v, 12);
     f.emitters = {make_emitter("Smoke Trail"), make_emitter("rocket")};
-    f.scene = {1, 2, 3, 4, 5};
+    PebSceneObject o;
+    std::strcpy(reinterpret_cast<char*>(o.type_raw.data()), ".lht");
+    std::strcpy(reinterpret_cast<char*>(o.name_raw.data()), "dirlight1");
+    o.number = 5;
+    f.scene.objects = {o};
+    f.scene.lights.resize(1);
+    f.scene.output.end_frame = 400;
+    std::strcpy(reinterpret_cast<char*>(f.scene.background_raw.data()), "sky.jpg");
     return f;
 }
 
@@ -50,8 +58,11 @@ TEST(Peb, WriteThenParse) {
     e.path_point_objects = {7, 8};
     e.psb.num_path_points = 2;
     e.psb.forces.resize(1);
-    e.force_slots.assign(104 + 7 * 32, 0);
-    for (int k = 0; k < 7; ++k) std::memcpy(e.force_slots.data() + 104 + 32 * k, ";;", 2);
+    auto& slot = e.force_slots[1];
+    slot.name_raw = {'w', 'i', 'n', 'd'};
+    slot.strength = 20.0f;
+    slot.strength_range = {0.0f, 100.0f};
+    slot.kind = PebForceKind::Noise;
     PsbAnimTrack t;
     t.keys.resize(2);
     t.keys[1].frame = 30;
@@ -71,8 +82,61 @@ TEST(Peb, WriteThenParse) {
     EXPECT_EQ(b.psb.anim_track[0].keys[1].frame, 30u);
     ASSERT_EQ(b.psb.textures.size(), 1u);
     EXPECT_EQ(b.psb.textures[0], "glow.tga");
-    EXPECT_EQ(back.scene, f.scene);
+    EXPECT_EQ(b.editor_settings.life, (PebRange{0.01f, 10.0f}));
+    EXPECT_EQ(b.editor_settings.texture(), "Default.dtx");
+    EXPECT_FALSE(b.force_slots[0].used());
+    EXPECT_EQ(b.force_slots[1].name(), "wind");
+    EXPECT_EQ(b.force_slots[1].strength_range, (PebRange{0.0f, 100.0f}));
+    EXPECT_EQ(b.force_slots[1].kind, PebForceKind::Noise);
+    ASSERT_EQ(back.scene.objects.size(), 1u);
+    EXPECT_EQ(back.scene.objects[0].type(), ".lht");
+    EXPECT_EQ(back.scene.objects[0].name(), "dirlight1");
+    EXPECT_EQ(back.scene.objects[0].number, 5);
+    ASSERT_EQ(back.scene.lights.size(), 1u);
+    EXPECT_EQ(back.scene.lights[0].kind, PebLightKind::Directional);
+    EXPECT_EQ(back.scene.output.end_frame, 400);
+    EXPECT_EQ(back.scene.background(), "sky.jpg");
     EXPECT_EQ(peb_write(back), bytes);
+}
+
+TEST(Peb, KeepsThePaddingOfAPackage) {
+    auto bytes = peb_write(make_project());
+    EXPECT_TRUE(peb_parse(bytes).trailing.empty());
+    bytes.resize(bytes.size() + 7);
+    const auto f = peb_parse(bytes);
+    EXPECT_EQ(f.trailing.size(), 7u);
+    EXPECT_EQ(peb_write(f), bytes);
+}
+
+// The records have the sizes and places Media FX gives them.
+TEST(Peb, SettingsLayout) {
+    PebFile f;
+    std::memcpy(f.header.data(), "PEB", 4);
+    f.header[4] = 110;
+    const size_t scene = peb_write(f).size() - 0x78;
+    EXPECT_EQ(scene, 0x68 + 4 + 4 + 4 + 16 + 64 + 0x71 + 0x200 + 12u);
+    f.scene.lights.resize(1);
+    f.scene.objects.resize(2);
+    EXPECT_EQ(peb_write(f).size(), 0x78 + scene + 149 + 2 * 108);
+
+    f = make_project();
+    f.emitters.resize(1);
+    f.emitters[0].editor_settings.hidden = 1;
+    f.emitters[0].editor_settings.path_velocity.max = 50.0f;
+    f.emitters[0].editor_settings.on_canvas = 1;
+    const auto bytes = peb_write(f);
+    const uint8_t* s = bytes.data() + 0x78;
+    uint32_t size;
+    float velocity;
+    std::memcpy(&size, s, 4);
+    std::memcpy(&velocity, s + 4 + 0x1f1, 4);
+    EXPECT_EQ(size, 0x1f9u);
+    EXPECT_EQ(s[4 + 0x70], 'D');
+    EXPECT_EQ(s[4 + 0x1d8], 1);
+    EXPECT_EQ(velocity, 50.0f);
+    EXPECT_EQ(s[4 + 0x1f5], 1);
+    EXPECT_EQ(std::memcmp(s + 4 + 0x1f9, "PSB", 3), 0);
+    EXPECT_TRUE(peb_parse(bytes).emitters[0].hidden());
 }
 
 TEST(Peb, ExportsAReadablePsb) {
@@ -115,6 +179,9 @@ TEST(Peb, BadFilesThrow) {
     f.version = 114;
     EXPECT_THROW(peb_write(f), PebError);
     f = make_project();
-    f.emitters[0].psb.forces.resize(1);  // no slots for it
+    f.emitters[0].force_slots[0].name_raw = {'a'};  // no force for it
     EXPECT_THROW(peb_write(f), PebError);
+    bytes = peb_write(make_project());
+    bytes.pop_back();
+    EXPECT_THROW(peb_parse(bytes), PebError);
 }
