@@ -90,6 +90,11 @@ Headers follow the module structure:
 #include "fmod/fev/fev_reader.h"
 ```
 
+## Open questions
+
+[docs/unknowns.md](docs/unknowns.md) lists everything in these formats that was once unknown, with the
+answer and how it was found, and the few things that cannot be known.
+
 ## Acknowledgments
 
 This library is built from these authoritative sources:
