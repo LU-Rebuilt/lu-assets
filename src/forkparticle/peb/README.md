@@ -59,6 +59,19 @@ u32    light count, u32 lighting on, f32x4 ambient light, then 149 bytes per lig
 The background path and the bytes after it can hold user names and other private data of the
 artist's computer. `peb_write` keeps them.
 
+What the parts hold in the 306 version 110 files:
+
+| Part | What is set |
+|------|-------------|
+| Camera, 0x68 | position, target and up vector (always 0, 1, 0) as f32x4 each, two more that are 0, view size 1024 x 768 with offset 0, field of view 0.7, aspect 4/3 or so |
+| Light, 149 | 261 lights: u32 1, f32 50 (267.9 and 100.5 in three), color f32x4 at +0x18, ones at +0x38, f32 45 and two more at +0x49, a 4x4 matrix at +0x55 |
+| View settings, 64 | 0 in every file |
+| Render output, 0x71 | mostly the same: u32 10 and 6 at the start, picture size 1024 x 768 (167) or 768 x 576 (139) as f32 at +0x38, a few on/off numbers |
+
+The single numbers of the last part, of the lights and of the 0x1f9 bytes of editor settings are
+not named here. They configure Media FX's own windows; neither the exported `.psb` nor the
+game has a trace of them.
+
 ## Version 114
 
 Emitter version 116 has longer records: editor settings 0x279, info 0x200, assets 0x120 with

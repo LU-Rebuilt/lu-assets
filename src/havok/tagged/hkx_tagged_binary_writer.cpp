@@ -103,18 +103,9 @@ std::vector<uint8_t> hkx_tagged_binary_write(const HkxTaggedBinary& file) {
     // index 2 (indices 0 and 1 are already taken by the pre-seed), mirroring
     // std::vector::push_back onto a 2-element pool.
     //
-    // Both slots decode to "" identically, but real encoders are NOT
-    // indifferent between them: index 0 is apparently a reserved/"no string"
-    // sentinel slot that real files never reference, while index 1 is the
-    // first genuine empty-string pool entry -- confirmed by a corpus check
-    // across 1704 tagged files from six additional client version dumps
-    // (0.179.12, 0.185.20, 0.190.28, 1.0.8, 1.7.45, 1.9.76; the primary
-    // vanilla_unpacked 823-file corpus happens to never reference an empty
-    // string in this region at all, so this needed the wider sample to
-    // surface): every empty-string backreference found always used index 1,
-    // never index 0. `pool_index` therefore maps "" to 1, not 0, so this
-    // writer reproduces that observed convention instead of an arbitrary
-    // (but equally valid on decode) choice of index 0.
+    // The client's reader starts its string list the same way (0x0061f2d0): index 0 is the
+    // text "", index 1 is a null pointer, "no string". The model has "" for both. Every such
+    // reference in the 2,527 files looked at is to index 1, so that is what "" is written as.
     std::unordered_map<std::string, int32_t> pool_index = {{"", 1}};
     int32_t next_index = 2;
 

@@ -70,13 +70,13 @@ struct EffectEmitter {
     // Flag tags, as atoi of their value; the client tests value > 0.
     int rot = 1;                // apply the TRANSFORM rotation (default on)
     int trail = 0;              // particles detach into world space at TIME
-    int ds = 0;                 // stored (instance +0x28 bit1); no reader found
+    int ds = 0;                 // stored (instance +0x28 bit1) and never read: no effect
     int se = 0;                 // > 0: the emitter is not created
     int mt = 0;                 // snap the emitter to the terrain; flatten rotation
     int loop = 0;               // restart the emitter when its timeline ends
     int rsx = 0;                // each particle mirrored in X with 50% chance
 
-    // CR (atof, default 50): stored (instance +0x18); no reader found.
+    // CR (atof, default 50): stored (instance +0x18) and never read: no effect.
     float cr = 50.0f;
     bool has_cr = false;        // whether a CR line was present
 

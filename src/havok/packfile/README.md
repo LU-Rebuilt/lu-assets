@@ -80,28 +80,31 @@ Both fixed-size string fields (`contentsVersion`, `sectionTag`) are zero-padded 
 NUL terminator **except the field's very last byte, which is always `0xFF`**, never `0x00`.
 This held across every one of 3372 real packfile files surveyed — e.g. `contentsVersion`
 bytes 0-13 are `"Havok-7.1.0-r1"`, byte 14 is `0x00`, and byte 15 (the last of the 16-byte
-field) is `0xFF`. The likely origin is a Havok debug/tracker buffer-fill pattern baked into
-the exporter, but regardless of origin it's constant, so the writer hardcodes it
-(`write_fixed_str_havok_padded` in `hkx_packfile_writer.cpp`) instead of storing it as a
-per-file field.
+field) is `0xFF`. The exporter evidently fills the headers with `0xFF` before it sets anything,
+then copies each string with a limit of one byte less than the field, which pads with zeros
+up to there. The fields nobody sets (`flags`, `maxPredicate`, `predicateArraySizePlusPadding`)
+are all ones for the same reason. The writer writes the byte itself
+(`write_fixed_str_havok_padded` in `hkx_packfile_writer.cpp`).
 
 ## Fixup sub-regions are preserved as raw bytes, not parsed entries
 
 A section's bytes after the data payload split into local fixups, global fixups, virtual
-fixups, exports, and imports, per the section header's own offset fields. Initial
-inspection assumed a fixed entry size per table (local: 8 bytes = `(srcOffset, dstOffset)`;
-global/virtual: 12 bytes = `(offset, sectionIndex/classname, offset)`), and that assumption
-mostly holds for the visible fields — but a deeper per-file check found global/virtual
-fixup region byte-lengths aren't always a clean multiple of 12: about half the corpus has a
-trailing partial "entry" of 4 or 8 extra `0xFFFFFFFF` bytes that isn't a fixed-size
-sentinel record, just leftover fill from however the original array was
-grown-then-trimmed. Rather than model a variable-length terminator convention, each
-sub-region (`data`, `localFixups`, `globalFixups`, `virtualFixups`, `exports`, `imports`)
-is preserved as one opaque byte blob per section — the region's total length is already
-fully determined by the section header's offset fields, and the bytes are simply not
-Havok class data this module needs to interpret (per the "container-level, not
-object-level" scope for this task). Exports and imports regions were empty (`0` bytes) in
-every real file sampled.
+fixups, exports, and imports, per the section header's own offset fields:
+
+| Table | Entry |
+|---|---|
+| local fixups | 8 bytes: u32 source, u32 destination (both in this section) |
+| global fixups | 12 bytes: u32 source, u32 target section, u32 destination in it |
+| virtual fixups | 12 bytes: u32 object, u32 section of the class names, u32 class name in it |
+
+Each table is filled with `0xFF` up to a multiple of 16 bytes: 0 or 8 bytes after local fixups,
+0, 4, 8 or 12 after the others. All 19,200 sections of the 6,400 distinct packfiles in the
+client history are like this, their data is a multiple of 16 too, and exports and imports are
+empty in all of them.
+
+`havok/reader` reads the entries. This module keeps each sub-region (`data`, `localFixups`,
+`globalFixups`, `virtualFixups`, `exports`, `imports`) as one block of bytes: the section
+header's offsets give the lengths, and a copy of the container needs no more.
 
 ## Versions
 

@@ -61,7 +61,9 @@ Type  Name               Description
 39    DefineSprite       Movie clip
 69    FileAttributes     File metadata flags
 82    DoABC              ActionScript 3 bytecode
-1000+ GFx extension tags Scaleform-proprietary (undocumented)
+1000  ExporterInfo       Scaleform: who made the file (see below)
+1001  ExternalImage      Scaleform: a bitmap in a file of its own
+1003  ExternalGradient   Scaleform: a gradient fill in a file of its own
 ```
 
 ## Version
@@ -75,7 +77,8 @@ GFX files contain a SWF version byte at offset 0x03. Of the 1.10.64 files, 847 a
 - SWF versions 8, 9 and 10
 - RECT frame_size uses variable-length bit packing (5-bit count + 4 signed fields)
 - Tags with short_len == 63 use a following u32 for the actual length
-- Scaleform extension tags (type >= 1000) are proprietary; the ones below are known
+- Scaleform's own tags start at 1000. The game's movies use three, 1000, 1001 and 1003, and all
+  three are read (below)
 - file_length does not count bytes after the End tag. 2,917 of the 2,969 distinct files have
   some (up to about 4 KB): leftovers of the exporter's buffer, which no player reads
 - The tag length may be stored as a u32 even when it is short; `GfxTag::long_form` keeps that
@@ -119,7 +122,8 @@ shapes as closed outlines with their fills and lines, fonts, texts, pictures, sp
 what each frame places. It is read only. A tag it cannot read goes into `problems`, and the rest of the
 movie is still there; all 1,010 movies of 1.10.64 read without one.
 
-- A picture is only named: decode the `.dds` beside the movie with `dds_decode`
+- A picture is only named: decode the `.dds` beside the movie with `dds_decode`. The client also
+  takes a `.tga` there (and JPEG, where Scaleform is built with it); no shipped movie names one
 - Fonts whose outlines the exporter took out have no glyphs. The game takes them from its font library
 - Scripts are not run here, only a frame that does nothing but `stop()` is understood: see below
 - Shadows, glows and blurs are on the placement they belong to. 1.10.64's movies have 187 shadows and

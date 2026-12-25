@@ -572,7 +572,7 @@ NifFile usd_to_nif(const std::string& usd_path, const UsdToNifOptions& options) 
                 w.i32(-1);                     // controller
                 w.u8(1);                       // use external
                 w.i32(strings.intern(m.diffuse_texture)); // file name (string index at this version)
-                w.i32(-1);                     // unknown link / ATextureRenderData ref
+                w.i32(-1);                     // pixel data (a NiPixelData block): none
                 w.u32(1);                      // pixel layout
                 w.u32(1);                      // use mipmaps
                 w.u32(1);                      // alpha format

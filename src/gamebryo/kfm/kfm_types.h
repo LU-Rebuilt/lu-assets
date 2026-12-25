@@ -36,7 +36,9 @@ struct KfmError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-// Transition types (kfm.ksy enum transition_type).
+// Transition types (Gamebryo's NiKFMTool::TransitionType). 6 is its marker for "invalid";
+// the client reads 6 and above from a file like 0-3 and then has no case for them. The
+// reader keeps any number (KfmTransition::stored_type).
 enum class KfmTransitionType : uint32_t {
     Blend = 0,
     Morph = 1,

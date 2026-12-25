@@ -254,11 +254,13 @@ struct PsbPathCurve {
 };
 
 // EBLENDMODE values. MediaFX's combo box (FUN_004636d0) offers 0-4. LU maps the value to one
-// of five render batches (sub_01092380), each with its own NiAlphaProperty (sub_010c7a80).
+// of five render batches (sub_01092380), each with its own NiAlphaProperty (sub_010c7a80),
+// shader and place in the frame (0x0109e430).
 enum class PsbBlendMode : int32_t {
     Normal = 0,              // batch 0: SRCALPHA / INVSRCALPHA
     Emissive = 1,            // batch 1: ONE / ONE
-    Subtractive = 2,         // batch 4: SRCALPHA / INVSRCALPHA, a separate batch
+    Subtractive = 2,         // batch 4: SRCALPHA / INVSRCALPHA with the overlay shader:
+                             // see README.md. Not a subtraction
     MonochromaticLightMap = 3,  // batch 0: SRCALPHA / INVSRCALPHA
     ColorLightMap = 4,       // batch 3: SRCALPHA / INVSRCALPHA, alpha test > 127, z-write on
     Mode5 = 5,               // not in MediaFX's list; LU: batch 0

@@ -59,7 +59,7 @@ EMITTERNAME starts a record:
 | 0x44 | DIST | atof, squared | 250² | Fade-out distance from the camera |
 | 0x48 | DMIN | atof, squared | 0 | Fade out nearer than this (0 = off) |
 | 0x4c | TIME | atof | 0 | With TRAIL: how long a particle must live to detach. **Not a start delay** |
-| 0x50 | CR | atof | 50 | Stored only (see below) |
+| 0x50 | CR | atof | 50 | Stored, never used (see below) |
 | 0x54 | FACING | atol | 0 | Only the sign is used (see below) |
 | 0x58 | flags | atoi > 0 per tag | ROT | bit0 ROT, bit1 TRAIL, bit2 DS, bit3 SE, bit4 MT, bit5 LOOP, bit6 RSX |
 
@@ -110,8 +110,10 @@ Emitter instances are built in `sub_010ce480` → `sub_010ce390` →
   otherwise it dies.
 - **RSX** (`sub_01097c60`). Each particle has a 50% chance to be mirrored in X
   (its width is negated).
-- **DS and CR.** Copied to the instance (+0x28 bit1, +0x18), but no reader
-  was found in the particle code.
+- **DS and CR do nothing.** `Emitter::SetUp` (`sub_010cdbf0`) copies them to the
+  instance (bit 1 of +0x28, and +0x18). In the whole particle code (0x01092000 to
+  0x010d5000) +0x28 is read in four places, for bits 0 (TRAIL), 3 (MT), 4 (RSX) and
+  to set bit 2, never for bit 1, and no code reads an emitter's +0x18.
 
 ## API
 

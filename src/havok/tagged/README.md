@@ -66,19 +66,15 @@ bytes) while still reproducing the original file exactly.
 Strings (type names, member names, class names) are stored in an implicit pool built up
 as the stream is read: a string's length-prefix varint is either a positive byte count
 (a new string, appended to the pool) or `<= 0`, meaning `-value` is an index into
-previously-seen strings (a backreference). The pool is **pre-seeded with two empty
-strings** at indices 0 and 1 (matching `Hkx::HkxTaggedReader::Parse()`'s
+previously-seen strings (a backreference). The pool is **pre-seeded with two entries**,
+the text `""` at index 0 and a null pointer, "no string", at index 1 (the client's reader,
+`0x0061f2d0`). This library reads both as an empty string (matching `Hkx::HkxTaggedReader::Parse()`'s
 `m_StringPool.push_back("")` called twice), so a fresh string's first occurrence lands at
 pool index 2, not 0.
 
-Both pre-seeded slots decode identically (`""`), but real encoders are **not** indifferent
-between them: a corpus check found every empty-string backreference in every sampled file
-(0/823 in the primary `vanilla_unpacked` corpus — it happens to never reference an empty
-string in the header/type-table region at all; 1704/1704 files sampled from five
-additional client version dumps — 0.179.12, 0.185.20, 0.190.28, 1.0.8, 1.7.45, 1.9.76 —
-where it does occur) always references index **1**, never index 0. The writer's pool
-simulation therefore pre-maps `"" -> 1`, not `"" -> 0`, to reproduce that exact
-observed convention rather than an arbitrary (but equally valid on decode) choice.
+Every reference to either in the files is to index 1: a member without a class name has no
+string, not an empty one. The 823 files of `vanilla_unpacked` have none in this region; the 1,704
+files sampled from six other clients do. The writer therefore writes `""` as index 1.
 
 String pool backreferences are pervasive in the type table: 101,502 of them across the
 823-file primary corpus (type names get reused heavily as member `className` values), so

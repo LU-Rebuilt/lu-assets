@@ -233,7 +233,9 @@ LU's particle physics (`sub_01093fc0`) reads:
 
 ### Custom data (at 0x120, 0x11c bytes)
 
-The custom data is a list of chunks. Each chunk is a 0x2c-byte header (key char[32], i32 type, i32 size, i32 version) followed by `size` bytes. Particle Studio plugins write the chunks: the plugin host assigns each plugin a type id when it registers, and stores whatever data the plugin returns.
+The custom data is a list of chunks. Each chunk is a 0x2c-byte header (key char[32], i32 type, i32 size, i32 version) followed by `size` bytes. Particle Studio plugins write the chunks. The type is the kind of plugin, a fixed number each DLL returns from `GetPluginType`; the rest is whatever data the plugin returns.
+
+In the 2007 Media FX the kinds are 0 version control (SourceSafe), 1 models (GeomObjectDLL), 2 sprites (RenderParticleDLL), 3 custom data, 4 import and export, 5 particle birth, 6 particle dynamics, 7 Perforce and 8 shaders; its table of plugins (`0x0058c540` in mediafx.exe) ends there. LU's artists had a later version. Its kind 10 is in none of the programs at hand, so what the one float of the two type 10 chunks sets cannot be known.
 
 **LU never reads custom data.** None of the `frkPChunk*` or `frkPCustomData*` accessors (0x007ced20–0x007cede0) has a caller, and LU's own emitter code does not read 0x11c or 0x120.
 
@@ -243,7 +245,7 @@ Chunks seen:
 |------|------|---------|-------|------|
 | 3 | 0x170 | 52 | 13,554 | CustomDataDLL. Its EmitterCreated callback (`FUN_10001500`) builds the chunk: i32 instance id (the plugin's running counter), i32 value (editable in its dialog; 0 in every file), char[0x128] name ("Custom Data" in every file), then the emitter's 4x4 matrix (copied from the Studio emitter +0x110). The per-update callback (`FUN_10001aa0`) copies the matrix in again. 1,401 matrices are identity |
 | 3 | 264 | 3 | 30 | An older version of the same chunk: instance id, value, char[256] name ("Custom Data"), and no matrix |
-| 10 | 4 | 1 | 2 | One float (0.56 and 0.23), from another plugin. The key bytes are heap leftovers. The plugin is not identified |
+| 10 | 4 | 1 | 2 | One float (0.56 and 0.23), from another plugin: `minifigshock.psb` and `sun.psb`. The key bytes are heap leftovers. See below |
 
 ### Animation track (at 0x13C)
 
@@ -287,13 +289,18 @@ LU maps `blend_mode` (0x10C) to one of five render batches (`sub_01092380`). `Pa
 |-------|--------------|-------|-------|-------|
 | 0 | Normal | 0 | SRCALPHA / INVSRCALPHA | 2,566 |
 | 1 | Emissive | 1 | ONE / ONE | 4,557 |
-| 2 | Subtractive | 4 | SRCALPHA / INVSRCALPHA, in a separate batch | 3 |
+| 2 | Subtractive | 4 | SRCALPHA / INVSRCALPHA, with the overlay shader | 3 |
 | 3 | Monochromatic Light Map | 0 | SRCALPHA / INVSRCALPHA | 22 |
 | 4 | Color Light Map | 3 | SRCALPHA / INVSRCALPHA, alpha test > 127, z-write on | 287 |
 | 5 | (not offered) | 0 | SRCALPHA / INVSRCALPHA | 1 |
 | 6 | (not offered) | 2 | SRCALPHA / ONE: additive, weighted by alpha | 6,176 |
 
-Any other value goes to batch 0. Batch 4 has the same NiAlphaProperty as batch 0. It differs only in two per-batch tables that ParticleSubmitBuffer fills in its constructor (0x43 instead of 0x42 at +0x18; +0x24 is 2 for batch 3 and 0x10 for the rest). We looked for code that reads those tables and found none in the particle code, so LU most likely draws "Subtractive" as plain alpha blending. Only 3 files use it.
+Any other value goes to batch 0.
+
+`RenderManager::RenderParticles` (0x0109e430) draws the batches with two tables that the constructor of ParticleSubmitBuffer (0x010c81b0) fills:
+
+- **Shader** (+0x18): 0x42 (`Technique_Particle_FX_Basic`: texture times particle color) for batches 0 to 3, 0x43 (`Technique_Particle_FX_Overlay`) for batch 4. Its pixel shader in the shipped `particles.fxo` works per channel, alpha included, with the texture `t` and the particle color `c`: `2tc` where `t < 0.5`, else `1 - 2(1 - t)(1 - c)`. So "Subtractive" is overlay blending of the texture with the color, then ordinary alpha blending. 3 files use it.
+- **Phase** (+0x24): batch 3 is drawn early in the frame, after the objects of render phase 2, which fits its alpha test and z-write; the others late, after the objects of phase 0x10 (`RenderManager::Render`, 0x010c11a0).
 
 ## Effect .txt files
 

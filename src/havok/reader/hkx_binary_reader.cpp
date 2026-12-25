@@ -332,7 +332,8 @@ ShapeInfo HkxFile::ReadShape(uint32_t offset, int depth) {
 // indices from meshstorage[i]. The subpart's stridingType says which index
 // array is used (INDICES_INT8 / INT16 / INT32) and indexStriding is the byte
 // distance between triangles, so 16-bit triangles are 3 indices apart and
-// 32-bit ones 4 (a, b, c and a material/padding slot) in LU's files.
+// 32-bit ones 4 (a, b, c and a word that is 0) in LU's files: all 6,570,532
+// triangles of the 14,865 meshes with 32-bit indices are like that.
 void HkxFile::ReadExtendedMeshShape(ShapeInfo& info, uint32_t offset) {
 	ArrayRef storage = ReadArray(Field(offset, "meshstorage"));
 	if (storage.count > 1) info.notKept.push_back("several triangle subparts");

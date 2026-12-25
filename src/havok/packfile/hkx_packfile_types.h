@@ -40,20 +40,14 @@ namespace lu::assets {
 // A section's byte range [localFixupsOffset, endOffset) — i.e. everything
 // after the raw data payload — was investigated in depth to see whether the
 // local/global/virtual fixup tables need structured (count, entry[]) parsing
-// to round-trip. They do NOT: local fixup entries are a clean multiple of 8
-// bytes (uint32 srcOffset, uint32 dstOffset pairs) with no terminator, but
-// global/virtual fixup entries are 12 bytes each (uint32, uint32, uint32)
-// PLUS a variable-length trailing run of 0xFFFFFFFF bytes (0, 4, or 8 bytes)
-// that isn't a fixed-size sentinel entry — it's simply how much of a final
-// 0xFFFFFFFF-filled "grown-then-trimmed" entry survived serialization. Since
-// the region's total byte length is already fully determined by the section
-// header's own offset fields (this offset to the next offset), and the
-// content is meaningless to us at the container level, every sub-region
-// (local fixups, global fixups, virtual fixups, exports, imports, and the
-// data payload itself) is preserved as one opaque raw-byte blob per section
-// rather than parsed into entry lists. This sidesteps the terminator-length
-// quirk entirely: the exact bytes are captured and replayed, whatever they
-// are.
+// to round-trip. They do not. Every table holds its entries, then 0xFF bytes up
+// to the next multiple of 16: local fixups are 8 bytes (u32 source, u32
+// destination), global and virtual ones 12 (u32 source, u32 section, u32
+// destination or class name). That leaves 0 or 8, and 0, 4, 8 or 12 bytes of
+// 0xFF; a source of 0xFFFFFFFF ends a table. True of every table of all 6,400
+// distinct packfiles in the client history; exports and imports are empty in
+// all of them. havok/reader reads the entries. Here every sub-region is one
+// block of bytes, since the section header's offsets already give its length.
 // ============================================================================
 
 struct HkxPackfileError : std::runtime_error {
@@ -84,10 +78,10 @@ struct HkxPackfileHeader {
     // writer re-pads to 16 bytes with zeros EXCEPT the very last byte, which is always
     // 0xFF, not 0x00 — verified across the full 3372-file real corpus (every single
     // sample has the pattern [string][0x00...][0xFF] as the final byte of the 16-byte
-    // field, never all-zero padding). Likely a Havok debug-buffer sentinel byte baked in
-    // by the original serializer, but whatever its origin, it's constant, so
-    // hkx_packfile_write hardcodes it rather than modeling "the last padding byte" as a
-    // general field (see write_fixed_str_havok_padded in hkx_packfile_writer.cpp).
+    // field, never all-zero padding). The writer evidently fills the whole header with 0xFF
+    // and then copies the string into the first 15 bytes, zeros included: the three fields
+    // below are all ones for the same reason, as nobody sets them. hkx_packfile_write writes
+    // the byte itself (write_fixed_str_havok_padded in hkx_packfile_writer.cpp).
     std::string contentsVersion;
     uint32_t flags = 0xFFFFFFFF;
     int16_t maxPredicate = -1;

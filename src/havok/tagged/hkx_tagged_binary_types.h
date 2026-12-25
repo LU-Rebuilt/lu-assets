@@ -47,33 +47,13 @@ namespace lu::assets {
 //     (not stored as raw bytes) while still reproducing the original bytes
 //     exactly.
 //
-//   - BUT the object stream that follows the root object's tag is a different
-//     story: walking it with the exact same semantics as the pre-existing
-//     lossy Hkx::HkxTaggedReader (which is a faithful, Ghidra-RE-confirmed
-//     implementation) leaves nonzero trailing, unconsumed bytes in 716/823
-//     files (87%) -- not a rare edge case, the majority case. Deep-diving one
-//     example (res/BrickModels/ndmade/00000000000000010426.hkx) traced this to
-//     a concrete, reproducible quirk: hkMemoryResourceContainer::resourceHandles
-//     (a TB_Object array of hkMemoryResourceHandle) is declared with array
-//     length 2 in EVERY sampled file that has this field, but only ONE
-//     tag-prefixed object body is ever actually present at that position --
-//     the "second element" position instead holds a tag varint that isn't one
-//     of the reader's known dispatch values (0/3/4/5/6), immediately followed
-//     by more struct-shaped float/int data that never gets consumed by the
-//     object-graph walk. This looks like a genuine, second Havok-internal
-//     encoding path this project's semantic reader doesn't yet model (object
-//     "weak references" or an unresolved second serialization convention for
-//     resource-handle arrays specifically -- Havok's hkMemoryResourceContainer
-//     is bookkeeping infrastructure, not gameplay-relevant physics data, so the
-//     lossy reader was never extended to cover it). Since this module's job is
-//     container-level byte fidelity, not object semantics, it does not need to
-//     resolve this to round-trip correctly -- see below.
+//   - The object stream after the type table is one tree under the root object. Read with
+//     the client's rules it ends exactly at the end of the file in all 1,112 distinct
+//     tagged files (havok/reader/hkx_tagged_reader, tests/havok/hkx_corpus_check).
 //
-// Design: given the above, the object stream (everything from the root
-// object's tag byte through end-of-file) is preserved as ONE opaque raw byte
-// blob, exactly like a packfile section's sub-regions. This sidesteps the
-// resourceHandles quirk (and any other undiscovered ones like it) entirely:
-// the bytes are captured and replayed verbatim, whatever they encode. Only the
+// Design: this module copies the container, so it keeps the object stream (everything from
+// the root object's tag byte to the end of the file) as one block of bytes, like a packfile
+// section's sub-regions; havok/reader reads the objects in it. Only the
 // header (magic, fileinfo) and the type table are parsed into structured
 // fields, because that region survey-verified as clean, small, and safe to
 // re-encode losslessly.

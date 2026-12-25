@@ -171,12 +171,8 @@ HkxTaggedBinary hkx_tagged_binary_parse(std::span<const uint8_t> data) {
         file.types.push_back(read_type(r, pool));
     }
 
-    // Everything from here to end of file -- starting with the root object's
-    // own tag byte -- is preserved as one opaque blob. See the module-level
-    // comment in hkx_tagged_binary_types.h for why: walking the object graph
-    // with the same semantics as the pre-existing lossy reader leaves
-    // trailing bytes unaccounted for in 716/823 real files (87%), so this
-    // module does not attempt to parse it structurally at all.
+    // From the root object's tag byte to the end of the file: kept as one block, see
+    // hkx_tagged_binary_types.h. havok/reader reads the objects in it.
     auto remaining = r.data().subspan(r.pos());
     file.objectStream.assign(remaining.begin(), remaining.end());
 

@@ -58,7 +58,9 @@ u32    num_sequence_groups
 ```
 
 Transition types are: 0 blend, 1 morph, 2 crossfade, 3 chain, 4 the file's default
-sync transition, and 5 the file's default non-sync transition.
+sync transition, and 5 the file's default non-sync transition. 6 is Gamebryo's own mark for
+"invalid" and has no place in a file. The client does not check the number when it loads: 6 and
+above are read with the fields of 0 to 3, and then fit no case when the actor plays them.
 
 ## Corpus results
 

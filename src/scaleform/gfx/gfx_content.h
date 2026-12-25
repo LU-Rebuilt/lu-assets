@@ -77,7 +77,8 @@ struct GfxEditText {
 struct GfxAssets {
     uint16_t tag = 56;
     std::string url;                     // imports: the movie they come from
-    uint16_t reserved = 0;               // 71 only
+    uint16_t reserved = 0;               // 71 only: SWF demands 1 and 0 here (0x0001), and
+                                         // all 1,521 tags have them
     std::vector<std::pair<uint16_t, std::string>> names;
 };
 
