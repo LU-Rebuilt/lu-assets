@@ -1,5 +1,6 @@
 // vfs.cpp — Virtual File System for packed and unpacked client resources.
 
+#include "netdevil/archive/sd0/sd0_reader.h"
 #include "netdevil/archive/vfs/vfs.h"
 #include "netdevil/archive/pk/pk_reader.h"
 #include "netdevil/archive/pk/pack_catalog.h"
@@ -160,7 +161,11 @@ std::optional<std::vector<uint8_t>> Vfs::read(const std::string& path) const {
         if (full.empty()) return std::nullopt;
         auto data = read_file_raw(full);
         if (data.empty()) return std::nullopt;
-        return data;
+        try {
+            return sd0_unwrap(std::move(data));
+        } catch (const Sd0Error&) {
+            return std::nullopt;
+        }
     }
 
     // Packed mode — look up by pack key

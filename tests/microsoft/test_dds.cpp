@@ -291,3 +291,21 @@ TEST(DDS, UnpacksDxtBlocks) {
     EXPECT_EQ(pixel(i, 1)[3], 60);
     EXPECT_EQ(pixel(i, 2)[3], 180);
 }
+
+// The client loads such a file and shows random memory; the tools must say so instead.
+TEST(DDS, FileCutShortIsRefused) {
+    const std::vector<uint8_t> rgba(4 * 4 * 4, 7);
+    auto file = dds_encode_rgba(4, 4, rgba);
+    EXPECT_NO_THROW(dds_require_complete(dds_parse_header(file)));
+    file.resize(file.size() - 10);
+    EXPECT_NO_THROW(dds_parse_header(file));  // the header itself is fine
+    EXPECT_THROW(dds_require_complete(dds_parse_header(file)), DdsError);
+    try {
+        dds_decode(file);
+        FAIL();
+    } catch (const DdsError& e) {
+        const std::string what = e.what();
+        EXPECT_NE(what.find("64"), std::string::npos) << what;  // what the header describes
+        EXPECT_NE(what.find("54"), std::string::npos) << what;  // what there is
+    }
+}

@@ -1,6 +1,7 @@
 #include "netdevil/archive/sd0/sd0_reader.h"
 
 #include <zlib.h>
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -58,6 +59,25 @@ std::vector<uint8_t> sd0_decompress(std::span<const uint8_t> data) {
         pos += chunk_size;
     }
     return output;
+}
+
+size_t sd0_stream_size(std::span<const uint8_t> data) {
+    static constexpr uint8_t separator[] = {0xff, 0x00, 0x00, 0xdd, 0x00};
+    if (!sd0_is_compressed(data)) return data.size();
+    size_t pos = SD0_HEADER_SIZE;
+    while (data.size() - pos >= 4) {
+        uint32_t chunk = 0;
+        std::memcpy(&chunk, data.data() + pos, 4);
+        if (chunk > data.size() - pos - 4) break;
+        pos += 4 + static_cast<size_t>(chunk);
+    }
+    const size_t n = std::min(data.size() - pos, sizeof separator);
+    return n > 0 && std::memcmp(data.data() + pos, separator, n) == 0 ? pos : data.size();
+}
+
+std::vector<uint8_t> sd0_unwrap(std::vector<uint8_t> data) {
+    if (!sd0_is_compressed(data)) return data;
+    return sd0_decompress(std::span<const uint8_t>(data).first(sd0_stream_size(data)));
 }
 
 } // namespace lu::assets

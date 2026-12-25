@@ -62,6 +62,7 @@ uint8_t channel(uint32_t pixel, uint32_t mask, uint8_t none) {
 
 DdsImage dds_decode(std::span<const uint8_t> data) {
     const DdsFile dds = dds_parse_header(data);
+    dds_require_complete(dds);
     const auto body = data.subspan(std::min(dds.data_offset, data.size()));
     if (dds.width == 0 || dds.height == 0 || dds.width > 16384 || dds.height > 16384)
         throw DdsError("DDS: a picture of " + std::to_string(dds.width) + " x " + std::to_string(dds.height) + " cannot be shown");

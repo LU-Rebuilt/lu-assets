@@ -38,7 +38,8 @@ public:
     const std::filesystem::path& root() const { return root_; }
 
     // Read a file by its game-relative path (e.g., "res/maps/avantgardens/avantgardens.luz").
-    // Returns empty optional if not found.
+    // Returns empty optional if not found. A loose file that is still an SD0 download is
+    // inflated (sd0_unwrap), as entries of a pack are.
     std::optional<std::vector<uint8_t>> read(const std::string& path) const;
 
     // Check if a file exists in the VFS.

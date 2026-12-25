@@ -39,15 +39,23 @@ The SD0 magic bytes include a version byte (`0x01`) at offset 3, but no version-
   (`Z_BEST_COMPRESSION`), as the client's own `Sd0Compress` does (it compresses downloads to
   store them in packs; empty input gives just the header), and as the client's files use: the corpus round trip
   reproduces all 2,538 readable `.sd0` files of the client history byte for byte
-- Copies with a tail: 583 distinct contents (counted once even when both clients ship them;
+- SD0 as cut from a pack: 583 distinct contents (counted once even when both clients ship them;
   the lu-client-history sweep, counting per client path, finds 615) from the 1.7.45 and
   1.9.76 dumps are a complete SD0 stream followed by leftover bytes. In 552 of them the
-  file is exactly as long as the content its stream inflates to, so whatever unpacked them
-  read that many bytes from the pack file: the tail is the pack separator
+  file is exactly as long as the content its stream inflates to: whoever cut them out of
+  the packs took the uncompressed size instead of the compressed one. The tail is the pack separator
   `ff 00 00 dd 00` and part of the next file. The client rejects such files, and so does
-  `sd0_decompress()`. The corpus sweep cuts the tail off, and every one of them that is a
-  supported format then round-trips. Two `.sd0`
-  downloads in the history are truncated.
+  `sd0_decompress()`. Two `.sd0` downloads in the history are truncated.
+- `sd0_unwrap()` gives a file's own content: it inflates an SD0 stream, with or without such
+  a tail (the divider's 5 bytes, or the start of them at the very end of the data; any other
+  garbage is an error), and hands back anything else as it is. `Vfs::read`, `CdClient::open_fdb` and
+  `LWODataCache::LoadFdbFile` use it, as should any tool that opens a loose game file. The
+  parsers (`luz_parse`, `lvl_parse`, ...) stay strict: they take the format itself.
+- The 1.7.45 and 1.9.76 dumps on disk have 290 and 325 files that are SD0 streams under
+  their final names: `.lvl`, `.luz`, `.raw`, `.lutriggers`, `.ast`, one `.evc` and
+  `CDClient.fdb`. Every one of them has the tail, inflates completely, and is then an
+  ordinary file of its kind. No file of the two dumps is any other container; their other
+  54,302 and 56,477 files are stored plain.
 
 ## References
 

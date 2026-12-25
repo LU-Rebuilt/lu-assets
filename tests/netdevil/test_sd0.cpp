@@ -161,3 +161,27 @@ TEST(SD0, ChunkLargerThanClientBufferThrows) {
     sd0.insert(sd0.end(), z.begin(), z.begin() + bound);
     EXPECT_THROW(sd0_decompress(sd0), Sd0Error);
 }
+
+// Files cut out of a pack too long: the stream, the pack separator, part of the next file.
+TEST(SD0, UnwrapCutsThePackTail) {
+    const std::vector<uint8_t> payload(1000, 'q');
+    const auto sd0 = sd0_compress(payload);
+    EXPECT_EQ(sd0_stream_size(sd0), sd0.size());
+    EXPECT_EQ(sd0_unwrap(sd0), payload);
+    EXPECT_EQ(sd0_unwrap(payload), payload);  // not SD0: as it is
+    EXPECT_TRUE(sd0_unwrap({}).empty());
+    const std::vector<uint8_t> tail = {0xff, 0x00, 0x00, 0xdd, 0x00, 's', 'd', '0', 0x01, 0xff, 0x23};
+    for (size_t n = 1; n <= tail.size(); ++n) {
+        auto cut = sd0;
+        cut.insert(cut.end(), tail.begin(), tail.begin() + n);
+        EXPECT_EQ(sd0_stream_size(cut), sd0.size()) << n;
+        EXPECT_EQ(sd0_unwrap(cut), payload) << n;
+        EXPECT_THROW(sd0_decompress(cut), Sd0Error) << n;
+    }
+    auto bad = sd0;
+    bad.insert(bad.end(), {1, 2, 3});
+    EXPECT_THROW(sd0_unwrap(bad), Sd0Error);
+    bad = sd0;
+    bad.insert(bad.end(), {0xff, 0x00, 0x00, 0xdd, 0x01, 0x00});  // not the divider
+    EXPECT_THROW(sd0_unwrap(bad), Sd0Error);
+}

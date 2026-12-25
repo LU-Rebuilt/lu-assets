@@ -1,6 +1,7 @@
 // cdclient.cpp — CDClient database interface.
 // Pure C++20 + SQLite3 — fully cross-platform.
 
+#include "netdevil/archive/sd0/sd0_reader.h"
 #include "netdevil/database/cdclient/cdclient.h"
 #include "netdevil/database/fdb/fdb_reader.h"
 #include <sqlite3.h>
@@ -59,7 +60,7 @@ bool CdClient::open_fdb(const fs::path& fdb_path, const fs::path& output_path) {
 
     // Convert FDB → SQLite
     try {
-        fdb_to_sqlite_direct(data, out.string());
+        fdb_to_sqlite_direct(sd0_unwrap(std::move(data)), out.string());
     } catch (const std::exception&) {
         return false;
     }

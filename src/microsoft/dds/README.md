@@ -111,11 +111,16 @@ parse, and header plus surface bytes write back byte-identical.
   1.9.76 dump are cut short: `mesh/creatures/strom01.dds` ends 103 bytes early and
   `mesh/env/env_nim_ag_spiderentrancecolor.dds` 213,473 bytes early; the other clients'
   copies of these textures are complete. `roundtrip_sweep` reports them as QUIRK.
-- `reserved1` is zero except for the NVIDIA Texture Tools mark: `reserved1[9]` =
+- `reserved1` and `reserved2` mean nothing to Direct3D or the client. Some programs sign
+  their files there; otherwise `reserved1` is zero. NVIDIA Texture Tools: `reserved1[9]` =
   "NVTT" (0x5454564E) and `reserved1[10]` = its version, 0x20003 (2.0.3) in 4,444 files
-  and 0x20007 (2.0.7) in 53.
+  and 0x20007 (2.0.7) in 53. Fan-made files (a 1.11 patch of today) have "GIMP-DDS" and a
+  version in `reserved1[0..2]` (151) or "IMAGEMAGICK" (20).
 - 4 files have the ASCII bytes "DDSX" in `caps3` and 0xFFFFFFFF in `caps4` and
-  `reserved2`. The tool that wrote this mark is not identified.
+  `reserved2`: `env_sky_won_gnar_miket.dds`, `trailtester7.dds`, `debugradius.dds` and
+  `env_lava_diffuse_test.dds`. Three of them also have 0x200 in `rgb_bit_count`, which DXT5
+  does not use. Which program did this cannot be told from the files; no program in the
+  clients or their development tools has the mark in it. Nothing reads it.
 
 ## Key Details
 
@@ -131,5 +136,11 @@ parse, and header plus surface bytes write back byte-identical.
 ## Pictures
 
 `dds_decode` (`dds_pixels.h`) unpacks the largest level to RGBA: DXT1, DXT3, DXT5 and
-uncompressed 16, 24 and 32 bit. `dds_encode_rgba` makes an uncompressed 32-bit file, a kind the
+uncompressed 16, 24 and 32 bit. For the UI's pictures the client takes DXT1, DXT3, DXT5, 32 bit,
+24 bit and 8-bit alpha; no file of the last kind exists.
+
+The client does not refuse a file that is shorter than its header says: the missing part of the
+picture shows whatever was in memory. `dds_decode` throws a `DdsError` that names both sizes.
+Tools that load DDS files another way should call `dds_require_complete` after
+`dds_parse_header`. `dds_encode_rgba` makes an uncompressed 32-bit file, a kind the
 client's UI uses too (155 of its `.dds`).

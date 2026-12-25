@@ -1,4 +1,5 @@
 #include "netdevil/database/fdb/lwo_data_cache.h"
+#include "netdevil/archive/sd0/sd0_reader.h"
 #include "netdevil/database/fdb/fdb_reader.h"
 
 #include <fstream>
@@ -17,7 +18,12 @@ bool LWODataCache::LoadFdbFile(const std::filesystem::path& fdb_path) {
     std::vector<uint8_t> data(static_cast<size_t>(size));
     file.read(reinterpret_cast<char*>(data.data()), size);
 
-    return LoadFromBytes(data);
+    try {
+        return LoadFromBytes(sd0_unwrap(std::move(data)));
+    } catch (const Sd0Error&) {
+        loaded_ = false;
+        return false;
+    }
 }
 
 bool LWODataCache::LoadFromBytes(std::span<const uint8_t> data) {

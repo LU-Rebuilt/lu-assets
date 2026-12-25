@@ -36,7 +36,7 @@ DdsFile dds_parse_header(std::span<const uint8_t> data) {
     dds.header.depth = r.read_u32();
     dds.header.mip_map_count = r.read_u32();
 
-    // Reserved1[11] — Microsoft spec says must be zero, stored for completeness
+    // Not used by Direct3D or the client; some programs sign their files here (README.md)
     for (int i = 0; i < 11; ++i) {
         dds.header.reserved1[i] = r.read_u32();
     }
@@ -85,6 +85,13 @@ DdsFile dds_parse_header(std::span<const uint8_t> data) {
     dds.file_data_size = data.size() - dds.data_offset;
 
     return dds;
+}
+
+void dds_require_complete(const DdsFile& dds) {
+    if (!dds.truncated()) return;
+    throw DdsError("DDS: the file is cut short: its header describes " + std::to_string(dds.surface_size) +
+                   " bytes of picture data and it holds " + std::to_string(dds.file_data_size) +
+                   ". The game would show random memory for the rest");
 }
 
 uint64_t dds_surface_size(const DdsHeader& h) {
