@@ -97,3 +97,28 @@ TEST(Primitives, CylinderIndicesValid) {
         EXPECT_LT(idx, maxVertex);
     }
 }
+
+// Counter-clockwise seen from outside: every triangle's cross(b - a, c - a) points
+// away from the middle. Recast takes a face as ground only that way round.
+static void expect_outward(const PrimitiveMesh& m, float cx, float cy, float cz, const char* what) {
+    ASSERT_FALSE(m.indices.empty()) << what;
+    for (size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const float* a = &m.vertices[m.indices[t] * 3];
+        const float* b = &m.vertices[m.indices[t + 1] * 3];
+        const float* c = &m.vertices[m.indices[t + 2] * 3];
+        const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const float mid[3] = {(a[0] + b[0] + c[0]) / 3 - cx, (a[1] + b[1] + c[1]) / 3 - cy, (a[2] + b[2] + c[2]) / 3 - cz};
+        // The triangles at a sphere's poles have no area
+        EXPECT_GT(n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2], -1e-4f) << what << ", triangle " << t / 3 << " faces inward";
+    }
+}
+
+TEST(Primitives, FacesPointOutward) {
+    const float a[3] = {1, 2, 3}, b[3] = {4, 7, 1};
+    expect_outward(generate_box(1, 2, 3, 4, 5, 6), 1, 2, 3, "box");
+    expect_outward(generate_sphere(1, 2, 3, 4), 1, 2, 3, "sphere");
+    expect_outward(generate_capsule(a, b, 2), 2.5f, 4.5f, 2, "capsule");
+    expect_outward(generate_cylinder(a, b, 2), 2.5f, 4.5f, 2, "cylinder");
+    expect_outward(generate_cylinder(b, a, 2), 2.5f, 4.5f, 2, "cylinder from the other end");
+}

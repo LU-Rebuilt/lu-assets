@@ -43,8 +43,9 @@ PrimitiveMesh generate_sphere(float cx, float cy, float cz, float radius,
         for (int s = 0; s < sectors; ++s) {
             uint32_t a = r * (sectors+1) + s, b = a + 1;
             uint32_t c = (r+1) * (sectors+1) + s, d = c + 1;
-            m.indices.push_back(a); m.indices.push_back(c); m.indices.push_back(b);
-            m.indices.push_back(b); m.indices.push_back(c); m.indices.push_back(d);
+            // theta runs from +X to +Z, so this order is the one that faces outward
+            m.indices.push_back(a); m.indices.push_back(b); m.indices.push_back(c);
+            m.indices.push_back(b); m.indices.push_back(d); m.indices.push_back(c);
         }
     return m;
 }
