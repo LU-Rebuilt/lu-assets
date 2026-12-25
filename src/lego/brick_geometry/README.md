@@ -94,15 +94,25 @@ per part:
     u32  vertex count, u32 index count
     f32x3 positions, f32x3 normals, f32x2 UVs (only if the file has UVs), one array each
     u32  indices
-    then nothing, or two zero words per index
+    then nothing, or u32 average-normal index per index, u32 round-edge index per index
 ```
 `point` is an index into the comma-separated values of the connector's `Custom2DField`.
 
-**How the client uses it** (`0x00945480`, `0x0098e120`). When another brick's point is attached, the low two bits of that point's flags pick one of the three `shown` values: 0 hides the part, 1 draws its replacement mesh, 2 or more draws it in full. A point with nothing attached draws it in full. Within a group, the point that shows the most counts. Between groups, the group that shows the least counts. `brick_part_shown` does the same. For some attached points that would hide a part, the client also compares how the two bricks are turned, and may use the replacement mesh instead; `brick_part_shown` leaves that out.
+**How the client uses it** (`0x00945480`, `0x0098e120`). When another brick's point is attached, the low two bits of that point's flags pick one of the three `shown` values: 0 hides the part, 1 draws its replacement mesh, 2 or more draws it in full. A point with nothing attached draws it in full. Within a group, the point that shows the most counts. Between groups, the group that shows the least counts. `brick_part_shown` does the same. 
 
-Studs always have 2, 0, 0: they stay under a kind 0 point and vanish under the others. The middle value is 0 in every file.
+Three more rules of `0x0098e120`:
 
-The layout comes from the files. All 28,186 BG01 files decode to the last byte. In a full LOD 0 brick database, all 8,931 references name a `Custom2DField` and a point inside it. The kinds are named after what they point at: kind 1 always refers to a stud field (type 23), kind 8 always to an underside field (type 22) and nearly always with two groups. Most files' replacement meshes (20,042 of 20,257) belong to kind 4.
+- If this point's brick or the attached one is transparent (point flag 0x100), or the attached one is hidden (0x200), the part is drawn in full.
+- On an underside field (type 22), where both points are kind 1 and `shown[1]` is 0, the client looks closer. If the bricks belong to different rigid bodies, or their X axes are more than 1 degree away from both parallel and perpendicular (0.0175 < |cos| < 0.99985), it shows the replacement mesh: a stud turned out of line does not fill the hole. The caller of `brick_part_shown` says so with `BRICK_ATTACHED_ASKEW`.
+- Bit 31 of the mask of kinds draws every part in full, bit 30 hides every part something is attached to, whatever its `shown` says.
+
+The kind is the low two bits of the third number of a point in the brick's XML (`type:size:flags`); a point without one has kind 0. In 1.10.64's `brickdb.zip` it is 1 for nearly all points, 2 for about 3,460 (mostly tubes, type 7), and never 3.
+
+The two words per index at the end say which average normal (0x20) and which round-edge texel (0x10) a corner of the replacement mesh reads: the client points at them there, in this order. No file has both replacement meshes and those blocks, so nothing reads them, and they are 0 in all 14,497 meshes that have them. 5,760 meshes leave them out.
+
+Four combinations of the three values occur in the 28,186 files: 2,0,0 (176,889 points, nearly all of them studs: they stay under a kind 0 point and vanish under the others), 1,0,0 (170,864, tubes), 1,0,1 (60,194) and 2,0,1 (15,679). The middle value is 0 in every file.
+
+All 28,186 BG01 files decode to the last byte. Every index of a part lies within the part's own vertices, and every index of a replacement mesh within that mesh. In a full LOD 0 brick database, all 8,931 references name a `Custom2DField` and a point inside it. The kinds are named after what they point at: kind 1 always refers to a stud field (type 23), kind 8 always to an underside field (type 22) and nearly always with two groups. Most files' replacement meshes (20,042 of 20,257) belong to kind 4.
 
 ## Versions
 
@@ -116,13 +126,16 @@ There is no magic. 1,036 files use a sectioned header:
 
 ```
 Offset  Size  Type    Field
-0x00    24    u32[6]  (vertex_count, index_count) for each of 3 sections; section 1 is 0/0 in every file
+0x00    24    u32[6]  (vertex_count, index_count) for each of 3 sections: the body, one that is
+                      0/0 in every file, and the underside (tubes, pins, ribs)
 0x18    4     u32     options: 0x02 normals, 0x01 UVs (the BG01 meanings); only 2 and 3 occur
 0x1C    ...           positions, normals and UVs (if 0x01) of all sections' vertices, one array each
 +       ...           u32 indices of all sections, one array
 ```
 
-The vertex arrays hold every section's vertices in order, and so does the index array. The indices refer to that shared vertex array. A section's indices are not limited to its own vertices: in 64 files the first section's indices reach into the third section's vertices. No reader exists that would say what the sections mean, so the reader keeps the counts (`section_counts`) and the writer writes them back. The writer refuses counts that do not add up to the mesh.
+The arrays hold the last section first: the underside, then the body. `section_vertices(s)` and `section_indices(s)` give a section's place. The indices refer to the shared vertex array, and read this way every section's indices stay within its own vertices in all 418 files that have an underside section.
+
+What the sections are follows from their shapes: 1,194 pieces of the third are the same tube (72 triangles, 0.66 wide, 0.21 high), 315 the same pin, the rest longer tubes and ribs. The studs are in no file. Two templates hold them (below), so the section that is always empty may have been meant for them; no program that reads these files is known, so that stays a guess. The writer refuses counts that do not add up to the mesh.
 
 The two knob templates, `StandardKnob.g` and `TechnicKnob.g`, use a 3-word header (`vertex_count`, `index_count`, `options`) followed by the same arrays.
 

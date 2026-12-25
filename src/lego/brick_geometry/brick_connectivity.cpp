@@ -63,7 +63,13 @@ BrickFacePart read_part(BinaryReader& r, bool uvs, size_t index) {
             for (auto& v : m.vertices) { v.u = r.read_f32(); v.v = r.read_f32(); }
         m.indices.resize(indices);
         for (auto& i : m.indices) i = r.read_u32();
-        while (r.pos() + 4 <= end) m.tail.push_back(r.read_u32());
+        if (r.pos() != end) {
+            if (r.pos() + uint64_t{indices} * 8 != end) fail(index, "size does not match its replacement mesh");
+            m.average_normal_indices.resize(indices);
+            for (auto& i : m.average_normal_indices) i = r.read_u32();
+            m.round_edge_indices.resize(indices);
+            for (auto& i : m.round_edge_indices) i = r.read_u32();
+        }
     }
     if (r.pos() != end) fail(index, "size does not match its contents");
     return p;
@@ -95,7 +101,10 @@ BrickPartShown brick_part_shown(const BrickFacePart& part,
         for (const auto& ref : group)
             for (const auto& p : ref.points) {
                 const int kind = attached(ref.connector, p.point);
-                most = std::max(most, kind < 0 ? 2u : kind > 2 ? 0u : std::min(p.shown[kind], 2u));
+                uint32_t shown = 2;
+                if (kind == BRICK_ATTACHED_ASKEW) shown = std::clamp(p.shown[1], 1u, 2u);
+                else if (kind >= 0) shown = kind > 2 ? 0u : std::min(p.shown[kind], 2u);
+                most = std::max(most, shown);
             }
         least = std::min(least, most);
     }
@@ -139,7 +148,13 @@ void brick_set_connectivity_faces(BrickGeometry& g, const std::vector<BrickFaceP
             if (g.has_uvs)
                 for (const auto& v : m.vertices) { w.write_f32(v.u); w.write_f32(v.v); }
             for (uint32_t i : m.indices) w.write_u32(i);
-            for (uint32_t t : m.tail) w.write_u32(t);
+            if (!m.average_normal_indices.empty() || !m.round_edge_indices.empty()) {
+                if (m.average_normal_indices.size() != m.indices.size() || m.round_edge_indices.size() != m.indices.size())
+                    throw BrickGeometryError("BrickGeometry: a replacement mesh needs one average-normal and one "
+                                             "round-edge index per index, or none of them");
+                for (uint32_t t : m.average_normal_indices) w.write_u32(t);
+                for (uint32_t t : m.round_edge_indices) w.write_u32(t);
+            }
         }
         w.patch_u32(start, static_cast<uint32_t>(w.pos() - start));
     }

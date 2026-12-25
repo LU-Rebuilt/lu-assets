@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 #include <stdexcept>
+#include <utility>
 
 namespace lu::assets {
 
@@ -55,7 +56,8 @@ namespace lu::assets {
 //
 // The 0x08 stream splits the mesh into parts (body, each stud, each tube, ...) and says
 // which connection points decide whether a part is needed. It is kept as bytes here;
-// brick_connectivity_faces (brick_connectivity.h) decodes it.
+// brick_connectivity_faces (brick_connectivity.h) decodes all of it, and
+// brick_set_connectivity_faces encodes it again.
 
 // The brick database in the 0.179.12 alpha's COP/Assets/db.zip (dated 2009) holds .g,
 // .g0-.g4 files from before BG01. No LU executable reads them: that client's
@@ -64,16 +66,19 @@ namespace lu::assets {
 // The layout below is what every one of the 1,038 files holds, checked to the last byte:
 //
 //   Sectioned (1,036 files):
-//     [u32 vertex_count, u32 index_count] x 3 sections   (section 1 is 0/0 in every file)
+//     [u32 vertex_count, u32 index_count] x 3 sections: the body, (0/0 in every file),
+//                            and the underside: tubes, pins and ribs
 //     [u32 options]          0x02 normals, 0x01 UVs: the BG01 meanings; only 2 and 3 occur
 //     positions, then normals, then UVs of all sections' vertices, one array each
 //     indices of all sections, one array, indexing that shared vertex array
+//     In all of these arrays the LAST section comes first: underside, then body.
 //   Plain (StandardKnob.g, TechnicKnob.g):
 //     [u32 vertex_count, u32 index_count, u32 options], then the same arrays
 //
-// What tells the sections apart is not recorded anywhere a reader exists for: their
-// indices are not confined to their own vertices (in 64 files the first section's
-// indices reach into the third's vertices). The counts are kept as read.
+// Read in that order, every section's indices stay within its own vertices in all 418 files
+// that have a third section, and what it holds is plain: 1,194 of its pieces are the
+// same tube of 72 triangles, 0.66 wide and 0.21 high, 315 the same pin. No studs are in the
+// files; two templates have them (below), so the always empty section may have been theirs.
 enum class BrickGeometryFormat : uint8_t {
     BG01,            // the client format, magic "BG01"
     PRE_BG01,        // the sectioned 7-word header
@@ -112,8 +117,8 @@ struct BrickVertexWeight {
 
 struct BrickGeometry {
     BrickGeometryFormat format = BrickGeometryFormat::BG01;
-    // PRE_BG01 only: (vertex_count, index_count) of each of the three sections; their
-    // sums are vertices.size() and indices.size().
+    // PRE_BG01 only: (vertex_count, index_count) of each of the three sections, in header
+    // order; their sums are vertices.size() and indices.size().
     uint32_t section_counts[3][2] = {};
 
     uint32_t options = 0;
@@ -136,10 +141,21 @@ struct BrickGeometry {
     uint32_t connectivity_face_count = 0;          // 0x08
     std::vector<uint8_t> connectivity_faces;       // 0x08: the face stream
 
+    // PRE_BG01 only: (first, count) of section s in `vertices` and in `indices`.
+    std::pair<uint32_t, uint32_t> section_vertices(int s) const { return section_range(s, 0); }
+    std::pair<uint32_t, uint32_t> section_indices(int s) const { return section_range(s, 1); }
+
     // Decode vertex `v`'s entries from the weights stream. Empty when the file has no
     // weights. Throws BrickGeometryError if the offset or entry count runs past the
     // stream.
     std::vector<BrickVertexWeight> vertex_weights(size_t v) const;
+
+private:
+    std::pair<uint32_t, uint32_t> section_range(int s, int what) const {
+        uint32_t first = 0;
+        for (int later = 2; later > s; --later) first += section_counts[later][what];
+        return {first, section_counts[s][what]};
+    }
 };
 
 } // namespace lu::assets

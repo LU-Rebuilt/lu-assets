@@ -281,6 +281,11 @@ TEST(BrickGeometry, PreBg01SectionedRoundTrips) {
         EXPECT_EQ(geom.section_counts[2][1], 3u);
         EXPECT_FLOAT_EQ(geom.vertices[3].position.x, 3.0f);
         EXPECT_FLOAT_EQ(geom.vertices[3].normal.y, 1.0f);
+        // The arrays hold the last section first.
+        EXPECT_EQ(geom.section_vertices(2), (std::pair<uint32_t, uint32_t>{0, 1}));
+        EXPECT_EQ(geom.section_vertices(0), (std::pair<uint32_t, uint32_t>{1, 3}));
+        EXPECT_EQ(geom.section_indices(2), (std::pair<uint32_t, uint32_t>{0, 3}));
+        EXPECT_EQ(geom.section_indices(0), (std::pair<uint32_t, uint32_t>{3, 3}));
         EXPECT_EQ(geom.has_uvs, options == 3);
         EXPECT_EQ(brick_geometry_write(geom), data);
     }
@@ -404,7 +409,8 @@ TEST(BrickConnectivity, EncodeThenDecode) {
         under.replacement.vertices[1].position.x = 1.5f;
         if (g.has_uvs) under.replacement.vertices[2].v = 0.25f;
         under.replacement.indices = {0, 1, 2};
-        under.replacement.tail = {0, 0, 0, 0, 0, 0};
+        under.replacement.average_normal_indices = {4, 5, 6};
+        under.replacement.round_edge_indices = {7, 8, 9};
         brick_set_connectivity_faces(g, {main, under});
         EXPECT_EQ(g.connectivity_face_count, 2u);
         EXPECT_EQ(g.options, options | 0x08);
@@ -417,7 +423,8 @@ TEST(BrickConnectivity, EncodeThenDecode) {
         EXPECT_EQ(parts[1].groups[0][1].points[1].point, 4u);
         EXPECT_EQ(parts[1].replacement.vertices[1].position.x, 1.5f);
         EXPECT_EQ(parts[1].replacement.vertices[2].v, g.has_uvs ? 0.25f : 0.0f);
-        EXPECT_EQ(parts[1].replacement.tail.size(), 6u);
+        EXPECT_EQ(parts[1].replacement.average_normal_indices, (std::vector<uint32_t>{4, 5, 6}));
+        EXPECT_EQ(parts[1].replacement.round_edge_indices, (std::vector<uint32_t>{7, 8, 9}));
         auto bytes = g.connectivity_faces;
         brick_set_connectivity_faces(g, parts);
         EXPECT_EQ(g.connectivity_faces, bytes);
@@ -439,6 +446,10 @@ TEST(BrickConnectivity, WhatIsShown) {
     EXPECT_EQ(brick_part_shown(part, none), BrickPartShown::Full);
     EXPECT_EQ(brick_part_shown(part, [](uint32_t, uint32_t) { return 1; }), BrickPartShown::Hidden);
     EXPECT_EQ(brick_part_shown(part, [](uint32_t, uint32_t) { return 0; }), BrickPartShown::Full);
+    // The underside of a brick turned by 45 degrees on the stud below: not hidden.
+    part.groups = {{{1, {{8, {1, 0, 1}}}}}};
+    EXPECT_EQ(brick_part_shown(part, [](uint32_t, uint32_t) { return 1; }), BrickPartShown::Hidden);
+    EXPECT_EQ(brick_part_shown(part, [](uint32_t, uint32_t) { return BRICK_ATTACHED_ASKEW; }), BrickPartShown::Replacement);
     // Two groups: the one that shows less decides.
     part.groups = {{{1, {{6, {1, 0, 1}}, {8, {1, 0, 1}}}}}, {{1, {{9, {1, 0, 0}}}}}};
     auto on = [](int six, int eight, int nine) {
