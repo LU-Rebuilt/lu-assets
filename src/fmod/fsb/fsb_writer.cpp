@@ -80,8 +80,7 @@ std::vector<uint8_t> fsb_write(const FsbFile& fsb, std::span<const uint8_t> orig
     BinaryWriter w;
     write_headers(w, fsb, false);
 
-    // A real, occasionally-present trailing zero-padding gap between the last
-    // sample header and the audio data — see FsbFile::sample_header_padding.
+    // Aligns the audio data to 32 bytes: see FsbFile::sample_header_padding.
     if (!fsb.sample_header_padding.empty()) {
         w.write_bytes(fsb.sample_header_padding.data(), fsb.sample_header_padding.size());
     }

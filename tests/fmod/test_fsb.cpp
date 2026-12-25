@@ -504,6 +504,8 @@ TEST(FSB, WriteRoundTripsHeaderPaddingGap) {
                                 /*header_padding=*/16);
     auto fsb = fsb_parse(data);
     ASSERT_EQ(fsb.sample_header_padding.size(), 16u);
+    EXPECT_EQ(fsb_header_padding(2 * 80), 16u);  // 48 + 160 is 16 short of a multiple of 32
+    EXPECT_EQ(fsb_header_padding(3 * 80), 0u);
     auto out = fsb_write(fsb, data);
     EXPECT_EQ(out, data);
 }

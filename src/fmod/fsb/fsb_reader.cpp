@@ -288,11 +288,8 @@ FsbFile fsb_parse(std::span<const uint8_t> data) {
             fsb.samples.push_back(std::move(sample));
         }
 
-        // The sample headers just parsed may not fully account for
-        // sample_header_size — a real, occasionally-present trailing zero-padding
-        // gap between the last sample header and the audio data (see
-        // FsbFile::sample_header_padding). r's position right now is exactly the
-        // true end of sample header content; sample_header_size may extend past it.
+        // sample_header_size includes the zeros that align the audio data to 32 bytes
+        // (FsbFile::sample_header_padding); r is at the end of the last header.
         fsb.data_offset = 48 + fsb.sample_header_size;
         if (fsb.data_offset > r.pos()) {
             size_t padding_size = fsb.data_offset - r.pos();

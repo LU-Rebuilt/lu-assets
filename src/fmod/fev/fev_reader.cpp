@@ -252,8 +252,7 @@ FevEventParameterFlags read_event_parameter_flags(BinaryReader& r) {
     //   bit 4 (0x10): auto_distance — runtime-only, set if name is "(distance)"
     //   bit 5 (0x20): auto_listener_angle — runtime-only, set if "(listener angle)"
     //   bit 6 (0x40): keyoff_on_silence — send key-off when event goes silent
-    //   bit 7 (0x80): reserved (always 0 in FEV files)
-    // Bytes 1-3: reserved (always 0)
+    //   bit 7 (0x80) and bytes 1-3: 0 in every file
     uint8_t byte0 = flags.raw[0];
     flags.primary = byte0 & 1;
     flags.loop = (byte0 >> 1) & 1;
@@ -308,7 +307,7 @@ FevEvent3DFlags read_3d_flags(BinaryReader& r) {
 
     // Byte 1: creation/open flags (typically 0 for events)
     // Byte 2:
-    //   bits 7-6: reserved / higher rolloff bits (FMOD_3D_LINEARROLLOFF, etc.)
+    //   bits 7-6: 0 in every file
     //   bit 5 (0x20 in byte = bit 21 of u32): rolloff_linear — FMOD_3D_LINEARSQUAREROLLOFF
     //   bit 4 (0x10 in byte = bit 20 of u32): rolloff_logarithmic — FMOD_3D_INVERSEROLLOFF
     //   bit 3 (0x08 in byte = bit 19 of u32): position_world_relative — FMOD_3D_WORLDRELATIVE
@@ -341,7 +340,7 @@ FevEventFlags read_event_flags(BinaryReader& r) {
     // fmod_event.dll getPropertyByIndex @ 10017550 / setPropertyByIndex @ 10017a40,
     // and fmod_designercl.exe FUN_00426509 (oneshot flag writer).
     //
-    // Byte 0: reserved (always 0)
+    // Byte 0: 0 in every file
     // Byte 1: rolloff type flags (mutually exclusive):
     //   bit 0 (0x01 in byte = bit 8 of u32, 0x0100): inverse rolloff
     //   bit 1 (0x02 in byte = bit 9, 0x0200): linear squared rolloff
@@ -1130,7 +1129,7 @@ FevFile fev_parse_riff(std::span<const uint8_t> data) {
     }
 
     // Banks: bank_count(u32), then (v>=0x410000) lang_count(u32); per bank:
-    // load_mode, max_streams, lang_count x (ck0, ck1, unk), name.
+    // load_mode, max_streams, lang_count x (ck0, ck1, suffix index), name.
     uint32_t bank_count = r.read_u32();
     ctx.lang_count = r.read_u32();
     fev.banks.reserve(bank_count);
@@ -1143,7 +1142,7 @@ FevFile fev_parse_riff(std::span<const uint8_t> data) {
             FevBank::LangChecksum ck;
             ck.ck0 = r.read_u32();
             ck.ck1 = r.read_u32();
-            ck.unk = r.read_u32();
+            ck.suffix_index = r.read_u32();
             if (lc == 0) {
                 bank.fsb_checksum[0] = ck.ck0;
                 bank.fsb_checksum[1] = ck.ck1;

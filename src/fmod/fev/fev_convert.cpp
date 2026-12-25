@@ -122,9 +122,9 @@ FevFile fev_downgrade_to_v40(const FevFile& in, const FevDowngradeOptions& optio
             }
         }
         for (size_t l = 0; l < bank.lang_checksums.size(); ++l) {
-            if (bank.lang_checksums[l].unk != 0) {
+            if (bank.lang_checksums[l].suffix_index != 0) {
                 d.lossy("bank '" + bank.name + "' language " + std::to_string(l) +
-                        " has a non-zero per-language word");
+                        " has its own file name suffix");
             }
         }
         bank.fsb_checksum[0] = chosen.ck0;

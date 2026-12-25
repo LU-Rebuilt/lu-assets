@@ -33,12 +33,13 @@ namespace lu::assets {
 //   [4  bytes] sample_header_size  — total size of all sample headers (bytes)
 //   [4  bytes] data_size           — total size of audio sample data (bytes)
 //   [4  bytes] version             — FSB format version (0x00040000 for FSB4)
-//   [4  bytes] mode                — global mode flags (FMOD_MODE)
+//   [4  bytes] mode                — options of the bank builder: 0x44, or 0x40 from older
+//                                    Designers (README.md, "Bank options")
 //   [8  bytes] bank_checksums      — the first 8 bytes of the MD5 of every sample's
 //                                    name (source file name without folders or
 //                                    extension) run together, in sample order. Also
 //                                    stored in the FEV's bank entry.
-//   [16 bytes] header_reserved     — MD5 of the sample headers, then of this header
+//   [16 bytes] header_reserved     — (named before it was understood) MD5 of the sample headers, then of this header
 //                                    with offsets 24-47 zero.
 //                                    Both from fmod_designercl.exe 4.32.09's FSB
 //                                    writer (fsbank_file.cpp: FUN_004039b0 bank
@@ -122,12 +123,11 @@ struct FsbFile {
     // read, so a file whose digest is not Designer 4.32's still writes back as it was.
     std::array<uint8_t, 16> header_reserved = {};
     std::vector<FsbSampleHeader> samples;
-    // Zero-padding bytes between the true end of the sample header block (sum of
-    // each sample's own declared 2-byte size field) and where sample_header_size
-    // says the block ends. Genuinely real, not a parsing artifact: confirmed across
-    // the full 98-file corpus this gap is either exactly 0 or exactly 16 bytes, in
-    // both cases all-zero, with no num_samples/mode/filename correlation found for
-    // which files get the 16-byte gap. Preserved verbatim rather than assumed.
+    // Zeros after the last sample header that bring the audio data to a multiple of 32
+    // bytes from the start of the file. sample_header_size counts them. With the 48-byte
+    // file header and 80 bytes per sample that is 16 bytes for an even number of samples
+    // and none for an odd one, in all 361 decrypted FSB4 files of the client history.
+    // Kept as read; a bank built from scratch needs fsb_header_padding() of them.
     std::vector<uint8_t> sample_header_padding;
     size_t   data_offset        = 0;  // offset where audio data begins
     // Bytes of the audio region (data_offset + data_size) missing from the file: 0
@@ -135,6 +135,9 @@ struct FsbFile {
     size_t   data_missing_bytes = 0;
     bool     encrypted          = false;
 };
+
+// Bytes of zeros after `headers_size` bytes of sample headers (see sample_header_padding).
+constexpr size_t fsb_header_padding(size_t headers_size) { return (32 - (48 + headers_size) % 32) % 32; }
 
 // Reverse all 8 bits of a byte (used in the FSB cipher).
 // Matches the bit-reversal operation in fmodex.dll FUN_10040d7e.

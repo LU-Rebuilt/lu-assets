@@ -100,6 +100,7 @@ Type  ID    Description
 0x0A        Simple event count
 0x0B        Complex event count
 0x11        Sound definition count
+0x12        Sustain point count, over all event parameters
 0x13        Project name size
 ```
 
@@ -132,7 +133,7 @@ Chunks are word-aligned (an odd-sized payload gets one pad byte not counted in i
 | 0x410000 | event-group, event, parameter, sound-definition names | u32 index into STRR instead of an inline string |
 | 0x410000 | envelope points | u32 indices into EPRP instead of inline (position, value, curve) records |
 | 0x410000 | wavetable bank | u32 index into the bank list instead of the bank name |
-| 0x410000 | banks | a language count after the bank count; per bank, per language: checksum (8 bytes) + one u32 |
+| 0x410000 | banks | a language count after the bank count; per bank, per language: checksum (8 bytes) + u32 STRR index of what is appended to the bank's file name for that language (0, nothing, in every file) |
 | 0x410000 | sound-definition play mode | stored as a packed playlist word (`fev_play_mode_to_v41`) |
 | 0x440000 | event | `position_randomization_min` (u32) before the position randomization |
 | 0x440000 | sound-definition config | `position_randomization_min` (f32) before the position randomization |

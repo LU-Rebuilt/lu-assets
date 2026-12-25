@@ -681,7 +681,7 @@ std::vector<uint8_t> build_lgcy_payload(const FevFile& fev, FevWriteContext& ctx
     w.write_u32(fev.waveform_names_pool_size);
     write_fev_string(w, fev.project_name);
 
-    // Banks: count, language count, then per bank lang_count x (ck0, ck1, unk).
+    // Banks: count, language count, then per bank lang_count x (ck0, ck1, suffix index).
     uint32_t lang_count = fev.riff_bank_lang_count;
     w.write_u32(static_cast<uint32_t>(fev.banks.size()));
     w.write_u32(lang_count);
@@ -696,7 +696,7 @@ std::vector<uint8_t> build_lgcy_payload(const FevFile& fev, FevWriteContext& ctx
         for (const auto& ck : bank.lang_checksums) {
             w.write_u32(ck.ck0);
             w.write_u32(ck.ck1);
-            w.write_u32(ck.unk);
+            w.write_u32(ck.suffix_index);
         }
         write_fev_string(w, bank.name);
     }

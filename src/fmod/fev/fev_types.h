@@ -66,7 +66,10 @@ enum class FevManifestType : uint32_t {
     WAVEFORM_DONT_PLAY_ENTRY_COUNT = 0x0F,
     WAVEFORM_PROGRAMMER_SOUND_COUNT = 0x10,
     SOUND_DEFINITION_COUNT = 0x11,
-    RESERVED_0x12 = 0x12, // Always 0; read into manifest array but never used by runtime
+    // The number of sustain points in all event parameters. Counting them gives this value
+    // in all 176 LU files that have a manifest: 1 in Ambience_Avant_Gardens and Interacts, 0
+    // in the others.
+    SUSTAIN_POINT_COUNT = 0x12,
     PROJECT_NAME_SIZE = 0x13,
     BANK_NAMES_TOTAL_SIZE = 0x14,
     EVENT_CATEGORY_NAMES_TOTAL_SIZE = 0x15,
@@ -114,11 +117,13 @@ struct FevBank {
     std::string name;
 
     // RIFF FEV only: banks store a per-language checksum array of
-    // lang_count × (ck0, ck1, unk) u32 triples. fsb_checksum above mirrors
+    // lang_count × (ck0, ck1, suffix_index) u32 triples. fsb_checksum above mirrors
     // language 0's (ck0, ck1) for the shared verify path; this vector holds the
-    // full array (all languages, including the third u32 per entry) so the RIFF
-    // writer can reproduce it exactly. Empty for FEV1 banks.
-    struct LangChecksum { uint32_t ck0 = 0, ck1 = 0, unk = 0; };
+    // full array for the RIFF writer. Empty for FEV1 banks.
+    // suffix_index is a string of the STRR table: what the runtime appends to the bank's
+    // name to get the file name for that language (4.36 event player: read at 004c5d9c,
+    // resolved at 004d2ed9, appended at 004cc65f). 0, the empty string, in every LU file.
+    struct LangChecksum { uint32_t ck0 = 0, ck1 = 0, suffix_index = 0; };
     std::vector<LangChecksum> lang_checksums;
 };
 
@@ -342,7 +347,11 @@ struct FevSoundInstance {
 
 struct FevLayer {
     // These fields only present for complex event layers (not simple event layer)
-    uint8_t layer_flags[2] = {};    // Layer behavior flags (e.g. mute, solo)
+    uint8_t layer_flags[2] = {};    // Bit 1 (0x02): the layer's sounds play.
+                                    // FMOD only updates the sounds of a layer that has it
+                                    // (fmod_event.dll 4.32 @ 10019ff7), and counts the bank
+                                    // entries of the others apart (@ 1001c103). Set in all
+                                    // layers of LU's files but 202, which have no sounds.
     int16_t priority = -1;          // -1 = use event priority
     int16_t control_parameter_index = -1; // -1 = unset
     // Always present
@@ -367,8 +376,7 @@ struct FevLayer {
 //   bit 5 (0x20): auto_listener_angle — runtime-only, set if name is "(listener angle)"
 //   bits 4+5 (0x30): auto_event_angle — runtime-only, set if name is "(event angle)"
 //   bit 6 (0x40): keyoff_on_silence — send key-off when event goes silent
-//   bit 7 (0x80): reserved (always 0 in FEV files)
-// Bytes 1-3: reserved (always 0 in FEV files)
+//   bit 7 (0x80) and bytes 1-3: 0 in every file, and Designer has no setting for them
 //
 // Bits 1,2,3 (loop modes) are mutually exclusive.
 // Bits 4,5 are never set in FEV files — the runtime sets them after loading
@@ -552,9 +560,12 @@ struct FevEvent {
     // v>=0x440000, read between threed_pan_level and threed_position_randomization:
     // FDP <position_randomization_min> (threed_position_randomization is the max).
     uint32_t position_randomization_min = 0;
-    // Simple events only: the u32 before their single sound instance (SimpleEventImpl
-    // +0xc, copied to each event instance; 4.44 runtime @ 00518f10 / 00518cc0). Every
-    // Designer-built LU file has 1; a community-built file has 0 and loads the same.
+    // Simple events only: the flags of the one layer they stand for, before their single
+    // sound instance (SimpleEventImpl +0xc, copied to each event instance; 4.44 runtime
+    // @ 00518f10 / 00518cc0). Bit 0 is what bit 1 of FevLayer::layer_flags is to a complex
+    // event, but all it does is choose in which of two counters the event's bank entries
+    // are counted (4.32 @ 10020cde), and both are added up afterwards. Every Designer-built
+    // LU file has 1; a community-built file has 0 and loads the same.
     uint32_t simple_event_word = 1;
 };
 
@@ -732,7 +743,9 @@ struct FevSoundDefinition {
 // Verified from EventProjectI_loadFromBuffer @ 1002bdf0 and FUN_10027880
 // (reverb constructor), fmod_event.dll. The serialization order differs from
 // the FMOD_REVERB_PROPERTIES struct layout; object slot indices (ppuVar6[N])
-// given in comments for cross-reference with Ghidra RE.
+// given in comments for cross-reference with Ghidra RE: slots 6 to 36 are the struct's
+// members in the order of FMOD Ex's header, one each (three for the two pans), and
+// Designer's settings of the same names land in them. No LU file has a reverb definition.
 struct FevReverbDefinition {
     std::string name;
     int32_t room = 0;                     // ppuVar6[10] — Room (master level), 0 to -10000
@@ -744,11 +757,11 @@ struct FevReverbDefinition {
     float reflections_delay = 0.0f;       // ppuVar6[17] — ReflectionsDelay (seconds)
     int32_t reverb = 0;                   // ppuVar6[21] — Late reverb level, 2000 to -10000
     float reverb_delay = 0.0f;            // ppuVar6[22] — ReverbDelay (seconds)
-    float diffusion = 0.0f;               // ppuVar6[34] — default 0; may be Diffusion or internal EAX4 field
-    float density = 0.0f;                 // ppuVar6[35] — default 0; may be Density or internal EAX4 field
+    float diffusion = 0.0f;               // ppuVar6[34] — Diffusion (percent), default 0
+    float density = 0.0f;                 // ppuVar6[35] — Density (percent), default 0
     float hf_reference = 0.0f;            // ppuVar6[31] — HFReference (Hz), default 5000.0
-    float room_lf = 0.0f;                 // ppuVar6[12] — RoomLF (version-conditional older path)
-    float lf_reference = 0.0f;            // ppuVar6[15] — DecayLFRatio (older path) or LFReference (newer)
+    float room_lf = 0.0f;                 // ppuVar6[12] — RoomLF
+    float lf_reference = 0.0f;            // ppuVar6[32] — LFReference (Hz), default 250.0
     // 16-byte EAX4 instance block (ppuVar6[6-9] in older-version path)
     int32_t instance = 0;                 // ppuVar6[6]  — EAX4 reverb instance index (0-3)
     int32_t environment = -1;             // ppuVar6[7]  — preset environment index (-1 = none)
