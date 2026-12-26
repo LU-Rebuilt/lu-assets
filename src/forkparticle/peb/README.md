@@ -103,7 +103,8 @@ and three files are too few to tell what the numbers do.
 `peb_to_psb` makes the `.psb` of an emitter, `peb_to_effect` the effect `.txt`.
 
 Compared with the `.psb` files that lie next to the projects (`tests/forkparticle/peb_export_check`),
-1,183 of 2,547 emitters are equal in every setting. The others were changed on one side after
+1,187 of 2,540 emitters are equal in every setting. In the others the differences are spread
+over nearly all settings and go both ways, so these were most likely changed on one side after
 the export: other colors, rates, sizes. Not compared: the bounding box, which the editor
 measures while exporting and which `peb_to_psb` leaves as it was, emission assets, custom data and leftover bytes.
 
