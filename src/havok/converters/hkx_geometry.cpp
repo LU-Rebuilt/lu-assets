@@ -407,21 +407,11 @@ CollisionMesh extractCollision(const ParseResult& result, const Transform& world
         }
     };
 
-    for (const auto* rb : rigidBodiesOf(result))
-        addShapeCollision(rb->shape, xformCombine(worldTransform, rb->motion.motionState.transform));
-
-    // Also extract scene meshes (for files that store collision as scene data)
-    Transform sceneRoot = worldTransform;
-    for (const auto& scene : result.scenes) {
-        int dummy = 0;
-        std::vector<ExtractedMesh> meshes;
-        extractSceneMeshes(meshes, dummy, scene, sceneRoot);
-        for (auto& m : meshes) {
-            uint32_t base = static_cast<uint32_t>(out.vertices.size() / 3);
-            out.vertices.insert(out.vertices.end(), m.vertices.begin(), m.vertices.end());
-            for (auto idx : m.indices) out.indices.push_back(base + idx);
-        }
-    }
+    // What the client takes: the first physics system of the file's hkpPhysicsData. The other
+    // systems, bodies in no system and the scene never collide, and nothing stands in for them.
+    if (result.physicsData.empty() || result.physicsData[0].systems.empty()) return out;
+    for (const auto& rb : result.physicsData[0].systems[0].rigidBodies)
+        addShapeCollision(rb.shape, xformCombine(worldTransform, rb.motion.motionState.transform));
 
     return out;
 }

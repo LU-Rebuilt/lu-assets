@@ -22,7 +22,8 @@ struct ExtractedMesh {
     std::string label;
 };
 
-// Extract all renderable geometry from a ParseResult.
+// Extract all renderable geometry from a ParseResult: every body, standalone shape and
+// scene mesh, for viewing. For what the client collides with, use extractCollision.
 // Produces one ExtractedMesh per shape/scene mesh, with all vertices
 // transformed to world space using rigid body and node hierarchy transforms.
 struct ExtractionResult {
@@ -34,8 +35,10 @@ struct ExtractionResult {
 
 ExtractionResult extractGeometry(const ParseResult& result);
 
-// Extract collision triangles only (for navmesh — no scene meshes, no primitives).
-// Uses the same transform pipeline but outputs flat triangle data.
+// Extract what the client collides with, as flat triangle data (for the navmesh): the
+// rigid bodies of the first physics system in the file's hkpPhysicsData, each moved by
+// its own transform. Further systems, bodies in no system and scene meshes are not
+// collision. A file without physics data gives an empty mesh.
 struct CollisionMesh {
     std::vector<float> vertices;     // xyz interleaved
     std::vector<uint32_t> indices;   // triangle indices
