@@ -5,6 +5,8 @@
 
 #include "havok/converters/hkx_geometry.h"
 
+#include "common/primitives/primitives.h"
+
 #include <algorithm>
 #include <string>
 #include <array>
@@ -79,16 +81,16 @@ static void tessellateBox(ExtractedMesh& m, const Transform& xform, const Vector
 
 // Build a convex-hull triangle mesh from a set of points. hkpConvexVerticesShape
 // stores its vertices SIMD-transposed (FourTransposedPoints: xs/ys/zs each hold
-// four vertices' components) and does not store faces, so we compute the hull.
-// Uses an incremental hull with a face-visibility test — the point count for LU
-// collision hulls is small (tens), so an O(n^2) build is fine and avoids pulling
-// in a geometry dependency.
+// four vertices' components) and does not store faces, so we compute the hull:
+// a tetrahedron of points far apart, then again and again the point farthest
+// outside, whose visible faces are replaced by faces from their rim to the point.
+// Points in one plane give that polygon, facing both ways.
 static void tessellateConvexHull(ExtractedMesh& m, const Transform& xform,
                                  const std::vector<FourTransposedPoints>& transposed,
                                  int numVertices) {
     struct P { double x, y, z; };
     std::vector<P> pts;
-    pts.reserve(static_cast<size_t>(numVertices));
+    pts.reserve(static_cast<size_t>(std::max(numVertices, 0)));
     for (const auto& ftp : transposed) {
         const float xs[4] = {ftp.xs.x, ftp.xs.y, ftp.xs.z, ftp.xs.w};
         const float ys[4] = {ftp.ys.x, ftp.ys.y, ftp.ys.z, ftp.ys.w};
@@ -97,75 +99,146 @@ static void tessellateConvexHull(ExtractedMesh& m, const Transform& xform,
             pts.push_back({xs[i], ys[i], zs[i]});
         }
     }
-    if (pts.size() < 4) return;
+    const int count = static_cast<int>(pts.size());
+    if (count < 3) return;
 
     auto sub = [](const P& a, const P& b) { return P{a.x - b.x, a.y - b.y, a.z - b.z}; };
     auto cross = [](const P& a, const P& b) {
         return P{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
     };
     auto dot = [](const P& a, const P& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
-
-    struct Face { int a, b, c; P n; };
-    std::vector<Face> faces;
-    auto makeFace = [&](int a, int b, int c, const P& interior) {
-        P n = cross(sub(pts[b], pts[a]), sub(pts[c], pts[a]));
-        // Orient the normal to point away from the interior point.
-        if (dot(n, sub(interior, pts[a])) > 0) { std::swap(b, c); n = P{-n.x, -n.y, -n.z}; }
-        faces.push_back({a, b, c, n});
+    auto length = [&](const P& a) { return std::sqrt(dot(a, a)); };
+    auto emit = [&](int a, int b, int c) {
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size() / 3);
+        for (int i : {a, b, c})
+            addVertex(m, xform, static_cast<float>(pts[i].x), static_cast<float>(pts[i].y), static_cast<float>(pts[i].z));
+        for (uint32_t k = 0; k < 3; ++k) m.indices.push_back(base + k);
     };
 
-    // Seed tetrahedron from the first four non-coplanar points.
-    int i0 = 0, i1 = 1, i2 = 2, i3 = -1;
-    P n012 = cross(sub(pts[i1], pts[i0]), sub(pts[i2], pts[i0]));
-    for (int i = 3; i < static_cast<int>(pts.size()); ++i) {
-        if (std::abs(dot(n012, sub(pts[i], pts[i0]))) > 1e-6) { i3 = i; break; }
-    }
-    if (i3 < 0) return; // all points coplanar — no volume to hull
-    P centroid{
-        (pts[i0].x + pts[i1].x + pts[i2].x + pts[i3].x) / 4,
-        (pts[i0].y + pts[i1].y + pts[i2].y + pts[i3].y) / 4,
-        (pts[i0].z + pts[i1].z + pts[i2].z + pts[i3].z) / 4};
-    makeFace(i0, i1, i2, centroid);
-    makeFace(i0, i1, i3, centroid);
-    makeFace(i0, i2, i3, centroid);
-    makeFace(i1, i2, i3, centroid);
+    // What counts as "on the plane": a little more than the rounding of the stored floats
+    double size = 0;
+    for (const auto& p : pts) size = std::max({size, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+    const double eps = size * 1e-6;
 
-    // Incrementally add each remaining point: remove faces it can "see", then
-    // stitch new faces from the horizon edges to the point.
-    for (int p = 0; p < static_cast<int>(pts.size()); ++p) {
-        std::vector<Face> visible, hidden;
-        for (const auto& f : faces) {
-            if (dot(f.n, sub(pts[p], pts[f.a])) > 1e-9) visible.push_back(f);
-            else hidden.push_back(f);
-        }
-        if (visible.empty()) continue;
+    auto farthest = [&](auto distance) {
+        int best = 0;
+        for (int i = 1; i < count; ++i) if (distance(pts[i]) > distance(pts[best])) best = i;
+        return best;
+    };
+    const int i0 = farthest([&](const P& p) { return length(sub(p, pts[0])); });
+    const int i1 = farthest([&](const P& p) { return length(sub(p, pts[i0])); });
+    P along = sub(pts[i1], pts[i0]);
+    if (length(along) <= eps) return;  // all points in one place
+    const double span = length(along);
+    along = {along.x / span, along.y / span, along.z / span};
+    auto fromLine = [&](const P& p) { return length(cross(along, sub(p, pts[i0]))); };
+    const int i2 = farthest(fromLine);
+    if (fromLine(pts[i2]) <= eps) return;  // all points in one line
+    P normal = cross(along, sub(pts[i2], pts[i0]));
+    const double normalLength = length(normal);
+    normal = {normal.x / normalLength, normal.y / normalLength, normal.z / normalLength};
+    auto fromPlane = [&](const P& p) { return dot(normal, sub(p, pts[i0])); };
+    const int i3 = farthest([&](const P& p) { return std::abs(fromPlane(p)); });
 
-        // Horizon = edges shared by exactly one visible face.
-        std::map<std::pair<int, int>, int> edgeCount;
-        auto addEdge = [&](int a, int b) {
-            edgeCount[{std::min(a, b), std::max(a, b)}]++;
-        };
-        for (const auto& f : visible) { addEdge(f.a, f.b); addEdge(f.b, f.c); addEdge(f.c, f.a); }
-
-        faces = hidden;
-        for (const auto& f : visible) {
-            int e[3][2] = {{f.a, f.b}, {f.b, f.c}, {f.c, f.a}};
-            for (auto& ed : e) {
-                if (edgeCount[{std::min(ed[0], ed[1]), std::max(ed[0], ed[1])}] == 1) {
-                    makeFace(ed[0], ed[1], p, centroid);
+    if (std::abs(fromPlane(pts[i3])) <= eps) {  // flat
+        const P side = cross(normal, along);
+        auto u = [&](int i) { return dot(along, sub(pts[i], pts[i0])); };
+        auto v = [&](int i) { return dot(side, sub(pts[i], pts[i0])); };
+        std::vector<int> order(static_cast<size_t>(count)), rim;
+        for (int i = 0; i < count; ++i) order[static_cast<size_t>(i)] = i;
+        std::sort(order.begin(), order.end(), [&](int a, int b) { return std::pair(u(a), v(a)) < std::pair(u(b), v(b)); });
+        for (int half = 0; half < 2; ++half) {  // the lower side, then the upper side back
+            const size_t start = rim.size();
+            for (int i : order) {
+                while (rim.size() >= start + 2) {
+                    const int a = rim[rim.size() - 2], b = rim.back();
+                    if ((u(b) - u(a)) * (v(i) - v(a)) - (v(b) - v(a)) * (u(i) - u(a)) > 0) break;
+                    rim.pop_back();
                 }
+                rim.push_back(i);
+            }
+            rim.pop_back();
+            std::reverse(order.begin(), order.end());
+        }
+        for (size_t i = 2; i < rim.size(); ++i) {
+            emit(rim[0], rim[i - 1], rim[i]);
+            emit(rim[0], rim[i], rim[i - 1]);
+        }
+        return;
+    }
+
+    struct Face {
+        std::array<int, 3> v;
+        P n;                  // unit length, or 0 for a face without area
+        int far = -1;         // the point farthest outside, and how far
+        double distance = 0;
+        bool gone = false;
+    };
+    std::vector<Face> faces;
+    std::vector<bool> used(static_cast<size_t>(count), false);
+    std::map<std::pair<int, int>, size_t> faceAt;  // by its directed edges
+    auto addFace = [&](int a, int b, int c) {
+        Face f{{a, b, c}, cross(sub(pts[b], pts[a]), sub(pts[c], pts[a]))};
+        const double l = length(f.n);
+        f.n = l > 0 ? P{f.n.x / l, f.n.y / l, f.n.z / l} : P{0, 0, 0};
+        for (int i = 0; i < count; ++i) {
+            const double d = dot(f.n, sub(pts[i], pts[a]));
+            if (!used[static_cast<size_t>(i)] && d > f.distance) { f.far = i; f.distance = d; }
+        }
+        for (int k = 0; k < 3; ++k) faceAt[{f.v[k], f.v[(k + 1) % 3]}] = faces.size();
+        faces.push_back(f);
+    };
+    for (int i : {i0, i1, i2, i3}) used[static_cast<size_t>(i)] = true;
+    const bool above = fromPlane(pts[i3]) > 0;  // the first face looks away from i3
+    const int b = above ? i2 : i1, c = above ? i1 : i2;
+    addFace(i0, b, c);
+    addFace(b, i0, i3);
+    addFace(c, b, i3);
+    addFace(i0, c, i3);
+
+    for (;;) {
+        size_t from = faces.size();
+        for (size_t i = 0; i < faces.size(); ++i)
+            if (!faces[i].gone && faces[i].distance > eps && (from == faces.size() || faces[i].distance > faces[from].distance)) from = i;
+        if (from == faces.size()) break;
+        const int p = faces[from].far;
+        used[static_cast<size_t>(p)] = true;
+
+        // The faces the point sees, from neighbour to neighbour, and their rim
+        std::vector<size_t> visible{from};
+        std::vector<std::pair<int, int>> rim;
+        faces[from].gone = true;
+        for (size_t k = 0; k < visible.size(); ++k) {
+            const auto v = faces[visible[k]].v;
+            for (int e = 0; e < 3; ++e) {
+                const int a = v[e], z = v[(e + 1) % 3];
+                const size_t next = faceAt.at({z, a});
+                Face& f = faces[next];
+                if (f.gone) continue;
+                const bool flat = f.n.x == 0 && f.n.y == 0 && f.n.z == 0;
+                if (flat || dot(f.n, sub(pts[p], pts[f.v[0]])) > 0) { f.gone = true; visible.push_back(next); }
             }
         }
+        for (size_t i : visible) for (int e = 0; e < 3; ++e) {
+            const std::pair<int, int> edge{faces[i].v[e], faces[i].v[(e + 1) % 3]};
+            if (!faces[faceAt.at({edge.second, edge.first})].gone) rim.push_back(edge);
+        }
+        for (const auto& [a, z] : rim) addFace(a, z, p);
     }
 
-    // Emit the hull faces as a mesh.
-    for (const auto& f : faces) {
-        uint32_t base = static_cast<uint32_t>(m.vertices.size() / 3);
-        addVertex(m, xform, static_cast<float>(pts[f.a].x), static_cast<float>(pts[f.a].y), static_cast<float>(pts[f.a].z));
-        addVertex(m, xform, static_cast<float>(pts[f.b].x), static_cast<float>(pts[f.b].y), static_cast<float>(pts[f.b].z));
-        addVertex(m, xform, static_cast<float>(pts[f.c].x), static_cast<float>(pts[f.c].y), static_cast<float>(pts[f.c].z));
-        m.indices.push_back(base); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
-    }
+    for (const auto& f : faces) if (!f.gone) emit(f.v[0], f.v[1], f.v[2]);
+}
+
+// A generated primitive as a mesh of the given shape
+static void addPrimitive(std::vector<ExtractedMesh>& out, ShapeType type, const Transform& xform,
+                         const lu::assets::PrimitiveMesh& primitive) {
+    if (primitive.indices.empty()) return;
+    ExtractedMesh m;
+    m.shapeType = type;
+    for (size_t i = 0; i + 2 < primitive.vertices.size(); i += 3)
+        addVertex(m, xform, primitive.vertices[i], primitive.vertices[i + 1], primitive.vertices[i + 2]);
+    m.indices = primitive.indices;
+    out.push_back(std::move(m));
 }
 
 static void extractShape(std::vector<ExtractedMesh>& out, int& shapeCount,
@@ -180,6 +253,16 @@ static void extractShape(std::vector<ExtractedMesh>& out, int& shapeCount,
         tessellateBox(m, parentXform, shape.halfExtents);
         if (!m.indices.empty()) out.push_back(std::move(m));
     }
+
+    // Round shapes, as the shared generators draw them
+    const float endA[3] = {shape.vertexA.x, shape.vertexA.y, shape.vertexA.z};
+    const float endB[3] = {shape.vertexB.x, shape.vertexB.y, shape.vertexB.z};
+    if (shape.type == ShapeType::Sphere && shape.radius > 0)
+        addPrimitive(out, shape.type, parentXform, lu::assets::generate_sphere(0, 0, 0, shape.radius));
+    if (shape.type == ShapeType::Capsule && shape.radius > 0)
+        addPrimitive(out, shape.type, parentXform, lu::assets::generate_capsule(endA, endB, shape.radius));
+    if (shape.type == ShapeType::Cylinder && shape.cylRadius > 0)
+        addPrimitive(out, shape.type, parentXform, lu::assets::generate_cylinder(endA, endB, shape.cylRadius));
 
     // Convex-vertices hull: compute the hull from the stored (transposed) points.
     if (shape.type == ShapeType::ConvexVertices && !shape.rotatedVertices.empty()) {
