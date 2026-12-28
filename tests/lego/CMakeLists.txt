@@ -1,6 +1,7 @@
 add_executable(test_lego
     test_lxfml.cpp
     test_lxfml_versions.cpp
+    test_lxfml_places.cpp
     test_brick_geometry.cpp
     test_brick_colors.cpp
     test_paxml.cpp

@@ -363,7 +363,7 @@ struct LxfmlGroupSystemGroup {
 // ── Models (v2 LDD-native placement format, 6/3744 corpus files) ───────
 //
 // A wholly distinct sub-format from v4 Scene / v5 Bricks: uses rotation-pivot
-// attributes (rotPivW/X/Y/Z, a quaternion) instead of angle-axis or a matrix, has
+// attributes (rotPivX/Y/Z, the point the angle-axis turn is about; W is 1), has
 // per-brick assembly grouping and per-part SubBrick material overrides, and formats
 // every float as fixed 8-decimal-place ("%.8f"-style) rather than the 17-significant-
 // digit scheme v4/v5 use. Real files show attributes emitted in strict alphabetical

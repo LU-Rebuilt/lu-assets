@@ -329,6 +329,32 @@ void angle_axis_to_transform(float angle_deg, float ax, float ay, float az,
     out[11] = tz;
 }
 
+// The place of something inside something else that is placed itself: `inner`, then `outer`.
+// A place holds the images of the x, y and z axis and then the position, so points are rows.
+void combine(const float inner[12], const float outer[12], float out[12]) {
+    float r[12];
+    for (int row = 0; row < 4; ++row)
+        for (int col = 0; col < 3; ++col)
+            r[row * 3 + col] = inner[row * 3] * outer[col] + inner[row * 3 + 1] * outer[3 + col] +
+                               inner[row * 3 + 2] * outer[6 + col] + (row == 3 ? outer[9 + col] : 0.0f);
+    std::memcpy(out, r, sizeof(r));
+}
+
+// The colours of a part of 2.x or 4.0 as the list of a 5.0 part: one per surface, the part's own
+// where a surface has none.
+template <class Surfaces>
+std::string material_list(int32_t main, const Surfaces& surfaces, size_t at_least = 1) {
+    std::vector<int32_t> list(std::max<size_t>(at_least, 1), main);
+    for (const auto& s : surfaces) {
+        if (s.surface_id < 0 || s.surface_id > 63) continue;  // the most a brick of the game has is 9
+        if (static_cast<size_t>(s.surface_id) >= list.size()) list.resize(static_cast<size_t>(s.surface_id) + 1, main);
+        list[static_cast<size_t>(s.surface_id)] = s.material_id;
+    }
+    std::string out;
+    for (int32_t m : list) out += (out.empty() ? "" : ",") + std::to_string(m);
+    return out;
+}
+
 // ── Parse helpers ────────────────────────────────────────────────────────────
 
 LxfmlCamera parse_camera(const XNode& node) {
@@ -519,15 +545,19 @@ LxfmlSceneGroup parse_scene_group(const XNode& node) {
 }
 
 // ── Convert v4 Scene parts into unified bricks vector ────────────────────────
-// Each ScenePart has its own absolute angle-axis transform (no group accumulation).
-// Matches lu-toolbox: Scene Groups are parsed as Bricks, Parts get their own Bone.
+// A Group has a place of its own, and its Parts are placed inside it: 201 of the 1,678 version
+// 4.0 files of the clients have a Group that is not at the origin. A Model has no place.
 
 void flatten_scene_group(const LxfmlSceneGroup& group,
                           std::vector<LxfmlBrick>& out) {
+    float place[12];
+    angle_axis_to_transform(group.angle, group.ax, group.ay, group.az, group.tx, group.ty, group.tz, place);
+    const bool moved = group.angle != 0 || group.tx != 0 || group.ty != 0 || group.tz != 0;
     for (const auto& sp : group.parts) {
         float xform[12];
         angle_axis_to_transform(sp.angle, sp.ax, sp.ay, sp.az,
                                         sp.tx, sp.ty, sp.tz, xform);
+        if (moved) combine(xform, place, xform);  // otherwise the numbers stay exactly as they are
 
         LxfmlBrick brick;
         brick.ref_id = sp.ref_id;
@@ -536,7 +566,17 @@ void flatten_scene_group(const LxfmlSceneGroup& group,
         LxfmlPart part;
         part.ref_id = sp.ref_id;
         part.design_id = sp.design_id;
-        part.materials = std::to_string(sp.material_id);
+        // A 5.0 list of decorations begins with the second surface; the materials reach as far.
+        size_t surfaces = 1;
+        for (const auto& d : sp.decorations)
+            if (d.surface_id > 0 && d.surface_id < 64) surfaces = std::max(surfaces, static_cast<size_t>(d.surface_id) + 1);
+        part.materials = material_list(sp.material_id, sp.sub_materials, surfaces);
+        for (size_t s = 1; s < surfaces; ++s) {
+            int32_t id = 0;
+            for (const auto& d : sp.decorations)
+                if (d.surface_id == static_cast<int32_t>(s)) id = d.decoration_id;
+            part.decoration += (s > 1 ? "," : "") + std::to_string(id);
+        }
 
         LxfmlBone bone;
         bone.ref_id = 0;
@@ -549,7 +589,7 @@ void flatten_scene_group(const LxfmlSceneGroup& group,
 }
 
 // ── v2 (LDD-native <Models>) parsing ──────────────────────────────────────────
-// Distinct schema from v4/v5: rotPivW/X/Y/Z (quaternion) + x/y/z, per-brick assembly
+// Distinct schema from v4/v5: rotPivW/X/Y/Z (turning point) + x/y/z, per-brick assembly
 // grouping, SubBrick material overrides. See lxfml_types.h for the full field list.
 
 LxfmlSubBrick parse_v2_subbrick(const XNode& node) {
@@ -658,9 +698,28 @@ LxfmlV2Model parse_v2_model(const XNode& node) {
 // only understands LxfmlBrick/LxfmlPart/LxfmlBone) works for all three formats. Lossy
 // in the same way the v4 Scene flattening is (angle-axis -> matrix); the original v2
 // representation is preserved separately in LxfmlFile::v2_models for round-trip.
-void flatten_v2_brick(const LxfmlV2Brick& vb, std::vector<LxfmlBrick>& out) {
-    float xform[12];
-    angle_axis_to_transform(vb.angle, vb.ax, vb.ay, vb.az, vb.x, vb.y, vb.z, xform);
+struct V2Place {
+    float at[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    bool moved = false;
+};
+
+// The place of a 2.1 Model, Group or Brick inside what it is in. The turn is about the point
+// rotPiv; then comes the move by x, y, z.
+template <class Item>
+V2Place v2_place(const Item& item, const V2Place& around) {
+    V2Place p;
+    angle_axis_to_transform(item.angle, item.ax, item.ay, item.az, item.x, item.y, item.z, p.at);
+    const double pivot[3] = {item.rot_piv_x, item.rot_piv_y, item.rot_piv_z};
+    if (item.angle != 0)
+        for (int k = 0; k < 3; ++k)
+            p.at[9 + k] += static_cast<float>(pivot[k] - (pivot[0] * p.at[k] + pivot[1] * p.at[3 + k] + pivot[2] * p.at[6 + k]));
+    if (around.moved) combine(p.at, around.at, p.at);
+    p.moved = around.moved || item.angle != 0 || item.x != 0 || item.y != 0 || item.z != 0;
+    return p;
+}
+
+void flatten_v2_brick(const LxfmlV2Brick& vb, const V2Place& around, std::vector<LxfmlBrick>& out) {
+    const V2Place place = v2_place(vb, around);
 
     LxfmlBrick brick;
     brick.ref_id = vb.brick_ref_id;
@@ -669,20 +728,21 @@ void flatten_v2_brick(const LxfmlV2Brick& vb, std::vector<LxfmlBrick>& out) {
     LxfmlPart part;
     part.ref_id = vb.brick_ref_id;
     part.design_id = vb.brick_id;
-    part.materials = std::to_string(vb.material_id);
+    part.materials = material_list(vb.material_id, vb.sub_bricks);
 
     LxfmlBone bone;
     bone.ref_id = 0;
-    std::memcpy(bone.transform, xform, sizeof(xform));
+    std::memcpy(bone.transform, place.at, sizeof(place.at));
     part.bones.push_back(std::move(bone));
 
     brick.parts.push_back(std::move(part));
     out.push_back(std::move(brick));
 }
 
-void flatten_v2_group(const LxfmlV2Group& group, std::vector<LxfmlBrick>& out) {
-    for (const auto& vb : group.bricks) flatten_v2_brick(vb, out);
-    for (const auto& sub : group.groups) flatten_v2_group(sub, out);
+void flatten_v2_group(const LxfmlV2Group& group, const V2Place& around, std::vector<LxfmlBrick>& out) {
+    const V2Place place = v2_place(group, around);
+    for (const auto& vb : group.bricks) flatten_v2_brick(vb, place, out);
+    for (const auto& sub : group.groups) flatten_v2_group(sub, place, out);
 }
 
 // ── GroupSystems <Group> parsing (recursive; see LxfmlGroupSystemGroup) ─────────
@@ -1147,7 +1207,8 @@ LxfmlFile lxfml_parse(const XmlDocument& doc) {
     }
 
     // <Models> — v2 LU-native format with nested Groups and angle-axis Bricks.
-    // Brick transforms are absolute — groups are organizational only.
+    // Model, Groups and Bricks each have a place inside the one around them. Without the groups'
+    // places a roof lies inside its walls and a statue's head at its feet.
     if (auto models_node = root.child("Models")) {
         lxfml.format = LxfmlFormat::Models;
         for (auto model_node : models_node.children("Model")) {
@@ -1155,11 +1216,12 @@ LxfmlFile lxfml_parse(const XmlDocument& doc) {
             if (lxfml.name.empty()) {
                 lxfml.name = model.model_name;
             }
+            const V2Place place = v2_place(model, {});
             for (const auto& group : model.groups) {
-                flatten_v2_group(group, lxfml.bricks);
+                flatten_v2_group(group, place, lxfml.bricks);
             }
             for (const auto& brick : model.bricks) {
-                flatten_v2_brick(brick, lxfml.bricks);
+                flatten_v2_brick(brick, place, lxfml.bricks);
             }
             lxfml.v2_models.push_back(std::move(model));
         }

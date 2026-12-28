@@ -26,6 +26,12 @@ layout; the game reads 4.0 and 5.0 only.
 Version 2 is two formats: the 2.0 file known has the `Scene` layout of version 4, the 2.1 files
 have `Models`.
 
+`LxfmlFile::bricks` is the same simple list for every version: a brick, its parts, colours and places. For 2.0
+and 4.0 a part's place is taken inside the place of its `<Group>` (201 of the 1,678 version 4.0 files of the
+clients have a group that is not at the origin), and `<SubMaterial>` and `<Decoration>` become the lists of a
+5.0 part. In 2.1 model, groups and bricks each have a place inside the one around them, with a turn about its
+own `rotPiv` point. `scene` and `v2_models` hold everything as it is in the file.
+
 ### Schemas
 
 [schema/](schema/) has an XSD per version or group of versions, written from the files. Every
