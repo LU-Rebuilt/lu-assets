@@ -44,6 +44,7 @@ using BrickGeometryLoader = std::function<BrickGeometry(int designID, int partIn
 
 // Assemble an LXFML model into renderable geometry.
 // The loader callback is responsible for finding and parsing .g files.
+// Bricks are numbered and placed as the client does it (lxfml_corrections.h).
 AssemblyResult assemble_lxfml(const LxfmlFile& lxfml, const BrickGeometryLoader& loader);
 
 } // namespace lu::assets

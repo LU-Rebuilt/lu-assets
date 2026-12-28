@@ -32,6 +32,20 @@ clients have a group that is not at the origin), and `<SubMaterial>` and `<Decor
 5.0 part. In 2.1 model, groups and bricks each have a place inside the one around them, with a turn about its
 own `rotPiv` point. `scene` and `v2_models` hold everything as it is in the file.
 
+### Old sets of bricks
+
+The client changes some bricks when it loads a model. `lxfml_client_brick` does the same, and
+`assemble_lxfml` uses it; `LxfmlFile` always has what is in the file.
+
+- **New numbers.** 22 designs of a 5.0 file get the number of their successor, always; two of a 4.0 file.
+- **Moved shapes.** The shapes of 18 designs were drawn about another point later. In a 5.0 file whose
+  `<BrickSet version>` is 68 or less (two designs) or 279 or less (16), the client moves them inside the
+  part's first bone, two of them with a turn about X. In 4.0 it moves four designs, below set 38, 38.3 and 39.
+- **The version** is up to four whole numbers: 38.10 is newer than 38.3. Without one nothing is moved.
+
+Of the clients' files, 11 of version 5.0 have a brick that is moved. The client also gives a part with one
+bone the bones of its primitive when that has more; this is not done here.
+
 ### Schemas
 
 [schema/](schema/) has an XSD per version or group of versions, written from the files. Every

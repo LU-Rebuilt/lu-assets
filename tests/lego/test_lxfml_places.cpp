@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "lego/lxfml/lxfml_convert.h"
+#include "lego/lxfml/lxfml_corrections.h"
 #include "lego/lxfml/lxfml_reader.h"
 
 #include <array>
@@ -65,4 +66,60 @@ TEST(LxfmlPlaces, Version21GroupsHoldTheirBricks) {
                             "/></Group></Model></Models></LXFML>");
     // One past the group's pivot along X: after the quarter turn one past it along -Z. Then +10 and +100.
     expect_place(file.bricks.at(0), {0, 0, -1, 0, 1, 0, 1, 0, 0, 112, 0, -1});
+}
+
+namespace {
+
+LxfmlBrick client_brick(const std::string& version, const std::string& set, int design, const std::string& place = "1,0,0,0,1,0,0,0,1,10,20,30") {
+    LxfmlFile file;
+    file.version_major = version[0] - '0';
+    file.version_minor = version[2] - '0';
+    file.meta.brick_set_version = set;
+    LxfmlBrick brick;
+    brick.design_id = design;
+    brick.parts.resize(1);
+    brick.parts[0].design_id = design;
+    brick.parts[0].bones.resize(1);
+    size_t at = 0;
+    for (float& v : brick.parts[0].bones[0].transform) {
+        v = std::stof(place.substr(at));
+        at = place.find(',', at) + 1;
+    }
+    return lxfml_client_brick(file, brick);
+}
+
+}  // namespace
+
+TEST(LxfmlCorrections, BrickSetVersion) {
+    LxfmlFile file;
+    EXPECT_EQ(lxfml_brick_set(file), (std::array<uint32_t, 4>{0, 0, 0, 0}));
+    file.meta.brick_set_version = "38.3";
+    EXPECT_EQ(lxfml_brick_set(file), (std::array<uint32_t, 4>{38, 3, 0, 0}));
+    file.meta.brick_set_version = "1.2.3.4.5";
+    EXPECT_EQ(lxfml_brick_set(file), (std::array<uint32_t, 4>{1, 2, 3, 4}));
+}
+
+TEST(LxfmlCorrections, NewNumbers) {
+    const auto b = client_brick("5.0", "", 60700);
+    EXPECT_EQ(b.design_id, 6015);
+    EXPECT_EQ(b.parts[0].design_id, 6015);
+    EXPECT_EQ(client_brick("5.4", "", 60700).design_id, 60700);  // the client does not read 5.4
+    EXPECT_EQ(client_brick("4.0", "", 46212).design_id, 46212);  // 4.0 only with a version
+    EXPECT_EQ(client_brick("4.0", "61", 46212).design_id, 2454);
+    EXPECT_EQ(client_brick("4.0", "61", 60700).design_id, 60700);
+}
+
+TEST(LxfmlCorrections, MovedShapes) {
+    expect_place(client_brick("5.0", "279", 30273), {1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20.96f, 30});
+    expect_place(client_brick("5.0", "279.1", 30273), {1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20, 30});
+    expect_place(client_brick("5.0", "", 30273), {1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20, 30});
+    expect_place(client_brick("5.0", "68", 32059), {1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20, 29.6f});
+    expect_place(client_brick("5.0", "68.1", 32059), {1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20, 30});
+    // In the part's own space: after a quarter turn about Y its Z is the model's X.
+    expect_place(client_brick("5.0", "68", 32059, "0,0,-1,0,1,0,1,0,0,10,20,30"), {0, 0, -1, 0, 1, 0, 1, 0, 0, 9.6f, 20, 30});
+    // The turn takes +Y towards +Z.
+    const float c = 0.9659258f, s = 0.2588190f;
+    expect_place(client_brick("5.0", "228", 6131), {1, 0, 0, 0, c, s, 0, -s, c, 10, 20.367f, 30.097f});
+    expect_place(client_brick("4.0", "38.2", 2460), {1, 0, 0, 0, 1, 0, 0, 0, 1, 9.2f, 20, 30});
+    expect_place(client_brick("4.0", "38.10", 2460), {1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20, 30});
 }

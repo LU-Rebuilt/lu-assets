@@ -1,5 +1,6 @@
 #include "lego/brick_assembly/brick_assembly.h"
 #include "lego/brick_assembly/brick_definition.h"
+#include "lego/lxfml/lxfml_corrections.h"
 
 #include <array>
 #include <cmath>
@@ -151,7 +152,7 @@ AssemblyResult assemble_lxfml(const LxfmlFile& lxfml, const BrickGeometryLoader&
         ab.color = primary_color;
 
         // Assemble all parts of this brick
-        for (const auto& part : brick.parts) {
+        for (const auto& part : lxfml_client_brick(lxfml, brick).parts) {
             assemble_part(part, loader, ab);
         }
 
