@@ -1,0 +1,458 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation><xs:documentation>LXFML 5.2: LEGO brick models as XML. Written from one file, not by LEGO. Each text ends with where its meaning comes from: LEGO's guide to version 5, the files, the names and values, or the game's reader. Lists of allowed values hold what the files have; there may be more.</xs:documentation></xs:annotation>
+
+  <xs:element name="LXFML" type="LXFML"/>
+
+  <xs:simpleType name="Number">
+    <xs:annotation><xs:documentation>A decimal number, with a point; may have an exponent.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Vector3">
+    <xs:annotation><xs:documentation>x, y, z.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\s*-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?(,\s*-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?){2}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Vector4">
+    <xs:annotation><xs:documentation>Four numbers, comma-separated.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\s*-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?(,\s*-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?){3}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Matrix">
+    <xs:annotation><xs:documentation>Rotation and place as 12 numbers: three rows of the rotation, then the translation.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\s*-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?(,\s*-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?){11}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="NumberList">
+    <xs:annotation><xs:documentation>Whole numbers, comma-separated; may be empty.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="(\d+(,\d+)*)?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Materials">
+    <xs:annotation><xs:documentation>Material numbers, comma-separated, each with or without a colon and a second number; may be empty.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="(\d+(:\d+)?(,\d+(:\d+)?)*)?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="ProgramVersion">
+    <xs:annotation><xs:documentation>Whole numbers separated by points; usually one.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9]+(\.[0-9]+)*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Color">
+    <xs:annotation><xs:documentation>Color number, or red green blue alpha as text.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\S.*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="LXFML">
+    <xs:annotation><xs:documentation>The root. Its version numbers choose the schema. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Meta" type="Meta"/>
+      <xs:element name="Cameras" type="Cameras"/>
+      <xs:element name="Bricks" type="Bricks"/>
+      <xs:element name="BuildingInstruction" type="BuildingInstruction"/>
+    </xs:sequence>
+    <xs:attribute name="versionMajor" use="required">
+      <xs:annotation><xs:documentation>Major version of the format. Source: LEGO's guide.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="5"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="versionMinor" use="required">
+      <xs:annotation><xs:documentation>Minor version of the format. Source: LEGO's guide.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="2"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="name" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name of the content. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Meta">
+    <xs:annotation><xs:documentation>Facts about the file, not the model: the writing program and identifiers. The order of the children is free. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="Application" type="Application"/>
+      <xs:element name="Brand" type="Brand"/>
+      <xs:element name="BrickSet" type="BrickSet"/>
+    </xs:choice>
+  </xs:complexType>
+
+  <xs:complexType name="Application">
+    <xs:annotation><xs:documentation>The program that wrote the file. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="name" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="versionMajor" type="ProgramVersion" use="required">
+      <xs:annotation><xs:documentation>Major version of the program; some programs write their whole version here. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="versionMinor" type="ProgramVersion" use="required">
+      <xs:annotation><xs:documentation>Minor version of the program. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Brand">
+    <xs:annotation><xs:documentation>The brand (edition) of the writing program. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="name" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="BrickSet">
+    <xs:annotation><xs:documentation>The set of bricks the writing program knew. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="BrickSet" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Version of the set, under another name. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Cameras">
+    <xs:annotation><xs:documentation>The cameras. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Camera" type="Camera" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Camera">
+    <xs:annotation><xs:documentation>A point of view for the model or for a step of the instruction. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="fieldOfView" type="Number">
+      <xs:annotation><xs:documentation>Field of view in degrees. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="distance" type="Number" use="required">
+      <xs:annotation><xs:documentation>Distance from the camera to the point it turns around. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="transformation" type="Matrix" use="required">
+      <xs:annotation><xs:documentation>Rotation and place as 12 numbers: three rows of the rotation, then the translation. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="orthographic">
+      <xs:annotation><xs:documentation>Whether the camera has no perspective. Source: observed in the files.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="True"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="orthographicSize" type="Number">
+      <xs:annotation><xs:documentation>Size of the picture of a camera without perspective. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Bricks">
+    <xs:annotation><xs:documentation>All bricks of the model. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Brick" type="Brick" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="cameraRef" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The camera to use. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Brick">
+    <xs:annotation><xs:documentation>One brick: a product of one or more parts. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Part" type="PartBrick"/>
+    </xs:sequence>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="designID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Design number. From 5.4 on usually followed by a semicolon and the revision letter. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="PartBrick">
+    <xs:annotation><xs:documentation>One solid piece of a brick. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Bone" type="BonePart"/>
+    </xs:sequence>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="designID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Design number. From 5.4 on usually followed by a semicolon and the revision letter. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="materials" type="Materials" use="required">
+      <xs:annotation><xs:documentation>Materials of the surfaces, comma-separated. The guide: 0 stands for a decoration. From 5.4 on each is followed by a colon and a second number (nearly always 0; also 2, 5, 6), whose meaning is not known. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="decoration" type="xs:string">
+      <xs:annotation><xs:documentation>Decorations of the surfaces, comma-separated; 0 for none. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="BonePart">
+    <xs:annotation><xs:documentation>Where the part stands. Stiff parts have one bone, bendable (flex) parts have one per segment. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="transformation" type="Matrix" use="required">
+      <xs:annotation><xs:documentation>Rotation and place as 12 numbers: three rows of the rotation, then the translation. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="BuildingInstruction">
+    <xs:annotation><xs:documentation>One building instruction. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Animations" type="Animations"/>
+      <xs:element name="Steps" type="Steps"/>
+    </xs:sequence>
+    <xs:attribute name="name" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name of the instruction. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="cameraRef" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The camera to use. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="explosionArrowColor" type="Color" use="required">
+      <xs:annotation><xs:documentation>Color of the arrows of moved parts: a number of the writing program's color list, in early files a color as four numbers. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="explosionArrowStyle" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Style of those arrows; always 1. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Animations">
+    <xs:annotation><xs:documentation>The movements the steps use. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Animation" type="Animation" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Animation">
+    <xs:annotation><xs:documentation>One movement, as keys on a time line. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="KeyFrame" type="KeyFrame" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="KeyFrame">
+    <xs:annotation><xs:documentation>One key: position, rotation or visual state at a time. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="VisualState" type="VisualState" minOccurs="0"/>
+      <xs:element name="Position" type="Position" minOccurs="0"/>
+      <xs:element name="Rotation" type="Rotation" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="time" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Time in milliseconds. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="VisualState">
+    <xs:annotation><xs:documentation>How the parts are drawn from this key on. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="state" use="required">
+      <xs:annotation><xs:documentation>The state. Source: observed in the files.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="highlight"/>
+          <xs:enumeration value="shown"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Position">
+    <xs:annotation><xs:documentation>A key of the position. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="position" type="Vector3" use="required">
+      <xs:annotation><xs:documentation>The place at this time. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="in" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Tangent of the curve into this key. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="out" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Tangent of the curve out of this key. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Rotation">
+    <xs:annotation><xs:documentation>A key of the rotation. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="rotation" type="Vector4" use="required">
+      <xs:annotation><xs:documentation>The rotation at this time, four numbers. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="in" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Tangent of the curve into this key. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="out" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Tangent of the curve out of this key. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Steps">
+    <xs:annotation><xs:documentation>The steps of the instruction, with the default view of them. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Step" type="Step" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Step">
+    <xs:annotation><xs:documentation>One step: the bricks that go in, the sub-builds made for it and how it is shown. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="In" type="In"/>
+      <xs:element name="RealSize" type="RealSize"/>
+      <xs:element name="Animate" type="Animate"/>
+      <xs:element name="SubBuild" type="SubBuild"/>
+      <xs:element name="NonBrick" type="NonBrick"/>
+    </xs:choice>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="name" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="cameraRef" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The camera to use. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="pageNumber" use="required">
+      <xs:annotation><xs:documentation>Always empty. Source: files only; meaning not known.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value=""/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="stepNumber" use="required">
+      <xs:annotation><xs:documentation>Always empty. Source: files only; meaning not known.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value=""/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="In">
+    <xs:annotation><xs:documentation>A brick that this step adds. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="brickRef" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The brick. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="RealSize">
+    <xs:annotation><xs:documentation>A brick that is shown in its real size with this step. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    <xs:attribute name="name" type="xs:string">
+      <xs:annotation><xs:documentation>Name. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="brickRefs" type="NumberList" use="required">
+      <xs:annotation><xs:documentation>The bricks, as a list of their numbers. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="cameraRef" type="xs:integer">
+      <xs:annotation><xs:documentation>The camera to use. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Animate">
+    <xs:annotation><xs:documentation>The movements played in this step. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Parts" type="Parts" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="TraceLine" type="TraceLine" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="name" type="xs:string">
+      <xs:annotation><xs:documentation>Name. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Parts">
+    <xs:annotation><xs:documentation>The parts that are moved. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="partRefs" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The parts, as a list of their numbers. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="animationRefs" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The movements, as a list of their numbers. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="TraceLine">
+    <xs:annotation><xs:documentation>A line drawn along the path of a moved bone. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    <xs:attribute name="boneRef" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The bone. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="mode">
+      <xs:annotation><xs:documentation>Direction; only backward is written. Source: read from the name and the values.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="backward"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="begin" type="xs:integer">
+      <xs:annotation><xs:documentation>Start time in milliseconds. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="end" type="xs:integer">
+      <xs:annotation><xs:documentation>End time in milliseconds. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="position" type="Vector3">
+      <xs:annotation><xs:documentation>Place. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="curve">
+      <xs:annotation><xs:documentation>Whether the line is curved; only no is written. Source: read from the name and the values.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="no"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="SubBuild">
+    <xs:annotation><xs:documentation>A piece that is built by itself and then added to the model. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Step" type="Step" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="refID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="name" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="explosionArrowColor" type="Color" use="required">
+      <xs:annotation><xs:documentation>Color of the arrows of moved parts: a number of the writing program's color list, in early files a color as four numbers. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="explosionArrowStyle" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Style of those arrows; always 1. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="NonBrick">
+    <xs:annotation><xs:documentation>An object that is not a brick, shown at a bone. Source: files only; meaning not known.</xs:documentation></xs:annotation>
+    <xs:attribute name="objectID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of the object. Source: files only; meaning not known.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="position" type="Vector3" use="required">
+      <xs:annotation><xs:documentation>Place. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotation" type="Vector4" use="required">
+      <xs:annotation><xs:documentation>Rotation as quaternion x, y, z, w. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="boneRef" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>The bone. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+</xs:schema>

@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation><xs:documentation>LXFML 2.1: LEGO brick models as XML. Written from 6 files, not by LEGO. Each text ends with where its meaning comes from: LEGO's guide to version 5, the files, the names and values, or the game's reader. Lists of allowed values hold what the files have; there may be more.</xs:documentation></xs:annotation>
+
+  <xs:element name="LXFML" type="LXFML"/>
+
+  <xs:simpleType name="Number">
+    <xs:annotation><xs:documentation>A decimal number, with a point; may have an exponent.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="-?(\d+(\.\d*)?|\.\d+)([eE][+\-]?\d+)?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="LXFML">
+    <xs:annotation><xs:documentation>The root. Its version numbers choose the schema. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Models" type="Models"/>
+      <xs:element name="BuildingInstructions" type="BuildingInstructions"/>
+      <xs:element name="Prepacks" type="Prepacks"/>
+    </xs:sequence>
+    <xs:attribute name="majorVersion" use="required">
+      <xs:annotation><xs:documentation>Major version of the format. Source: observed in the files.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="2"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="minorVersion" use="required">
+      <xs:annotation><xs:documentation>Minor version of the format. Source: observed in the files.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="1"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Models">
+    <xs:annotation><xs:documentation>The placed bricks, as models of groups of bricks. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Model" type="Model"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Model">
+    <xs:annotation><xs:documentation>One model: groups, with the joints between them. Source: LEGO's guide.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="Group" type="Group" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="Brick" type="Brick" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="angle" type="Number" use="required">
+      <xs:annotation><xs:documentation>Angle of the rotation in degrees, around the axis ax, ay, az. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="ax" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, x. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="ay" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, y. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="az" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, z. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="modelName" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name of the model. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivW" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, fourth coordinate; always 1. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivX" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, x. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivY" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, y. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivZ" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, z. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="x" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, x. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="y" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, y. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="z" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, z. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Group">
+    <xs:annotation><xs:documentation>Parts that are placed as one rigid group. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="Brick" type="Brick"/>
+      <xs:element name="Group" type="Group"/>
+    </xs:choice>
+    <xs:attribute name="angle" type="Number" use="required">
+      <xs:annotation><xs:documentation>Angle of the rotation in degrees, around the axis ax, ay, az. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="ax" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, x. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="ay" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, y. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="az" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, z. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="groupID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of the group's kind; mostly 0. Source: files only; meaning not known. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="groupName" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name of the group. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="groupRefID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of the group in the file. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="objectUniqueID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of the object in the writing program. Source: read from the name and the values. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivW" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, fourth coordinate; always 1. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivX" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, x. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivY" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, y. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivZ" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, z. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="x" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, x. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="y" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, y. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="z" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, z. Source: observed in the files. In 5 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="assemblyID" type="xs:integer">
+      <xs:annotation><xs:documentation>Design number of the assembly the piece belongs to. Source: observed in the files. In 2 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Brick">
+    <xs:annotation><xs:documentation>A placed brick. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="SubBrick" type="SubBrick" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="angle" type="Number" use="required">
+      <xs:annotation><xs:documentation>Angle of the rotation in degrees, around the axis ax, ay, az. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="ax" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, x. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="ay" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, y. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="az" type="Number" use="required">
+      <xs:annotation><xs:documentation>Rotation axis, z. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="brickID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Design number of the brick. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="brickName" type="xs:string" use="required">
+      <xs:annotation><xs:documentation>Name of the brick. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="brickRefID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of the brick in the file. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="materialID" type="xs:integer">
+      <xs:annotation><xs:documentation>Material number. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="objectUniqueID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of the object in the writing program. Source: read from the name and the values.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivW" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, fourth coordinate; always 1. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivX" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, x. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivY" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, y. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="rotPivZ" type="Number" use="required">
+      <xs:annotation><xs:documentation>Point the rotation turns around, z. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="x" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, x. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="y" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, y. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="z" type="Number" use="required">
+      <xs:annotation><xs:documentation>Place, z. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="assemblyID" type="xs:integer">
+      <xs:annotation><xs:documentation>Design number of the assembly the piece belongs to. Source: observed in the files. In 4 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="assemblyRefID" type="xs:integer">
+      <xs:annotation><xs:documentation>Tells several assemblies of the same design apart; equal for the pieces of one assembly. Source: read from the name and the values. In 4 files only.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="SubBrick">
+    <xs:annotation><xs:documentation>The material of one surface of the brick. Source: observed in the files.</xs:documentation></xs:annotation>
+    <xs:attribute name="materialID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Material number. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="surfaceID" type="xs:integer" use="required">
+      <xs:annotation><xs:documentation>Number of the surface. Source: observed in the files.</xs:documentation></xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="BuildingInstructions">
+    <xs:annotation><xs:documentation>The building instructions. Source: LEGO's guide.</xs:documentation></xs:annotation>
+  </xs:complexType>
+
+  <xs:complexType name="Prepacks">
+    <xs:annotation><xs:documentation>Always empty. Source: files only; meaning not known.</xs:documentation></xs:annotation>
+  </xs:complexType>
+</xs:schema>
