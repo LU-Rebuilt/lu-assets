@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<LXFML versionMajor="9" versionMinor="0" versionPatch="0">
+  <Meta>
+    <DWFBI identifier="BI;VX0;A;"/>
+  </Meta>
+  <Bricks>
+    <Brick designID="3005;B" itemNos="300521" uuid="00000000-0000-0000-0000-000000000001">
+      <Part uuid="00000000-0000-0000-0000-000000000002" designID="3005;B" partType="rigid" materials="21:0">
+        <Bone uuid="00000000-0000-0000-0000-000000000003" transformation="1,0,0,0,1,0,0,0,1,0,0,0"/>
+      </Part>
+    </Brick>
+    <Brick designID="3024;C" itemNos="302426" uuid="00000000-0000-0000-0000-000000000004">
+      <Part uuid="00000000-0000-0000-0000-000000000005" designID="3024;C" partType="rigid" materials="26:0">
+        <Bone uuid="00000000-0000-0000-0000-000000000006" transformation="1,0,0,0,1,0,0,0,1,0,0.96,0"/>
+      </Part>
+    </Brick>
+  </Bricks>
+  <Configurations/>
+  <RigidSystems>
+    <RigidSystem>
+      <Rigid uuid="00000000-0000-0000-0000-000000000007" transformation="1,0,0,0,1,0,0,0,1,0,0,0">
+        <Bone boneRef="00000000-0000-0000-0000-000000000003"/>
+        <Bone boneRef="00000000-0000-0000-0000-000000000006"/>
+      </Rigid>
+    </RigidSystem>
+  </RigidSystems>
+  <GroupSystems>
+    <BrickGroupSystem name="UserSelectionSets" isHierarchical="1" isUnique="0"/>
+  </GroupSystems>
+  <Bags>
+    <NumberedBag uuid="00000000-0000-0000-0000-000000000009" name="">
+      <Brick brickRef="00000000-0000-0000-0000-000000000001"/>
+      <Brick brickRef="00000000-0000-0000-0000-000000000004"/>
+    </NumberedBag>
+    <LooseBag uuid="00000000-0000-0000-0000-000000000008" name="Loose bricks"/>
+  </Bags>
+  <BuildingInstructions>
+    <BuildingInstruction uuid="00000000-0000-0000-0000-00000000000a" name="Guide">
+      <Steps name="Guide" explosionArrowColor="1" explosionArrowStyle="1" functionArrowColor="1" preferredFitting="visible">
+        <Step uuid="00000000-0000-0000-0000-00000000000b" name="1" cameraFocusPoint="0,0,0" cameraDistance="26.667500118174" visibleFitting="-1,0,1,1,1,-1">
+          <In name="3005 - BRICK 1X1" brickRef="00000000-0000-0000-0000-000000000001"/>
+        </Step>
+        <Step uuid="00000000-0000-0000-0000-00000000000c" name="2" cameraFocusPoint="0,0,0" cameraDistance="26.667500118174" visibleFitting="-1,0,1,1,1,-1" originRef="none">
+          <ExtraView uuid="00000000-0000-0000-0000-00000000000d" name="Extra" cameraFocusPoint="0,0,0" cameraDistance="10" visibleFitting="-1,0,1,1,1,-1">
+            <Added/>
+            <Removed>
+              <Brick brickRef="00000000-0000-0000-0000-000000000001"/>
+            </Removed>
+          </ExtraView>
+          <In name="3024 - PLATE 1X1" brickRef="00000000-0000-0000-0000-000000000004"/>
+          <Explode uuid="00000000-0000-0000-0000-00000000000e" name="Move" explosionPosition="0,2,0" explosionRotation="0,0,0,1">
+            <Part partRef="00000000-0000-0000-0000-000000000005"/>
+          </Explode>
+        </Step>
+      </Steps>
+      <VisibilityRanges/>
+      <ExplodeRanges/>
+    </BuildingInstruction>
+  </BuildingInstructions>
+  <BIGraph>
+    <GraphNode uuid="00000000-0000-0000-0000-00000000000f" name="rootNode">
+      <BINode uuid="00000000-0000-0000-0000-000000000010" name="" buildingInstructionRef="00000000-0000-0000-0000-00000000000a"/>
+    </GraphNode>
+  </BIGraph>
+</LXFML>

@@ -679,7 +679,7 @@
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
-    <xs:attribute name="length" type="xs:integer">
+    <xs:attribute name="length" type="Number">
       <xs:annotation><xs:documentation>Length; always 0. Source: files only; meaning not known. In 5 files only.</xs:documentation></xs:annotation>
     </xs:attribute>
   </xs:complexType>
@@ -818,17 +818,18 @@
       <xs:annotation><xs:documentation>How the two gears meet. Source: observed in the files.</xs:documentation></xs:annotation>
       <xs:simpleType>
         <xs:restriction base="xs:string">
+          <xs:enumeration value="roundRound"/>
           <xs:enumeration value="undefined"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
-    <xs:attribute name="GearRatio" type="xs:integer" use="required">
+    <xs:attribute name="GearRatio" type="Number" use="required">
       <xs:annotation><xs:documentation>How far the second gear turns for one turn of the first. Source: read from the name and the values.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="GearRadius1" type="xs:integer" use="required">
+    <xs:attribute name="GearRadius1" type="Number" use="required">
       <xs:annotation><xs:documentation>Radius of the first gear. Source: read from the name and the values.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="GearRadius2" type="xs:integer" use="required">
+    <xs:attribute name="GearRadius2" type="Number" use="required">
       <xs:annotation><xs:documentation>Radius of the second gear. Source: read from the name and the values.</xs:documentation></xs:annotation>
     </xs:attribute>
   </xs:complexType>
@@ -880,7 +881,7 @@
     <xs:attribute name="originRef" type="xs:string">
       <xs:annotation><xs:documentation>The bone the view goes by, or none. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="cameraScaleFactor" type="xs:integer">
+    <xs:attribute name="cameraScaleFactor" type="Number">
       <xs:annotation><xs:documentation>Factor for the size of the picture. Last seen in 5.13. Source: read from the name and the values.</xs:documentation></xs:annotation>
     </xs:attribute>
   </xs:complexType>
@@ -929,13 +930,8 @@
     <xs:attribute name="rotation" type="Vector3">
       <xs:annotation><xs:documentation>Rotation as quaternion x, y, z, w. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="originRef">
+    <xs:attribute name="originRef" type="xs:string">
       <xs:annotation><xs:documentation>The bone the view goes by, or none. Source: observed in the files. In one file only.</xs:documentation></xs:annotation>
-      <xs:simpleType>
-        <xs:restriction base="xs:string">
-          <xs:enumeration value="none"/>
-        </xs:restriction>
-      </xs:simpleType>
     </xs:attribute>
   </xs:complexType>
 
@@ -1074,13 +1070,8 @@
     <xs:attribute name="rotation" type="Vector3">
       <xs:annotation><xs:documentation>Rotation as quaternion x, y, z, w. Source: observed in the files. In 4 files only.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="originRef">
+    <xs:attribute name="originRef" type="xs:string">
       <xs:annotation><xs:documentation>The bone the view goes by, or none. Source: observed in the files. In 2 files only.</xs:documentation></xs:annotation>
-      <xs:simpleType>
-        <xs:restriction base="xs:string">
-          <xs:enumeration value="none"/>
-        </xs:restriction>
-      </xs:simpleType>
     </xs:attribute>
   </xs:complexType>
 
@@ -1136,8 +1127,14 @@
     <xs:attribute name="fieldOfView" type="Number" use="required">
       <xs:annotation><xs:documentation>Field of view in degrees. Source: LEGO's guide.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="orthographic" type="xs:boolean" use="required">
+    <xs:attribute name="orthographic" use="required">
       <xs:annotation><xs:documentation>Whether the camera has no perspective. Source: observed in the files. In 4 files only.</xs:documentation></xs:annotation>
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="True"/>
+          <xs:enumeration value="false"/>
+        </xs:restriction>
+      </xs:simpleType>
     </xs:attribute>
     <xs:attribute name="distance" type="Number" use="required">
       <xs:annotation><xs:documentation>Distance from the camera to the point it turns around. Source: LEGO's guide.</xs:documentation></xs:annotation>

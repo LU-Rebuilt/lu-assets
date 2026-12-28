@@ -122,7 +122,7 @@
     <xs:attribute name="refID" type="xs:integer" use="required">
       <xs:annotation><xs:documentation>Number of this element. Others refer to it by this number; it is unique among elements of its kind in the file. Source: LEGO's guide.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="fieldOfView" type="xs:integer" use="required">
+    <xs:attribute name="fieldOfView" type="Number" use="required">
       <xs:annotation><xs:documentation>Field of view in degrees. Source: LEGO's guide.</xs:documentation></xs:annotation>
     </xs:attribute>
     <xs:attribute name="transformation" type="Matrix" use="required">

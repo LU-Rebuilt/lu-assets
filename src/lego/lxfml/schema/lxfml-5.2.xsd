@@ -151,6 +151,7 @@
       <xs:simpleType>
         <xs:restriction base="xs:string">
           <xs:enumeration value="True"/>
+          <xs:enumeration value="false"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>

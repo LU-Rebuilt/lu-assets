@@ -315,6 +315,7 @@
           <xs:enumeration value="free"/>
           <xs:enumeration value="hinge"/>
           <xs:enumeration value="prismatic"/>
+          <xs:enumeration value="prismaticAPerpendicularHinge"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
@@ -788,7 +789,7 @@
     <xs:attribute name="radius" type="Number" use="required">
       <xs:annotation><xs:documentation>Radius. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="sweepAngle" type="xs:integer" use="required">
+    <xs:attribute name="sweepAngle" type="Number" use="required">
       <xs:annotation><xs:documentation>Angle the arrow covers, in degrees. Source: read from the name and the values.</xs:documentation></xs:annotation>
     </xs:attribute>
     <xs:attribute name="tailTip" type="xs:integer">
@@ -952,6 +953,7 @@
       <xs:simpleType>
         <xs:restriction base="xs:string">
           <xs:enumeration value="hidden"/>
+          <xs:enumeration value="out"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
@@ -1048,6 +1050,7 @@
       <xs:simpleType>
         <xs:restriction base="xs:string">
           <xs:enumeration value="roundRound"/>
+          <xs:enumeration value="undefined"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
@@ -1084,7 +1087,7 @@
     <xs:attribute name="radius" type="Number" use="required">
       <xs:annotation><xs:documentation>Radius. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="sweepAngle" type="xs:integer" use="required">
+    <xs:attribute name="sweepAngle" type="Number" use="required">
       <xs:annotation><xs:documentation>Angle the arrow covers, in degrees. Source: read from the name and the values.</xs:documentation></xs:annotation>
     </xs:attribute>
     <xs:attribute name="widthScale" type="Number">

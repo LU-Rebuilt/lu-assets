@@ -103,7 +103,7 @@
     <xs:attribute name="orthographic" type="xs:boolean">
       <xs:annotation><xs:documentation>Whether the camera has no perspective. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="fieldOfView" type="xs:integer" use="required">
+    <xs:attribute name="fieldOfView" type="Number" use="required">
       <xs:annotation><xs:documentation>Field of view in degrees. Source: LEGO's guide.</xs:documentation></xs:annotation>
     </xs:attribute>
     <xs:attribute name="refID" type="xs:integer" use="required">
@@ -161,25 +161,25 @@
     <xs:attribute name="name" type="xs:string" use="required">
       <xs:annotation><xs:documentation>Name. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="angle" type="xs:integer">
+    <xs:attribute name="angle" type="Number">
       <xs:annotation><xs:documentation>Angle of the rotation in degrees, around the axis ax, ay, az. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="ax" type="xs:integer">
+    <xs:attribute name="ax" type="Number">
       <xs:annotation><xs:documentation>Rotation axis, x. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="ay" type="xs:integer">
+    <xs:attribute name="ay" type="Number">
       <xs:annotation><xs:documentation>Rotation axis, y. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="az" type="xs:integer">
+    <xs:attribute name="az" type="Number">
       <xs:annotation><xs:documentation>Rotation axis, z. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="tx" type="xs:integer">
+    <xs:attribute name="tx" type="Number">
       <xs:annotation><xs:documentation>Place, x. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
     <xs:attribute name="ty" type="Number">
       <xs:annotation><xs:documentation>Place, y. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="tz" type="xs:integer">
+    <xs:attribute name="tz" type="Number">
       <xs:annotation><xs:documentation>Place, z. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
   </xs:complexType>
@@ -198,31 +198,31 @@
     <xs:attribute name="materialID" type="xs:integer" use="required">
       <xs:annotation><xs:documentation>Material number. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="assemblyID" type="xs:integer" use="required">
+    <xs:attribute name="assemblyID" type="xs:integer">
       <xs:annotation><xs:documentation>Design number of the assembly the piece belongs to. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="assemblyRefID" type="xs:integer" use="required">
+    <xs:attribute name="assemblyRefID" type="xs:integer">
       <xs:annotation><xs:documentation>Tells several assemblies of the same design apart; equal for the pieces of one assembly. Source: read from the name and the values.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="angle" type="xs:integer" use="required">
+    <xs:attribute name="angle" type="Number" use="required">
       <xs:annotation><xs:documentation>Angle of the rotation in degrees, around the axis ax, ay, az. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="ax" type="xs:integer" use="required">
+    <xs:attribute name="ax" type="Number" use="required">
       <xs:annotation><xs:documentation>Rotation axis, x. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="ay" type="xs:integer" use="required">
+    <xs:attribute name="ay" type="Number" use="required">
       <xs:annotation><xs:documentation>Rotation axis, y. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="az" type="xs:integer" use="required">
+    <xs:attribute name="az" type="Number" use="required">
       <xs:annotation><xs:documentation>Rotation axis, z. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="tx" type="xs:integer" use="required">
+    <xs:attribute name="tx" type="Number" use="required">
       <xs:annotation><xs:documentation>Place, x. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="ty" type="xs:integer" use="required">
+    <xs:attribute name="ty" type="Number" use="required">
       <xs:annotation><xs:documentation>Place, y. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="tz" type="xs:integer" use="required">
+    <xs:attribute name="tz" type="Number" use="required">
       <xs:annotation><xs:documentation>Place, z. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
   </xs:complexType>
@@ -237,6 +237,7 @@
       <xs:simpleType>
         <xs:restriction base="xs:string">
           <xs:enumeration value="ball"/>
+          <xs:enumeration value="hinge"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
@@ -247,22 +248,22 @@
     <xs:attribute name="groupRef" type="xs:integer" use="required">
       <xs:annotation><xs:documentation>The group. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="ax" type="xs:integer" use="required">
+    <xs:attribute name="ax" type="Number" use="required">
       <xs:annotation><xs:documentation>Rotation axis, x. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="ay" type="xs:integer" use="required">
+    <xs:attribute name="ay" type="Number" use="required">
       <xs:annotation><xs:documentation>Rotation axis, y. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="az" type="xs:integer" use="required">
+    <xs:attribute name="az" type="Number" use="required">
       <xs:annotation><xs:documentation>Rotation axis, z. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="zx" type="xs:integer" use="required">
+    <xs:attribute name="zx" type="Number" use="required">
       <xs:annotation><xs:documentation>Zero axis of the joint, x. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="zy" type="xs:integer" use="required">
+    <xs:attribute name="zy" type="Number" use="required">
       <xs:annotation><xs:documentation>Zero axis of the joint, y. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
-    <xs:attribute name="zz" type="xs:integer" use="required">
+    <xs:attribute name="zz" type="Number" use="required">
       <xs:annotation><xs:documentation>Zero axis of the joint, z. Source: observed in the files.</xs:documentation></xs:annotation>
     </xs:attribute>
     <xs:attribute name="tx" type="Number" use="required">

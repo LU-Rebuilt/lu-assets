@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<LXFML versionMajor="5" versionMinor="0" name="behaviors">
+  <Meta>
+    <Application name="Hand" versionMajor="0" versionMinor="0"/>
+    <Brand name="LEGOUniverse"/>
+    <BrickSet version="457"/>
+  </Meta>
+  <Behaviors>
+    <Behavior BehaviorName="whole">
+      <Attribute Key="speed" Value="3"/>
+      <Attribute Key="color" Value="red"/>
+    </Behavior>
+  </Behaviors>
+  <Bricks>
+    <Brick refID="0" designID="3005">
+      <Part refID="0" designID="3005" materials="21">
+        <Bone refID="0" transformation="1,0,0,0,1,0,0,0,1,0,0,0">
+          <Behavior BehaviorName="bone"/>
+        </Bone>
+        <Behavior BehaviorName="part">
+          <Attribute Key="a" Value="b"/>
+        </Behavior>
+      </Part>
+      <Behavior BehaviorName="brick"/>
+    </Brick>
+  </Bricks>
+  <RigidSystems>
+    <RigidSystem>
+      <Rigid refID="0" transformation="1,0,0,0,1,0,0,0,1,0,0,0" boneRefs="0"/>
+    </RigidSystem>
+  </RigidSystems>
+  <GroupSystems>
+    <GroupSystem>
+      <Group transformation="1,0,0,0,1,0,0,0,1,0,0,0" pivot="0,0,0" partRefs="0">
+        <Behavior BehaviorName="group"/>
+      </Group>
+    </GroupSystem>
+  </GroupSystems>
+  <BuildingInstructions>
+  </BuildingInstructions>
+</LXFML>

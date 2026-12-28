@@ -2,9 +2,12 @@
 
 #include "netdevil/zone/luz/luz_types.h"
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <stdexcept>
@@ -72,12 +75,77 @@ struct LxfmlError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// ── What has no field ─────────────────────────────────────────────────────────
+//
+// Versions 5.2 to 9.1 have about a hundred kinds of elements. The model has fields for what a
+// brick model and its building instruction consist of; the rest is kept as it stands, so that
+// nothing gets lost:
+//   - LxfmlNode holds a whole element without interpreting it.
+//   - LxfmlSource, in most structs below, holds how an element was written: every attribute with
+//     its original spelling, the order of the children, and the children without a field.
+// lxfml_write uses the original spelling of an attribute as long as the field still has that
+// value, and the field's value once it was changed. A struct made by hand leaves `source` empty.
+// Up to version 5.0 `source` is filled for one thing only: the color some programs write to a Part.
+
+struct LxfmlNode {
+    // The element name, or "#comment" / "#text" for a comment or stray text, which is in `text`.
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> attrs;  // in file order
+    std::string text;           // text of an element without child elements
+    bool self_closed = true;    // "<A/>" rather than "<A></A>", when there is nothing inside
+    std::vector<LxfmlNode> children;
+
+    const std::string* attr(std::string_view attr_name) const {
+        for (const auto& [k, v] : attrs)
+            if (k == attr_name) return &v;
+        return nullptr;
+    }
+
+    bool operator==(const LxfmlNode&) const = default;
+};
+
+struct LxfmlSource {
+    struct Attr {
+        std::string name;
+        std::string value;
+        bool has_field = false;  // a field of the struct holds it as well
+
+        bool operator==(const Attr&) const = default;
+    };
+    std::vector<Attr> attrs;
+    // The children as runs of equal names; "*" stands for the next of `other`.
+    std::vector<std::pair<std::string, uint32_t>> order;
+    std::vector<LxfmlNode> other;
+    bool self_closed = true;
+
+    // An attribute that has no field.
+    const std::string* attr(std::string_view attr_name) const {
+        for (const auto& a : attrs)
+            if (a.name == attr_name) return &a.value;
+        return nullptr;
+    }
+
+    bool operator==(const LxfmlSource&) const = default;
+};
+
+// A behavior of version 5.0: a name with keys and values. The game reads them below <LXFML> in a
+// <Behaviors> element, and in Brick, Part, Bone and Group as direct children. It keeps and saves
+// them; nothing acts on them.
+struct LxfmlBehavior {
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> attributes;  // Key, Value
+
+    bool operator==(const LxfmlBehavior&) const = default;
+};
+
 // ── Meta ──────────────────────────────────────────────────────────────────────
 
 struct LxfmlApplication {
     std::string name;
     int32_t version_major = 0;
     int32_t version_minor = 0;
+    // Some 6.x to 9.x files have "2.2.3" as version_major: 0 here, the text in `source`.
+    LxfmlSource source;
 
     bool operator==(const LxfmlApplication&) const = default;
 };
@@ -89,6 +157,7 @@ struct LxfmlMetaItem {
     size_t position = 0;  // index among the <Meta> children
     std::string element;
     std::vector<std::pair<std::string, std::string>> attrs;  // in file order
+    std::string text;     // 2.0: <Description lang="en">text</Description>
 
     bool operator==(const LxfmlMetaItem&) const = default;
 };
@@ -98,6 +167,8 @@ struct LxfmlMeta {
     std::string brand;              // <Brand name="..."/>
     std::string brick_set_version;  // <BrickSet version="..."/>
     std::vector<LxfmlMetaItem> other;
+    LxfmlSource source;  // after 5.0: the order
+    LxfmlSource brand_source, brick_set_source;
 
     bool operator==(const LxfmlMeta&) const = default;
 };
@@ -111,6 +182,7 @@ struct LxfmlCamera {
     // orthographic="true|false", after fieldOfView (seen in LDD 3.1 files).
     bool has_orthographic = false;
     bool orthographic = false;
+    bool has_distance = true;  // early files and other programs leave it out
     float distance = 0.0f;
 
     // Format B (v5): 4x3 matrix [r00,r01,r02, r10,r11,r12, r20,r21,r22, tx,ty,tz]
@@ -124,6 +196,7 @@ struct LxfmlCamera {
     float angle = 0.0f;
     float ax = 0.0f, ay = 1.0f, az = 0.0f;
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+    LxfmlSource source;
 
     bool operator==(const LxfmlCamera&) const = default;
 };
@@ -142,7 +215,21 @@ struct LxfmlBone {
     float ax = 0.0f, ay = 1.0f, az = 0.0f;
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;
 
+    std::string uuid;                      // from 8.0 on, in place of ref_id
+    std::vector<LxfmlBehavior> behaviors;  // 5.0
+    std::vector<LxfmlNode> properties;     // 5.4 on: the children of <Behaviors>
+    LxfmlSource source;
+
     bool operator==(const LxfmlBone&) const = default;
+};
+
+// Where a sticker is stuck (5.10 on). The part it is on: a refID, from 8.0 on a uuid.
+struct LxfmlSticker {
+    std::string stuck_to_part;
+    std::optional<std::array<double, 2>> anchor;
+    LxfmlSource source;
+
+    bool operator==(const LxfmlSticker&) const = default;
 };
 
 struct LxfmlPart {
@@ -151,6 +238,17 @@ struct LxfmlPart {
     std::string materials;       // comma-separated material IDs, e.g. "21" or "26,1"
     std::string decoration;      // optional: comma-separated decoration IDs
     std::vector<LxfmlBone> bones;
+
+    // 5.4 on. materials has a second number per surface there: "26:0,1:0".
+    std::string design_revision;   // the B of designID="3024;B"
+    std::string uuid;              // from 8.0 on, in place of ref_id
+    std::string part_type;         // "rigid", "flex" or "sticker"
+    std::string sticker_sheet_id;  // number and revision: "1041211;E"
+    std::string variant_id;
+    std::vector<LxfmlSticker> stickers;
+    std::vector<LxfmlBehavior> behaviors;  // 5.0
+    std::vector<LxfmlNode> properties;     // 5.4 on: the children of <Behaviors>
+    LxfmlSource source;
 
     bool operator==(const LxfmlPart&) const = default;
 };
@@ -161,6 +259,13 @@ struct LxfmlBrick {
     bool has_item_nos = false;
     std::string item_nos;
     std::vector<LxfmlPart> parts;
+
+    std::string design_revision;      // 5.4 on, as in LxfmlPart
+    std::string uuid;                 // 5.4 on; from 8.0 on in place of ref_id
+    std::string decoration_brief_id;  // number and revision of the decoration
+    std::vector<LxfmlBehavior> behaviors;  // 5.0
+    std::vector<LxfmlNode> properties;     // 5.4 on: the children of <Behaviors>
+    LxfmlSource source;
 
     bool operator==(const LxfmlBrick&) const = default;
 };
@@ -179,6 +284,9 @@ struct LxfmlRigidRef {
     float ax = 0.0f, ay = 0.0f, az = 0.0f;  // constraint axis (scalar form)
     float zx = 0.0f, zy = 0.0f, zz = 1.0f;  // constraint z-axis (scalar form)
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;  // anchor position (scalar form)
+    std::string rigid_uuid;       // from 8.0 on, in place of rigid_ref
+    std::optional<int32_t> side;  // 5.4 on: 0 or 1
+    LxfmlSource source;
 
     bool operator==(const LxfmlRigidRef&) const = default;
 };
@@ -195,11 +303,13 @@ struct LxfmlGroupRef {
 
 // Physics joint between two rigid bodies or scene groups.
 // type is "hinge" or "ball", the two the client's ReadJoint (0x00966de0) accepts
-// (corpus: 30,686 hinge, 409 ball).
+// (corpus: 30,686 hinge, 409 ball). From 5.4 on there are also cylindrical, prismatic, free and
+// prismaticAPerpendicularHinge.
 struct LxfmlJoint {
     std::string type;
     std::vector<LxfmlRigidRef> rigid_refs;   // present in RigidSystem joints
     std::vector<LxfmlGroupRef> group_refs;   // present in Scene/GroupSystem joints
+    LxfmlSource source;                      // 5.4 on: <PhysicsAttribute>, the gears
 
     bool operator==(const LxfmlJoint&) const = default;
 };
@@ -216,6 +326,9 @@ struct LxfmlRigid {
     float ax = 0.0f, ay = 1.0f, az = 0.0f;
     float tx = 0.0f, ty = 0.0f, tz = 0.0f;
     std::vector<int32_t> bone_refs;  // parsed from "0,1,2" boneRefs attribute
+    std::string uuid;                     // from 8.0 on, in place of ref_id
+    std::vector<std::string> bone_uuids;  // from 8.0 on, in place of bone_refs
+    LxfmlSource source;
 
     bool operator==(const LxfmlRigid&) const = default;
 };
@@ -224,6 +337,7 @@ struct LxfmlRigid {
 struct LxfmlRigidSystem {
     std::vector<LxfmlRigid> rigids;
     std::vector<LxfmlJoint> joints;
+    LxfmlSource source;
 
     bool operator==(const LxfmlRigidSystem&) const = default;
 };
@@ -241,6 +355,7 @@ struct LxfmlGroupSystemGroup {
     float pivot[3] = {0,0,0};
     std::vector<int32_t> part_refs;   // parsed from "18,22,0,..." partRefs attribute
     std::vector<LxfmlGroupSystemGroup> children; // nested Group elements
+    std::vector<LxfmlBehavior> behaviors;
 
     bool operator==(const LxfmlGroupSystemGroup&) const = default;
 };
@@ -426,6 +541,7 @@ struct LxfmlScene {
 
 struct LxfmlPartRef {
     int32_t part_ref_id = 0;
+    std::string exploded;  // the game reads it in version 5; no known file has it
 
     bool operator==(const LxfmlPartRef&) const = default;
 };
@@ -445,6 +561,7 @@ struct LxfmlStep {
     std::vector<LxfmlStepCamera> cameras;  // v5
     std::vector<LxfmlPartRef> part_refs;
     std::vector<LxfmlStep> steps; // nested sub-steps
+    std::string exploded;  // as in LxfmlPartRef
 
     bool operator==(const LxfmlStep&) const = default;
 };
@@ -453,8 +570,146 @@ struct LxfmlBuildingInstruction {
     std::string name;                      // v5
     std::vector<LxfmlStepCamera> cameras;  // v5
     std::vector<LxfmlStep> steps;
+    bool has_camera_ref_id = false;        // 2.0
+    int32_t camera_ref_id = 0;
 
     bool operator==(const LxfmlBuildingInstruction&) const = default;
+};
+
+// ── Building instructions from 5.2 on ─────────────────────────────────────────
+//
+// <BuildingInstruction> / <Steps> / <Step>, with sub-builds that hold steps again. Up to 7.0 there
+// is one below the root, from 8.0 on they are in <BuildingInstructions>.
+//
+// References and ids are text here: a refID ("12") up to 7.0, a uuid from 8.0 on (stickers,
+// bricks and origins; steps have both from 5.9 to 7.0). Angles and boxes are as in the file;
+// the schemas describe them.
+
+// How a step, sub-build or picture is looked at. Every attribute can be missing.
+struct LxfmlView {
+    std::string camera_type;  // "standard", "standardReverse", "minifigureStandard", ...
+    std::optional<std::array<double, 3>> focus_point;
+    std::optional<double> distance;
+    std::optional<double> scale_factor;
+    // Boxes: two opposite corners.
+    std::optional<std::array<double, 6>> visible_fitting, sub_build_fitting, in_bricks_fitting, range_fitting;
+    std::string preferred_fitting;  // "visible", "subBuild" or "inBrick"
+    std::string origin;             // a bone, or "none"
+    std::optional<std::array<double, 3>> pivot, rotation, position;
+    std::string explosion_arrow_color, explosion_arrow_style, function_arrow_color;
+
+    bool operator==(const LxfmlView&) const = default;
+};
+
+// <In>: a brick that the step adds.
+struct LxfmlStepBrick {
+    std::string name;  // design number and catalog name
+    std::string brick;
+    LxfmlSource source;
+
+    bool operator==(const LxfmlStepBrick&) const = default;
+};
+
+struct LxfmlExplodeArrow {
+    std::string bone;
+    std::optional<std::array<double, 3>> position, head_tangent, tail_tangent;
+    std::optional<double> head_offset, tail_offset;
+    LxfmlSource source;
+
+    bool operator==(const LxfmlExplodeArrow&) const = default;
+};
+
+// <Explode>: parts that are drawn away from their place. From 8.0 on one inside another can be a
+// mere reference: `explode_ref`.
+struct LxfmlExplode {
+    std::string ref_id, uuid, name, explode_ref;
+    std::optional<std::array<double, 3>> position, explosion_position;
+    std::optional<std::array<double, 4>> rotation, explosion_rotation;  // x, y, z, w
+    std::vector<std::string> parts;  // one <Parts partRefs="1,2"/>, from 8.0 on <Part partRef/> each
+    std::vector<LxfmlExplodeArrow> arrows;
+    std::vector<LxfmlExplode> explodes;
+    LxfmlSource source;
+
+    bool operator==(const LxfmlExplode&) const = default;
+};
+
+// A picture besides that of the step. `kind` is the element: "ExtraView", "StartImageView",
+// "EndOnHighView" or "RealSizeView". Its <Added>, <Removed>, <Ghosted> and <FunctionArrows> are in
+// source.other.
+struct LxfmlExtraView {
+    std::string kind = "ExtraView";
+    std::string uuid, name;
+    LxfmlView view;
+    std::vector<LxfmlExplode> explodes;
+    LxfmlSource source;
+
+    bool operator==(const LxfmlExtraView&) const = default;
+};
+
+// <CameraFittingRange range="first,last">: steps that share one view, counted from 0.
+struct LxfmlFittingRange {
+    int32_t first = 0, last = 0;
+
+    bool operator==(const LxfmlFittingRange&) const = default;
+};
+
+struct LxfmlSubBuild;
+
+struct LxfmlBuildStep {
+    std::string ref_id, uuid, name;
+    LxfmlView view;
+    std::vector<LxfmlStepBrick> bricks;
+    std::vector<LxfmlSubBuild> sub_builds;
+    std::vector<LxfmlExplode> explodes;
+    std::vector<LxfmlExtraView> views;
+    std::vector<LxfmlNode> properties;  // the children of <Behaviors>
+    LxfmlSource source;                 // among others <MultiBuild>, <FunctionArrows>, 5.2: <Animate>
+
+    bool operator==(const LxfmlBuildStep&) const;
+};
+
+struct LxfmlSubBuild {
+    std::string ref_id, uuid, name;
+    LxfmlView view;
+    std::vector<LxfmlBuildStep> steps;
+    std::vector<LxfmlFittingRange> fitting_ranges;
+    std::vector<LxfmlExtraView> views;
+    std::vector<LxfmlNode> properties;
+    LxfmlSource source;
+
+    bool operator==(const LxfmlSubBuild&) const = default;
+};
+
+inline bool LxfmlBuildStep::operator==(const LxfmlBuildStep&) const = default;
+
+struct LxfmlInstruction {
+    std::string uuid, name;
+    LxfmlView view;  // 5.2 and some of 5.4; later on it is on <Steps>
+
+    // <Steps>
+    std::string steps_name;
+    LxfmlView steps_view;
+    std::vector<LxfmlBuildStep> steps;
+    std::vector<LxfmlFittingRange> fitting_ranges;
+    std::vector<LxfmlExtraView> views;
+    LxfmlSource steps_source;
+
+    LxfmlSource source;  // <VisibilityRanges>, <ExplodeRanges>, <Configuration>, 5.2: <Animations>
+
+    bool operator==(const LxfmlInstruction&) const = default;
+};
+
+// ── Bags (7.0 on) ─────────────────────────────────────────────────────────────
+//
+// Every brick of the model is in exactly one bag. `kind` is the element: "LooseBag" (one, always
+// there), "NumberedBag" (in the order of the numbers), "ExcludedBag" or "ColorSortedBag".
+struct LxfmlBag {
+    std::string kind = "NumberedBag";
+    std::string uuid, name;
+    std::vector<std::string> bricks;  // uuid of each brick
+    LxfmlSource source;
+
+    bool operator==(const LxfmlBag&) const = default;
 };
 
 // ── File root ─────────────────────────────────────────────────────────────────
@@ -530,6 +785,25 @@ struct LxfmlFile {
 
     // Prepacks: v2-format files only, always self-closed and empty in real samples.
     bool has_prepacks = false;
+
+    // From here on: what 5.2 and later have, and behaviors of 5.0.
+
+    std::vector<LxfmlBehavior> behaviors;        // 5.0: <Behaviors> below the root
+    std::vector<LxfmlInstruction> instructions;  // 5.2 on
+    std::vector<LxfmlBag> bags;                  // 7.0 on
+
+    // Style of the file. An empty declaration stands for the usual one.
+    std::string declaration;          // with a byte-order mark, if there is one
+    bool uses_lf_line_endings = false;
+    bool space_before_slash = false;  // " />"
+    bool final_line_ending = true;
+
+    // The root element. source.other has the elements below it that have no field: <BIGraph>,
+    // <Configurations>, <ExternalReferences>, and the <GroupSystems> of 5.4 on (selection sets as
+    // <BrickGroupSystem>; up to 6.x also the bags).
+    LxfmlSource source;
+    LxfmlSource cameras_source, bricks_source, rigid_systems_source, bags_source;
+    LxfmlSource building_instructions_source;
 
     // What the source held that this model does not: element paths ("LXFML/Meta/
     // Annotation"), attributes ("LXFML/Bricks/Brick@foo"), text, comments, and numbers
