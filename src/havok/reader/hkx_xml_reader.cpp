@@ -153,6 +153,7 @@ static ShapeInfo convertShape(XmlParseCtx& ctx, const pugi::xml_node& obj) {
     } else if (cls.find("BoxShape") != std::string::npos) {
         shape.type = ShapeType::Box;
         shape.halfExtents = parseVec4(getParam(obj, "halfExtents"));
+        shape.radius = std::atof(getParam(obj, "radius").c_str());
     } else if (cls.find("SphereShape") != std::string::npos) {
         shape.type = ShapeType::Sphere;
         shape.radius = std::atof(getParam(obj, "radius").c_str());
@@ -169,6 +170,7 @@ static ShapeInfo convertShape(XmlParseCtx& ctx, const pugi::xml_node& obj) {
         shape.cylRadius = std::atof(getParam(obj, "cylRadius").c_str());
     } else if (cls.find("StorageExtendedMesh") != std::string::npos && cls.find("Subpart") == std::string::npos) {
         shape.type = ShapeType::ExtendedMesh;
+        shape.meshRadius = std::atof(getParam(obj, "triangleRadius").c_str());
         auto param = findParam(obj, "meshstorage");
         if (param) {
             for (auto& ref : parseRefs(param)) {

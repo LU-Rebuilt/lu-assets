@@ -79,41 +79,31 @@ static void tessellateBox(ExtractedMesh& m, const Transform& xform, const Vector
     }
 }
 
-// Build a convex-hull triangle mesh from a set of points. hkpConvexVerticesShape
-// stores its vertices SIMD-transposed (FourTransposedPoints: xs/ys/zs each hold
-// four vertices' components) and does not store faces, so we compute the hull:
+struct P { double x, y, z; };
+
+static double dot(const P& a, const P& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static double length(const P& a) { return std::sqrt(dot(a, a)); }
+static P sub(const P& a, const P& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+static P cross(const P& a, const P& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+static P times(const P& a, double by) { return {a.x * by, a.y * by, a.z * by}; }
+
+// The convex hull of a set of points, as triangles of their numbers facing outward:
 // a tetrahedron of points far apart, then again and again the point farthest
 // outside, whose visible faces are replaced by faces from their rim to the point.
-// Points in one plane give that polygon, facing both ways.
-static void tessellateConvexHull(ExtractedMesh& m, const Transform& xform,
-                                 const std::vector<FourTransposedPoints>& transposed,
-                                 int numVertices) {
-    struct P { double x, y, z; };
-    std::vector<P> pts;
-    pts.reserve(static_cast<size_t>(std::max(numVertices, 0)));
-    for (const auto& ftp : transposed) {
-        const float xs[4] = {ftp.xs.x, ftp.xs.y, ftp.xs.z, ftp.xs.w};
-        const float ys[4] = {ftp.ys.x, ftp.ys.y, ftp.ys.z, ftp.ys.w};
-        const float zs[4] = {ftp.zs.x, ftp.zs.y, ftp.zs.z, ftp.zs.w};
-        for (int i = 0; i < 4 && static_cast<int>(pts.size()) < numVertices; ++i) {
-            pts.push_back({xs[i], ys[i], zs[i]});
-        }
-    }
-    const int count = static_cast<int>(pts.size());
-    if (count < 3) return;
+// Points in one plane give that polygon, facing both ways, and its rim in order;
+// points in one line or place give nothing.
+struct HullFaces {
+    std::vector<std::array<int, 3>> triangles;
+    std::vector<int> flatRim;
+};
 
-    auto sub = [](const P& a, const P& b) { return P{a.x - b.x, a.y - b.y, a.z - b.z}; };
-    auto cross = [](const P& a, const P& b) {
-        return P{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-    };
-    auto dot = [](const P& a, const P& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
-    auto length = [&](const P& a) { return std::sqrt(dot(a, a)); };
-    auto emit = [&](int a, int b, int c) {
-        const uint32_t base = static_cast<uint32_t>(m.vertices.size() / 3);
-        for (int i : {a, b, c})
-            addVertex(m, xform, static_cast<float>(pts[i].x), static_cast<float>(pts[i].y), static_cast<float>(pts[i].z));
-        for (uint32_t k = 0; k < 3; ++k) m.indices.push_back(base + k);
-    };
+static HullFaces convexHull(const std::vector<P>& pts) {
+    HullFaces out;
+    const int count = static_cast<int>(pts.size());
+    if (count < 3) return out;
+    auto emit = [&](int a, int b, int c) { out.triangles.push_back({a, b, c}); };
 
     // What counts as "on the plane": a little more than the rounding of the stored floats
     double size = 0;
@@ -128,12 +118,12 @@ static void tessellateConvexHull(ExtractedMesh& m, const Transform& xform,
     const int i0 = farthest([&](const P& p) { return length(sub(p, pts[0])); });
     const int i1 = farthest([&](const P& p) { return length(sub(p, pts[i0])); });
     P along = sub(pts[i1], pts[i0]);
-    if (length(along) <= eps) return;  // all points in one place
+    if (length(along) <= eps) return out;  // all points in one place
     const double span = length(along);
     along = {along.x / span, along.y / span, along.z / span};
     auto fromLine = [&](const P& p) { return length(cross(along, sub(p, pts[i0]))); };
     const int i2 = farthest(fromLine);
-    if (fromLine(pts[i2]) <= eps) return;  // all points in one line
+    if (fromLine(pts[i2]) <= eps) return out;  // all points in one line
     P normal = cross(along, sub(pts[i2], pts[i0]));
     const double normalLength = length(normal);
     normal = {normal.x / normalLength, normal.y / normalLength, normal.z / normalLength};
@@ -164,7 +154,8 @@ static void tessellateConvexHull(ExtractedMesh& m, const Transform& xform,
             emit(rim[0], rim[i - 1], rim[i]);
             emit(rim[0], rim[i], rim[i - 1]);
         }
-        return;
+        out.flatRim = std::move(rim);
+        return out;
     }
 
     struct Face {
@@ -227,6 +218,99 @@ static void tessellateConvexHull(ExtractedMesh& m, const Transform& xform,
     }
 
     for (const auto& f : faces) if (!f.gone) emit(f.v[0], f.v[1], f.v[2]);
+    return out;
+}
+
+// The points of a hull grown by its convex radius: what a ball of that radius covers when its
+// centre goes everywhere in the hull. The hull of the returned points is the grown shape.
+//
+// The exact shape has round edges and corners. This moves every face out by exactly the radius
+// and lets the faces around a stored corner meet, so the rounded shape is covered and a cube
+// stays a cube. Where they would meet far out, at a sharp edge or corner, there is no limit to
+// how far. So a new corner farther out than a cube's is cut off by a plane that touches the
+// ball, again until none is left: nothing is farther than 1.75 radii from the stored shape.
+static std::vector<P> growHull(const std::vector<P>& pts, double radius) {
+    const HullFaces hull = convexHull(pts);
+
+    // The unit directions of the faces around each corner, each one once
+    auto add = [](std::vector<P>& to, const P& n) {
+        const double l = length(n);
+        if (!(l > 0)) return false;
+        const P u = times(n, 1 / l);
+        for (const auto& d : to) if (dot(d, u) > 0.99999) return false;  // within 0.3 degrees
+        to.push_back(u);
+        return true;
+    };
+    std::map<int, std::vector<P>> around;
+    for (const auto& [a, b, c] : hull.triangles) {
+        const P n = cross(sub(pts[b], pts[a]), sub(pts[c], pts[a]));
+        for (int i : {a, b, c}) add(around[i], n);
+    }
+    for (size_t i = 0; i < hull.flatRim.size(); ++i) {  // a plate: its rim moves out too
+        const int a = hull.flatRim[i], b = hull.flatRim[(i + 1) % hull.flatRim.size()];
+        const int c = hull.flatRim[(i + 2) % hull.flatRim.size()];
+        const P along = sub(pts[b], pts[a]);
+        P out = cross(along, cross(along, sub(pts[c], pts[a])));  // in the plate, away from the next corner
+        for (int k : {a, b}) add(around[k], out);
+    }
+    if (hull.triangles.empty())  // a line or a point
+        for (size_t i = 0; i < pts.size(); ++i) around[static_cast<int>(i)];
+
+    std::vector<P> grown;
+    for (auto& [i, directions] : around) {
+        // The new corners, as if the radius were 1 and the stored corner the origin: where planes
+        // at distance 1 in these directions meet. The hull of the directions and the origin has
+        // a triangle for each. Those through the origin are the open side, into the shape.
+        std::vector<P> corners;
+        bool axes = false;
+        for (int round = 0; round < 64; ++round) {
+            corners.clear();
+            std::vector<P> points = directions, far;
+            points.push_back({0, 0, 0});
+            for (const auto& [a, b, c] : convexHull(points).triangles) {
+                const P n = cross(sub(points[b], points[a]), sub(points[c], points[a]));
+                const double distance = dot(n, points[a]);
+                if (!(distance > 1e-5 * length(n))) continue;
+                corners.push_back(times(n, 1 / distance));
+                if (length(corners.back()) > 1.75) far.push_back(n);
+            }
+            if (corners.empty() && !axes) {  // a corner in a face or an edge: a cube around the ball
+                axes = true;
+                for (const P& n : {P{1, 0, 0}, P{-1, 0, 0}, P{0, 1, 0}, P{0, -1, 0}, P{0, 0, 1}, P{0, 0, -1}}) add(directions, n);
+                continue;
+            }
+            bool cut = false;
+            for (const auto& n : far) cut = add(directions, n) || cut;
+            if (!cut) break;
+        }
+        const P& p = pts[static_cast<size_t>(i)];
+        for (const auto& c : corners) grown.push_back({p.x + radius * c.x, p.y + radius * c.y, p.z + radius * c.z});
+    }
+    return grown;
+}
+
+// hkpConvexVerticesShape stores its vertices SIMD-transposed (FourTransposedPoints: xs/ys/zs
+// each hold four vertices' components) and does not store faces, so we compute the hull.
+static void tessellateConvexHull(ExtractedMesh& m, const Transform& xform,
+                                 const std::vector<FourTransposedPoints>& transposed,
+                                 int numVertices, double radius) {
+    std::vector<P> pts;
+    pts.reserve(static_cast<size_t>(std::max(numVertices, 0)));
+    for (const auto& ftp : transposed) {
+        const float xs[4] = {ftp.xs.x, ftp.xs.y, ftp.xs.z, ftp.xs.w};
+        const float ys[4] = {ftp.ys.x, ftp.ys.y, ftp.ys.z, ftp.ys.w};
+        const float zs[4] = {ftp.zs.x, ftp.zs.y, ftp.zs.z, ftp.zs.w};
+        for (int i = 0; i < 4 && static_cast<int>(pts.size()) < numVertices; ++i) {
+            pts.push_back({xs[i], ys[i], zs[i]});
+        }
+    }
+    if (radius > 0) pts = growHull(pts, radius);
+    for (const auto& triangle : convexHull(pts).triangles) {
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size() / 3);
+        for (int i : triangle)
+            addVertex(m, xform, static_cast<float>(pts[i].x), static_cast<float>(pts[i].y), static_cast<float>(pts[i].z));
+        for (uint32_t k = 0; k < 3; ++k) m.indices.push_back(base + k);
+    }
 }
 
 // A generated primitive as a mesh of the given shape
@@ -241,8 +325,28 @@ static void addPrimitive(std::vector<ExtractedMesh>& out, ShapeType type, const 
     out.push_back(std::move(m));
 }
 
+// Which size a shape gets. The client collides with boxes, convex vertices shapes and cylinders
+// as stored plus the shape's convex radius on every side. Viewers and exporters show and write
+// the stored size: that is the default.
+//
+// For an object with a scale, the client makes its shapes anew: sizes, vertices and places times
+// the scale, and then a convex radius that the scale does not change. A box keeps the stored one,
+// a convex vertices shape and a cylinder get the default. A sphere's radius is its size and grows
+// too. A capsule is not made anew: it only moves with the object. Shapes are built here in the
+// file's units and scaled with everything else afterwards, so what must not grow is divided.
+struct Margin {
+    bool colliding = false;
+    double scale = 1;
+    double of(const ShapeInfo& shape) const {
+        if (!colliding) return 0;
+        const bool anew = scale != 1 && (shape.type == ShapeType::ConvexVertices || shape.type == ShapeType::Cylinder);
+        const double radius = anew ? 0.05 : shape.radius;
+        return radius > 0 ? radius / scale : 0;
+    }
+};
+
 static void extractShape(std::vector<ExtractedMesh>& out, int& shapeCount,
-                          const ShapeInfo& shape, const Transform& parentXform) {
+                          const ShapeInfo& shape, const Transform& parentXform, const Margin& margin = {}) {
     if (shape.type == ShapeType::Unknown) return;
     shapeCount++;
 
@@ -250,32 +354,48 @@ static void extractShape(std::vector<ExtractedMesh>& out, int& shapeCount,
     if (shape.type == ShapeType::Box) {
         ExtractedMesh m;
         m.shapeType = ShapeType::Box;
-        tessellateBox(m, parentXform, shape.halfExtents);
+        const float r = static_cast<float>(margin.of(shape));
+        tessellateBox(m, parentXform, {shape.halfExtents.x + r, shape.halfExtents.y + r, shape.halfExtents.z + r, 0});
         if (!m.indices.empty()) out.push_back(std::move(m));
     }
 
-    // Round shapes, as the shared generators draw them
+    // Round shapes, as the shared generators draw them. A sphere's or capsule's radius is its
+    // size already.
     const float endA[3] = {shape.vertexA.x, shape.vertexA.y, shape.vertexA.z};
     const float endB[3] = {shape.vertexB.x, shape.vertexB.y, shape.vertexB.z};
     if (shape.type == ShapeType::Sphere && shape.radius > 0)
         addPrimitive(out, shape.type, parentXform, lu::assets::generate_sphere(0, 0, 0, shape.radius));
-    if (shape.type == ShapeType::Capsule && shape.radius > 0)
-        addPrimitive(out, shape.type, parentXform, lu::assets::generate_capsule(endA, endB, shape.radius));
-    if (shape.type == ShapeType::Cylinder && shape.cylRadius > 0)
-        addPrimitive(out, shape.type, parentXform, lu::assets::generate_cylinder(endA, endB, shape.cylRadius));
+    if (shape.type == ShapeType::Capsule && shape.radius > 0) {
+        const float by = static_cast<float>(1 / margin.scale);
+        const float a[3] = {endA[0] * by, endA[1] * by, endA[2] * by}, b[3] = {endB[0] * by, endB[1] * by, endB[2] * by};
+        addPrimitive(out, shape.type, parentXform, lu::assets::generate_capsule(a, b, shape.radius * by));
+    }
+    if (shape.type == ShapeType::Cylinder && shape.cylRadius > 0) {
+        // The convex radius makes a cylinder longer at both ends and thicker
+        const double r = margin.of(shape);
+        const P a{endA[0], endA[1], endA[2]}, b{endB[0], endB[1], endB[2]};
+        const double height = length(sub(b, a));
+        const P end = height > 0 ? times(sub(b, a), r / height) : P{0, 0, 0};
+        const float grownA[3] = {static_cast<float>(a.x - end.x), static_cast<float>(a.y - end.y), static_cast<float>(a.z - end.z)};
+        const float grownB[3] = {static_cast<float>(b.x + end.x), static_cast<float>(b.y + end.y), static_cast<float>(b.z + end.z)};
+        addPrimitive(out, shape.type, parentXform, lu::assets::generate_cylinder(grownA, grownB, static_cast<float>(shape.cylRadius + r)));
+    }
 
     // Convex-vertices hull: compute the hull from the stored (transposed) points.
     if (shape.type == ShapeType::ConvexVertices && !shape.rotatedVertices.empty()) {
         ExtractedMesh m;
         m.shapeType = ShapeType::ConvexVertices;
-        tessellateConvexHull(m, parentXform, shape.rotatedVertices, shape.numVertices);
+        tessellateConvexHull(m, parentXform, shape.rotatedVertices, shape.numVertices, margin.of(shape));
         if (!m.indices.empty()) out.push_back(std::move(m));
     }
 
-    // Mesh shapes: planeEquations as vertices + triangles
+    // Mesh shapes: planeEquations as vertices + triangles. The client collides
+    // with each triangle at the mesh's own radius. The triangles stay where they are, and the
+    // caller gets the radius.
     if (!shape.triangles.empty() && !shape.planeEquations.empty()) {
         ExtractedMesh m;
         m.shapeType = shape.type;
+        m.triangleRadius = shape.type == ShapeType::Triangle ? shape.radius : shape.meshRadius;
         m.vertices.reserve(shape.planeEquations.size() * 3);
         for (const auto& v : shape.planeEquations)
             addVertex(m, parentXform, v.x, v.y, v.z);
@@ -327,7 +447,7 @@ static void extractShape(std::vector<ExtractedMesh>& out, int& shapeCount,
             Transform xlate; xlate.translation = shape.translation; xlate.translation.w = 1.0f;
             childXform = xformCombine(parentXform, xlate);
         }
-        extractShape(out, shapeCount, child, childXform);
+        extractShape(out, shapeCount, child, childXform, margin);
     }
 }
 
@@ -476,26 +596,35 @@ ExtractionResult extractGeometry(const ParseResult& result) {
     return out;
 }
 
-CollisionMesh extractCollision(const ParseResult& result, const Transform& worldTransform) {
-    CollisionMesh out;
-
-    auto addShapeCollision = [&](const ShapeInfo& shape, const Transform& xform) {
-        int dummy = 0;
-        std::vector<ExtractedMesh> meshes;
-        extractShape(meshes, dummy, shape, xform);
-        for (auto& m : meshes) {
-            uint32_t base = static_cast<uint32_t>(out.vertices.size() / 3);
-            out.vertices.insert(out.vertices.end(), m.vertices.begin(), m.vertices.end());
-            for (auto idx : m.indices) out.indices.push_back(base + idx);
-        }
-    };
+std::vector<ExtractedMesh> extractCollisionShapes(const ParseResult& result, const Transform& worldTransform, float scale) {
+    std::vector<ExtractedMesh> out;
+    if (!(scale > 0)) return out;
 
     // What the client takes: the first physics system of the file's hkpPhysicsData. The other
     // systems, bodies in no system and the scene never collide, and nothing stands in for them.
     if (result.physicsData.empty() || result.physicsData[0].systems.empty()) return out;
-    for (const auto& rb : result.physicsData[0].systems[0].rigidBodies)
-        addShapeCollision(rb.shape, xformCombine(worldTransform, rb.motion.motionState.transform));
 
+    // Closer to 1 than this the client takes the shapes as they are
+    if (std::abs(scale - 1) <= 0.00001f) scale = 1;
+    Transform world = worldTransform;
+    for (Vector4* column : {&world.col0, &world.col1, &world.col2}) *column = {column->x * scale, column->y * scale, column->z * scale, 0};
+    const Margin margin{true, scale};
+    int count = 0;
+    for (const auto& rb : result.physicsData[0].systems[0].rigidBodies) {
+        const size_t before = out.size();
+        extractShape(out, count, rb.shape, xformCombine(world, rb.motion.motionState.transform), margin);
+        for (size_t i = before; i < out.size(); ++i) out[i].label = rb.shape.className;
+    }
+    return out;
+}
+
+CollisionMesh extractCollision(const ParseResult& result, const Transform& worldTransform, float scale) {
+    CollisionMesh out;
+    for (const auto& m : extractCollisionShapes(result, worldTransform, scale)) {
+        const uint32_t base = static_cast<uint32_t>(out.vertices.size() / 3);
+        out.vertices.insert(out.vertices.end(), m.vertices.begin(), m.vertices.end());
+        for (auto idx : m.indices) out.indices.push_back(base + idx);
+    }
     return out;
 }
 

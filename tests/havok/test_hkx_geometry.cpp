@@ -282,8 +282,9 @@ TEST(HkxGeometry, RoundShapesCollide) {
     rb.shape.radius = 0.05f;
     rb.shape.cylRadius = 2;
     mesh = extractCollision(fileWith({rb}));
-    expectBounds(mesh, {8, 0, -2, 12, 6, 2});
-    EXPECT_NEAR(volume(mesh), pi * 4 * 6, 3);
+    // Its convex radius (0.05) makes it thicker and longer at both ends
+    expectBounds(mesh, {7.95f, -0.05f, -2.05f, 12.05f, 6.05f, 2.05f});
+    EXPECT_NEAR(volume(mesh), pi * 2.05 * 2.05 * 6.1, 3);
 }
 
 static RigidBodyInfo hullBody(const std::vector<Vector4>& points) {
@@ -318,4 +319,132 @@ TEST(HkxGeometry, FlatHullIsAPlate) {
     }
     EXPECT_NEAR(up, 12, 1e-4);
     EXPECT_NEAR(down, 12, 1e-4);
+}
+
+// How far a point is outside the planes of a convex mesh; negative inside
+static double outside(const CollisionMesh& m, double x, double y, double z) {
+    double most = -1e30;
+    for (size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const float *a = &m.vertices[m.indices[t] * 3], *b = &m.vertices[m.indices[t + 1] * 3], *c = &m.vertices[m.indices[t + 2] * 3];
+        const double u[3] = {double(b[0]) - a[0], double(b[1]) - a[1], double(b[2]) - a[2]}, v[3] = {double(c[0]) - a[0], double(c[1]) - a[1], double(c[2]) - a[2]};
+        const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const double l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l > 1e-6) most = std::max(most, (n[0] * (x - a[0]) + n[1] * (y - a[1]) + n[2] * (z - a[2])) / l);
+    }
+    return most;
+}
+
+// A ball of the radius around every stored point is inside the grown mesh, and no vertex of
+// the mesh is farther from the nearest stored corner than `reach` radii
+static void expectGrown(const CollisionMesh& m, const std::vector<Vector4>& points, double radius, double reach) {
+    for (const auto& p : points)
+        for (int i = 0; i < 400; ++i) {
+            const double y = 1 - 2 * (i + 0.5) / 400, r = std::sqrt(1 - y * y), at = i * 2.399963;
+            EXPECT_LT(outside(m, p.x + radius * r * std::cos(at), p.y + radius * y, p.z + radius * r * std::sin(at)), 1e-4);
+        }
+    for (size_t i = 0; i < m.vertices.size(); i += 3) {
+        double nearest = 1e30;
+        for (const auto& p : points) nearest = std::min<double>(nearest, std::hypot(m.vertices[i] - p.x, m.vertices[i + 1] - p.y, m.vertices[i + 2] - p.z));
+        EXPECT_LE(nearest, radius * reach + 1e-4);
+    }
+}
+
+// The convex radius is added to the stored size for what collides, and never shown or exported
+TEST(HkxGeometry, ConvexRadiusGrowsABoxOnEverySide) {
+    auto body = boxBody(100, 10);
+    body.shape.halfExtents = {1, 2, 3, 0};
+    body.shape.radius = 0.25f;
+    const auto pr = fileWith({body});
+    expectBounds(extractCollision(pr), {8.75f, -2.25f, -3.25f, 11.25f, 2.25f, 3.25f});
+    CollisionMesh stored;
+    stored.vertices = extractGeometry(pr).meshes.at(0).vertices;
+    expectBounds(stored, {9, -2, -3, 11, 2, 3});
+}
+
+TEST(HkxGeometry, ConvexRadiusGrowsACubeHullToACube) {
+    std::vector<Vector4> cube;
+    for (int i = 0; i < 8; ++i) cube.push_back({i & 1 ? 1.0f : -1.0f, i & 2 ? 1.0f : -1.0f, i & 4 ? 1.0f : -1.0f, 0});
+    auto body = hullBody(cube);
+    body.shape.radius = 0.25f;
+    const auto mesh = extractCollision(fileWith({body}));
+    expectBounds(mesh, {-1.25f, -1.25f, -1.25f, 1.25f, 1.25f, 1.25f});
+    EXPECT_NEAR(volume(mesh), 2.5 * 2.5 * 2.5, 1e-4);
+    expectGrown(mesh, cube, 0.25, 1.7321);
+}
+
+// A thin wedge: the planes of its two long sides meet far beyond its edge
+TEST(HkxGeometry, ConvexRadiusKeepsASharpEdgeShort) {
+    const std::vector<Vector4> wedge = {{0, 0, 0, 0}, {0, 0, 4, 0}, {10, 0, 0, 0}, {10, 0, 4, 0}, {10, 0.5f, 0, 0}, {10, 0.5f, 4, 0}};
+    auto body = hullBody(wedge);
+    body.shape.radius = 0.05f;
+    const auto mesh = extractCollision(fileWith({body}));
+    expectGrown(mesh, wedge, 0.05, 1.7501);
+    EXPECT_NEAR(boundsOf(mesh)[1], -0.05, 1e-4);  // the flat side moves by the radius
+    EXPECT_GT(boundsOf(mesh)[0], -0.0876);
+}
+
+// A plate, a line and a point get a thickness
+TEST(HkxGeometry, ConvexRadiusGrowsAPlate) {
+    for (const auto& points : {std::vector<Vector4>{{0, 1, 0, 0}, {4, 1, 0, 0}, {4, 1, 3, 0}, {0, 1, 3, 0}},
+                               std::vector<Vector4>{{0, 1, 0, 0}, {4, 1, 0, 0}, {2, 1, 0, 0}}, std::vector<Vector4>{{1, 1, 1, 0}}}) {
+        auto body = hullBody(points);
+        body.shape.radius = 0.05f;
+        const auto mesh = extractCollision(fileWith({body}));
+        expectGrown(mesh, points, 0.05, 1.7501);
+        const auto b = boundsOf(mesh);
+        EXPECT_NEAR(b[1], 0.95, 1e-4);
+        EXPECT_NEAR(b[4], 1.05, 1e-4);
+        EXPECT_GT(volume(mesh), 0);
+    }
+}
+
+// An object's scale is for the stored size; the convex radius comes after it. A box keeps its
+// own, a hull and a cylinder get the default, and a capsule stays as it is.
+TEST(HkxGeometry, ScaleComesBeforeTheRadius) {
+    auto box = boxBody(100, 10);
+    box.shape.radius = 0.25f;
+    Transform world;
+    world.translation = {100, 0, 0, 1};
+    expectBounds(extractCollision(fileWith({box}), world, 3), {126.75f, -3.25f, -3.25f, 133.25f, 3.25f, 3.25f});
+
+    auto hull = hullBody({{0, 0, 0, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}, {1, 1, 0, 0}, {0, 0, 1, 0}, {1, 0, 1, 0}, {0, 1, 1, 0}, {1, 1, 1, 0}});
+    hull.shape.radius = 0.25f;
+    expectBounds(extractCollision(fileWith({hull})), {-0.25f, -0.25f, -0.25f, 1.25f, 1.25f, 1.25f});
+    expectBounds(extractCollision(fileWith({hull}), {}, 1.000005f), {-0.25f, -0.25f, -0.25f, 1.25f, 1.25f, 1.25f});
+    expectBounds(extractCollision(fileWith({hull}), {}, 2), {-0.05f, -0.05f, -0.05f, 2.05f, 2.05f, 2.05f});
+
+    RigidBodyInfo round;
+    round.dataOffset = 100;
+    round.motion.motionState.transform.translation = {10, 0, 0, 1};
+    round.shape.type = ShapeType::Cylinder;
+    round.shape.radius = 0.25f;
+    round.shape.cylRadius = 1;
+    round.shape.vertexB = {0, 6, 0, 0};
+    expectBounds(extractCollision(fileWith({round}), {}, 2), {17.95f, -0.05f, -2.05f, 22.05f, 12.05f, 2.05f});
+    round.shape.type = ShapeType::Sphere;
+    expectBounds(extractCollision(fileWith({round}), {}, 2), {19.5f, -0.5f, -0.5f, 20.5f, 0.5f, 0.5f});
+    round.shape.type = ShapeType::Capsule;
+    expectBounds(extractCollision(fileWith({round}), {}, 2), {19.75f, -0.25f, -0.25f, 20.25f, 6.25f, 0.25f});
+
+    // Around a child, the place scales and the child follows its own rule
+    RigidBodyInfo moved;
+    moved.dataOffset = 100;
+    moved.shape.type = ShapeType::ConvexTranslate;
+    moved.shape.translation = {5, 0, 0, 0};
+    moved.shape.children = {box.shape};
+    expectBounds(extractCollision(fileWith({moved}), {}, 2), {7.75f, -2.25f, -2.25f, 12.25f, 2.25f, 2.25f});
+}
+
+// A triangle mesh stays where it is; its radius is there for who needs it
+TEST(HkxGeometry, TriangleRadiusIsGivenNotAdded) {
+    RigidBodyInfo rb;
+    rb.dataOffset = 100;
+    rb.shape.type = ShapeType::ExtendedMesh;
+    rb.shape.meshRadius = 0.1f;
+    rb.shape.planeEquations = {{0, 0, 0, 0}, {1, 0, 0, 0}, {0, 0, 1, 0}};
+    rb.shape.triangles = {{0, 1, 2}};
+    const auto shapes = extractCollisionShapes(fileWith({rb}), {}, 2);
+    ASSERT_EQ(shapes.size(), 1u);
+    EXPECT_FLOAT_EQ(shapes[0].triangleRadius, 0.1f);
+    EXPECT_EQ(shapes[0].vertices, (std::vector<float>{0, 0, 0, 2, 0, 0, 0, 0, 2}));
 }
