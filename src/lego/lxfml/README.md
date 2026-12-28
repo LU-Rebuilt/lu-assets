@@ -7,16 +7,37 @@ UserMade/ models the server sends down), and LEGO Digital Designer's own part da
 
 ## Overview
 
-LXFML is LEGO's XML format for brick models. Three major versions exist, each with its own
-placement hierarchy:
+LXFML is LEGO's XML format for brick models. The version in the root element decides the
+layout; the game reads 4.0 and 5.0 only.
 
-| Version | Placement | Written by |
-|---------|-----------|------------|
-| 5.0 | `<Bricks><Brick><Part><Bone transformation=...>` | LEGO Universe tools and server ("LEGO Universe" 0.0, "CCOP" 0.0), LDD |
-| 4.0 | `<Scene><Model><Group><Part angle ax ay az tx ty tz>` | LEGO Digital Designer 2.1–4.1 |
-| 2.1 | `<Models><Model><Group><Brick rotPivW ... x y z>` | early LDD |
+| Version | Placement | Written by | What it added |
+|---------|-----------|------------|---------------|
+| 2.0 | `<Scene><Model><Group><Part>`, as 4.0 | early tools | the first known layout: cameras, joints between groups, instructions |
+| 2.1 | `<Models><Model><Group><Brick rotPivW ... x y z>` | early LDD | another layout: rotation with a turning point, assemblies, `SubBrick`, `Prepacks`; the version is in `majorVersion`/`minorVersion` |
+| 4.0 | `<Scene><Model><Group><Part angle ax ay az tx ty tz>` | LEGO Digital Designer 2.1-4.1 | `Brand`, `BrickSet`, `SubMaterial`, `Decoration`, item numbers, camera distance |
+| 5.0 | `<Bricks><Brick><Part><Bone transformation=...>` | LEGO Universe tools and server ("LEGO Universe" 0.0, "CCOP" 0.0), LDD | bones, `RigidSystems`, `GroupSystems`, behaviors |
+| 5.2 | as 5.0 | a building instruction tool | one `BuildingInstruction` below the root with `Steps`, `SubBuild`, `In`; animations |
+| 5.4-5.14 | as 5.0 | LEGO Digital Designer Pro | revision letters (`3024;B`), `uuid`, `partType`, several bones per flexible part, camera and fitting boxes per step, `Explode` with arrows, `BrickGroupSystem`, stickers, switches in `Behaviors`, extra views, gears |
+| 6.0-6.3 | as 5.0 | LDD Pro | `versionPatch`, `Added`/`Removed` per view, function arrows, `ExplodeRanges`, `VisibilityRanges` in every file |
+| 7.0 | as 5.0 | LDD Pro | `Bags` in place of the group system BOMBags, `Configurations` with content |
+| 8.0-8.1 | as 5.0 | LDD Pro | every reference by `uuid` instead of `refID`; `BIGraph`; instructions inside `BuildingInstructions`; lists of numbers became child elements |
+| 9.0-9.1 | as 5.0 | LDD Pro | several instructions per file with dependencies, merged models |
 
-Corpus (every distinct `.lxfml` in the client history database, 3,744 files):
+Version 2 is two formats: the 2.0 file known has the `Scene` layout of version 4, the 2.1 files
+have `Models`.
+
+### Schemas
+
+[schema/](schema/) has an XSD per version or group of versions, written from the files. Every
+element and attribute has a short text, which ends with where its meaning comes from; "meaning not
+known" is meant literally. `tests/lxfml_validate.py FOLDER...` checks files with xmllint against the
+schema of their version.
+
+Of 6,717 different files (2,373 of them from 5.2 to 9.1) all but three are valid. Those three have
+text between elements that belongs to nothing: two of 4.0 a `\`, the one of 5.2 a leftover in
+`Cameras`.
+
+Game clients (every distinct `.lxfml` in the client history database, 3,744 files):
 
 | | Files |
 |---|---|
@@ -100,7 +121,12 @@ significant digits, written by other tools (LDD, the LU server, the LU tools).
 - **GroupSystems/BuildingInstructions**: usually empty, but real data exists: 151 files
   carry nested `<Group partRefs pivot transformation>`; two carry build steps. The client
   also reads `exploded` on a v5 `<Step>` and `<PartRef>` (`0x967c91`, `0x96756a`) and a `<Behaviors>`
-  element (`0x96dae9`). No file has them; `lxfml_parse` would list them in `unmodeled`.
+  element (`0x96dae9`). No file has them.
+- **Behaviors**: `<Behavior BehaviorName="..."><Attribute Key="..." Value="..."/></Behavior>`. The client
+  reads a `<Behaviors>` wrapper only directly below `<LXFML>`; in Brick, Part, Bone and Group it reads
+  `<Behavior>` as a direct child and skips a wrapper (LEGO's guide shows wrappers everywhere). It
+  keeps and saves them, and nothing acts on them. From 5.4 on `<Behaviors>` holds other children,
+  one per property (`<CollisionDisabled/>`, `<StickerAttributes .../>`).
 
 ## Reading and writing in lu-assets
 
