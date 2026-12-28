@@ -132,19 +132,43 @@ significant digits, written by other tools (LDD, the LU server, the LU tools).
 
 - `xml_parse` / `xml_write` (common/xml) is the lossless layer: every corpus file comes
   back byte for byte. An editor that must keep a file's formatting edits that tree.
-- `lxfml_parse` builds the typed `LxfmlFile` from that tree. Everything it does not
-  read is listed in `LxfmlFile::unmodeled`: element and attribute paths, text,
-  comments, and numbers that don't parse. Nothing is dropped silently. Across the
-  corpus the list is empty except for 2 hand-edited files that carry a stray `\` between
-  elements.
-- `lxfml_write` regenerates the XML from the typed model in the style most files use:
-  17 significant digits, the usual attribute order, and the file's own line ending.
-  The digits are those of Microsoft's older C runtimes, whose rounding is reproduced
-  ([crt_number.h](crt_number.h)). In the 1.10.64 client 2,322 of 2,332 different files come
-  back byte for byte, and 3,601 of 4,342 over all clients. The others come back with the
-  same content in a different spelling: numbers written by hand, alphabetical attribute
-  order (LDD part database), tabs, " />", and the two stray-text files. The round-trip
-  sweep checks this by parsing the written file again and comparing models.
+- `lxfml_parse` builds the typed `LxfmlFile` from that tree, for every version. Everything it does
+  not read is listed in `LxfmlFile::unmodeled`: element and attribute paths, text, comments, and
+  numbers that don't parse. Nothing is dropped silently. For 2.0 to 5.0 the list is empty except for
+  2 hand-edited files that carry a stray `\` between elements.
+- From 5.2 on there are fields for bricks, parts, bones, ids, stickers, rigids and joints, bags, and
+  the instruction: steps, sub-builds, views with camera and boxes, moved parts and their arrows,
+  extra pictures. The rest is kept as it stands: most structs have a `source` with every attribute as
+  it was spelled, the order of the children, and the children that have no field, as `LxfmlNode`. To
+  these belong selection sets, `VisibilityRanges`, `ExplodeRanges`, `Configurations`, `BIGraph`,
+  `Animations`, function arrows, gears, and what is added to or removed from a picture. `<Behaviors>`
+  is the list `properties`.
+- `lxfml_write` regenerates the XML from the typed model.
+  - Up to 5.0 it writes in the style most files use: 17 significant digits, the usual attribute order,
+    and the file's own line ending. The digits are those of Microsoft's older C runtimes, whose
+    rounding is reproduced ([crt_number.h](crt_number.h)). The others come back with the same content
+    in a different spelling: numbers written by hand, alphabetical attribute order (LDD part
+    database), tabs, " />", and the two stray-text files. The round-trip sweep checks this by parsing
+    the written file again and comparing models.
+  - From 5.2 on it uses the spelling in `source` for every field that still has the same value, and
+    14 significant digits (as LDD Pro does) for a changed or new one. A child that is added goes
+    after the others of its name.
+
+| Versions | Files | Byte for byte |
+|---|---|---|
+| 2.0 | 1 | 0 (tabs) |
+| 2.1 | 6 | 6 |
+| 4.0 | 1,709 | 1,647 |
+| 5.0 | 2,627 | 2,044 |
+| 5.2 | 1 | 0 (stray text) |
+| 5.4-5.14 | 514 | 513 (one written by hand, with tabs) |
+| 6.0-6.3 | 243 | 243 |
+| 7.0 | 334 | 334 |
+| 8.0-8.1 | 328 | 328 |
+| 9.0-9.1 | 954 | 954 |
+
+The files that are not the same byte for byte have the same content when read again; only the two of
+4.0 with stray text lose that text.
 
 ## References
 
