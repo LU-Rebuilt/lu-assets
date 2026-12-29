@@ -83,6 +83,7 @@ struct FevEffectCurve {
     bool octaves = false;    // can go by octaves; a new curve does
     uint32_t flags = 0;      // which one of the effect's it is, where the file says so by
     uint32_t flags2 = 0;     // these bits: channels, speakers
+    float growth = 0;        // above 1: slow at first, (growth^value - 1) / (growth - 1) of the way
     double shown(double value, uint32_t mapping) const;
     double stored(double shown, uint32_t mapping) const;
 };

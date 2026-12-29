@@ -498,9 +498,10 @@ const std::vector<FevEffectType>& fev_effect_types() {
          {{"Front left/right", "", 0.0f, 1.0f, 1.0f, false, 0, 0x300}, {"Center/sub", "", 0.0f, 1.0f, 1.0f, false, 0, 0xc00},
           {"Rear left/right", "", 0.0f, 1.0f, 1.0f, false, 0, 0x3000}}},
         {"Reverb Level", 0x204, {{"Reverb level", "", 0.0f, 1.0f, 1.0f}}},
-        {"Reverb Balance", 0x804, {{"Dry level", "", 0.0f, 1.0f, 1.0f}, {"Wet level", "", 0.0f, 1.0f, 0.0f}}},
-        {"Time offset", 0x44, {{"Start of the sound", "s", 0.0f, 60.0f, 0.0f}}},
-        {"Spawn Intensity", 0x1004, {{"Intensity", "", 0.0f, 1.0f, 0.0f}}},
+        // FMOD takes the first for the reverb and the second for the sound itself.
+        {"Reverb Balance", 0x804, {{"Wet level", "", 0.0f, 1.0f, 1.0f}, {"Dry level", "", 0.0f, 1.0f, 1.0f}}},
+        {"Time offset", 0x44, {{"Start of the sound", "s", 0.0f, 60.0f, 0.0f, false, 0, 0, 151.56f}}},
+        {"Spawn Intensity", 0x1004, {{"Intensity", "x", 0.0f, 4.0f, 0.25f}}},
         {"Channel Mix", 0x4, {{"Channels 1 and 2", "", 0.0f, 1.0f, 1.0f, false, 0x30004}}},
         {"SFX Reverb", 0x4,
          {{"Dry level", "mB", -10000.0f, 0.0f, 1.0f}, {"Room", "mB", -10000.0f, 0.0f, 0.0f},
@@ -572,11 +573,15 @@ const std::vector<FevEffectType>& fev_effect_types() {
 }
 
 double FevEffectCurve::shown(double v, uint32_t mapping) const {
-    return octaves && mapping == 1 ? minimum * std::pow(double(maximum) / minimum, v) : minimum + v * (double(maximum) - minimum);
+    if (octaves && mapping == 1) return minimum * std::pow(double(maximum) / minimum, v);
+    if (growth > 1) v = (std::pow(double(growth), v) - 1) / (growth - 1);
+    return minimum + v * (double(maximum) - minimum);
 }
 
 double FevEffectCurve::stored(double x, uint32_t mapping) const {
-    return octaves && mapping == 1 ? std::log(x / minimum) / std::log(double(maximum) / minimum) : (x - minimum) / (double(maximum) - minimum);
+    if (octaves && mapping == 1) return std::log(x / minimum) / std::log(double(maximum) / minimum);
+    const double v = (x - minimum) / (double(maximum) - minimum);
+    return growth > 1 ? std::log(1 + v * (growth - 1)) / std::log(double(growth)) : v;
 }
 
 const FevEffectType* fev_effect_type(const FevEffectEnvelope& v, const std::vector<FevEffectEnvelope>& layer) {

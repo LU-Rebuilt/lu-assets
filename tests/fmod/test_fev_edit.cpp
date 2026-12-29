@@ -588,6 +588,11 @@ TEST(FevEdit, EffectTypes) {
     EXPECT_NEAR(effect_type("FMOD ParamEQ").curves[0].shown(0.5, 0), 11010, 1e-3);
     EXPECT_NEAR(effect_type("FMOD ParamEQ").curves[0].shown(effect_type("FMOD ParamEQ").curves[0].start, 1), 8000, 0.1);
     EXPECT_NEAR(effect_type("FMOD Echo").curves[0].shown(effect_type("FMOD Echo").curves[0].start, 0), 500, 0.01);
+    // As FMOD starts the sound, to about two thousandths of a second.
+    const auto& offset = effect_type("Time offset").curves[0];
+    for (const auto& [value, seconds] : {std::pair{0.05, 0.114}, {0.1, 0.260}, {0.2, 0.689}, {0.3, 1.399}, {0.4, 2.571}, {0.5, 4.508}, {0.75, 16.817}, {1.0, 60.0}})
+        EXPECT_NEAR(offset.shown(value, 0), seconds, 0.0021) << value;
+    EXPECT_EQ(effect_type("Spawn Intensity").curves[0].shown(effect_type("Spawn Intensity").curves[0].start, 0), 1);
     // A plugin that FMOD does not have.
     auto other = fev_new_effect(effect_type("FMOD Echo"), 0);
     other[0].name = "Something else";

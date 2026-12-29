@@ -157,7 +157,7 @@ Verified: Designer 4.44.64 and Designer 4.32.09 builds of the same project (the 
 - The two floats after a sound's volume are how much of it fades in and out against the sounds it overlaps with, as a share of its length (-1: not at all, 0 in simple events). They follow from the places of the sounds, computed in double precision from the 6-digit numbers of the project; that gives every stored value to the bit.
 - The manifest counts what is in the file. Four 1.11 files count some more: things that are switched off. RIFF files count Designer's name of every envelope in `0x1A` and nothing in `0x1F`, and their name pool sizes leave the names out.
 
-**Effects.** `fev_effect_types()` lists all that FMOD 4.32 has for a layer, with the unit and range of each curve. Every curve is an envelope of its own; its values go from 0 to 1 over the range. Mapping 1 makes them equal steps of octaves, but only for the cutoff and center frequencies and the HF reference. Three kinds are told apart by different fields:
+**Effects.** `fev_effect_types()` lists all that FMOD 4.32 has for a layer, with the unit and range of each curve. Every curve is an envelope of its own; its values go from 0 to 1 over the range. Mapping 1 makes them equal steps of octaves, but only for the cutoff and center frequencies and the HF reference. Time offset goes from 0 to 60 seconds in a curve of its own, slow at first; Spawn Intensity from 0 to 4 times. Of the two curves of Reverb Balance the first is the level into the reverb and the second that of the sound itself, whatever Designer calls them. Three kinds are told apart by different fields:
 
 | Effect | The file has |
 |---|---|
