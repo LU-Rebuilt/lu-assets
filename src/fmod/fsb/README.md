@@ -103,6 +103,22 @@ Two layout details matter for byte-perfect round-trip, both found while building
 - **Source length and loop points** (`fsb_source`, checked with Designer 4.32.09 builds): `length_samples` is the source length rounded up to whole MPEG frames. A sample a one-shot sound plays keeps the source's loop points: a WAV `smpl` loop region, or else 0 to the source's last frame, so `loop_end + 1` is the source length. A sample a looping sound plays has its points scaled to the padded length (`p * length_samples / frames`, rounded), and with no region gets 0 to `length_samples - 1`; the FEV waveform's `length_ms` (whole milliseconds, rounded down) then narrows the source length to a range in which every value builds the same bank.
 - **Putting shipped audio back** (`fsb_replace_samples`): given a bank Designer built and, per sample, a replacement header and its encoded data, it swaps in the data and the fields that follow from it (`length_samples`, `compressed_size`, loop points, `mode`, `default_freq`, `num_channels`), recomputes `data_size`, and recomputes the header MD5 if the built bank carried one. Names, order, the bank checksum and every other header field stay as built. audio-tools' `fsb_splice` uses it so a rebuilt project keeps the shipped encoding of every unchanged sound; unchanged projects then rebuild every bank of 1.10.64 and the 1.11 pre-release byte for byte.
 
+## Another sound for a sample
+
+`fsb_swap.h` makes a sound file into a sample for `fsb_replace_samples`:
+
+- An `.mp2` or `.mp3` with a constant bitrate goes in as it is, without its tags. All 98 banks of 1.10.64 hold MPEG Layer II, its frames right behind each other. One bank of the 1.11 pre-release also has Layer III (sample mode `0x10000200` instead of `0x40200`); each of those frames is padded with zeros to a multiple of 4 bytes. Without the padding FMOD plays a single frame.
+- Anything else goes in as 16-bit PCM (sample mode `0x10`), as in the one PCM bank of the 1.11 pre-release.
+
+Every sample header has its own mode, rate and number of channels, and banks of the game mix up to five rates. PCM and MPEG do not go together, though (`fsb_mix_plays`). No bank has both, and the game's FMOD Ex 4.32.06 decodes all samples of a bank as its first one is encoded:
+
+| The bank is | First sample MPEG, a later one PCM | First sample PCM, a later one MPEG |
+|---|---|---|
+| loaded into memory | crash | the MPEG samples are silent |
+| streamed, or decompressed into memory | the PCM sample is noise | crash when an MPEG sample is opened |
+
+So one sample as PCM means the whole bank as PCM. This comes from banks with one or more samples replaced, played by the game's own `fmodex.dll` and `fmod_event.dll` into a file.
+
 Also note: a sample name that is exactly 30 characters fills the fixed name field with **no** NUL terminator (e.g. `GF_Gorilla_Breathing_Mad_1.wav`), so the reader bounds the name to 30 bytes rather than scanning for a NUL (which would overrun into the next field).
 
 ## Key Details

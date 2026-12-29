@@ -673,6 +673,8 @@ struct FevSoundDefinitionConfig {
     // between pitch_randomization_behavior and threed_position_randomization:
     // FDP <position_randomization_min> (threed_position_randomization is the max).
     float position_randomization_min = 0.0f;
+
+    bool operator==(const FevSoundDefinitionConfig&) const = default;
 };
 
 // ---------------------------------------------------------------------------

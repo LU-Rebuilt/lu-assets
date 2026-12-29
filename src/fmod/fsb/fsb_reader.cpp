@@ -74,8 +74,10 @@ std::vector<std::vector<uint8_t>> fsb_mpeg_streams(std::span<const uint8_t> d, u
     while (at < d.size()) {
         size_t size = fsb_mpeg_frame_size(d, at);
         if (!size) {
-            // Zero padding: to the next 16-byte boundary between frames, or the rest.
-            size_t next = pairs > 1 ? (at + 15) & ~size_t(15) : d.size();
+            // Zero padding: to the next 16-byte boundary between frames, or the 4-byte one of
+            // Layer III, or the rest.
+            size_t next = pairs > 1 ? (at + 15) & ~size_t(15) : (at + 3) & ~size_t(3);
+            if (pairs == 1 && !fsb_mpeg_frame_size(d, next)) next = d.size();
             if (next == at) next = d.size();
             bool zeros = std::all_of(d.begin() + at, d.begin() + std::min(next, d.size()), [](uint8_t b) { return b == 0; });
             if (!zeros) throw FsbError("FSB: MPEG sample has data that is not a frame at byte " + std::to_string(at));

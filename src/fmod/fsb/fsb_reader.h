@@ -52,7 +52,8 @@ struct FsbSource {
 FsbSource fsb_source(const FsbSampleHeader& sample, uint32_t length_ms = 0, bool looped = false);
 
 // An MPEG sample's audio as standalone MPEG streams, one per channel pair. A
-// sample of one or two channels is one stream (its frames back to back). A sample
+// sample of one or two channels is one stream: Layer II frames back to back, Layer III
+// frames each padded with zeros to a multiple of 4 bytes, left out here. A sample
 // of more channels holds one stream per pair, their frames alternating (pair 0,
 // pair 1, ..., pair 0, ...) and each frame padded with zeros to a multiple of 16
 // bytes (seen on the 4- and 6-channel samples of pre-release clients). Trailing zero
