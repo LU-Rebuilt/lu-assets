@@ -246,18 +246,18 @@ FevEventParameterFlags read_event_parameter_flags(BinaryReader& r) {
     // Byte 0 bit layout (confirmed via Ghidra RE of fmod_designercl.exe
     // FUN_00414752 and fmod_event.dll FUN_1001e700):
     //   bit 0 (0x01): primary — event's primary parameter
-    //   bit 1 (0x02): loop — parameter loops back at max (loopmode=0)
+    //   bit 1 (0x02): oneshot — stop at max (loopmode=0)
     //   bit 2 (0x04): oneshot_and_stop_event — stop event at max (loopmode=1)
-    //   bit 3 (0x08): oneshot — stop at max (loopmode=2)
+    //   bit 3 (0x08): loop — parameter loops back at max (loopmode=2)
     //   bit 4 (0x10): auto_distance — runtime-only, set if name is "(distance)"
     //   bit 5 (0x20): auto_listener_angle — runtime-only, set if "(listener angle)"
     //   bit 6 (0x40): keyoff_on_silence — send key-off when event goes silent
     //   bit 7 (0x80) and bytes 1-3: 0 in every file
     uint8_t byte0 = flags.raw[0];
     flags.primary = byte0 & 1;
-    flags.loop = (byte0 >> 1) & 1;
+    flags.oneshot = (byte0 >> 1) & 1;
     flags.oneshot_and_stop_event = (byte0 >> 2) & 1;
-    flags.oneshot = (byte0 >> 3) & 1;
+    flags.loop = (byte0 >> 3) & 1;
     flags.keyoff_on_silence = (byte0 >> 6) & 1;
     return flags;
 }

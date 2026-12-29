@@ -342,6 +342,11 @@ struct FevSoundInstance {
     // for a volume randomization and a pitch.)
     float fade_in_length = 0.0f;
     float fade_out_length = 0.0f;
+    // The shape of these fades: 2 in all files of the client. Heard with fmod_event.dll 4.32.06,
+    // with u from 0 to 1 over the fade: 0 and 2 are the square root of u (equal power), 1 and 3
+    // are 1 - (361^(1-u) - 1) / 360, 8 and higher 3u^2 - 2u^3. 4 and 6 fade in by
+    // 1 - (1.4515^(1-u) - 1) * 2.214839 and out by 1 - (31.9961^(1-u) - 1) * 0.0322621; 5 and 7
+    // the other way round.
     uint32_t fade_in_type = 0;
     uint32_t fade_out_type = 0;
 };
@@ -374,9 +379,12 @@ struct FevLayer {
 //
 // Byte 0 bit layout:
 //   bit 0 (0x01): primary — this is the event's primary parameter
-//   bit 1 (0x02): loop — parameter loops (loopmode=0 in FDP XML)
-//   bit 2 (0x04): oneshot_and_stop_event — stop event at max (loopmode=1)
-//   bit 3 (0x08): oneshot — stop at max (loopmode=2)
+//   bit 1 (0x02): oneshot — stops at max and stays there (loopmode=0 in FDP XML)
+//   bit 2 (0x04): oneshot_and_stop_event — stays at max too, and the event stops as soon as
+//     none of its sounds plays (loopmode=1)
+//   bit 3 (0x08): loop — starts over at max (loopmode=2)
+//     What bits 1 and 3 do was heard with fmod_event.dll 4.32.06: with 0x02 a moving parameter
+//     stays at its end, with 0x08 it goes round. (They were once taken for the opposite.)
 //   bit 4 (0x10): auto_distance — runtime-only, set if name is "(distance)"
 //   bit 5 (0x20): auto_listener_angle — runtime-only, set if name is "(listener angle)"
 //   bits 4+5 (0x30): auto_event_angle — runtime-only, set if name is "(event angle)"
@@ -388,9 +396,9 @@ struct FevLayer {
 // based on the parameter name string match.
 struct FevEventParameterFlags {
     bool primary = false;               // bit 0 (0x01)
-    bool loop = false;                  // bit 1 (0x02)
+    bool oneshot = false;               // bit 1 (0x02)
     bool oneshot_and_stop_event = false; // bit 2 (0x04)
-    bool oneshot = false;               // bit 3 (0x08)
+    bool loop = false;                  // bit 3 (0x08)
     bool keyoff_on_silence = false;     // bit 6 (0x40)
     uint8_t raw[4] = {};
 };

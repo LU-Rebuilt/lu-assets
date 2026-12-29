@@ -362,7 +362,7 @@ FevEventParameter fev_new_parameter(const std::string& name) {
     FevEventParameter p;
     p.name = name;
     p.maximum_value = 1;        // Designer's example project
-    p.flags.loop = true;
+    p.flags.oneshot = true;
     set_word(p.flags.raw, 2);
     return p;
 }
