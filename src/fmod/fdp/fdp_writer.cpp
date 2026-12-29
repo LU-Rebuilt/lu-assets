@@ -235,7 +235,11 @@ struct Writer {
                 x.close("waveform");
             } else if (const auto* op = std::get_if<FevOscillatorParams>(&wf.params)) {
                 x.open("oscillator");
-                x.tag("type", static_cast<int>(op->type));
+                // Designer 4.32 builds a number, or another spelling, as no type at all.
+                static constexpr const char* names[] = {"Sine", "Square", "Saw up", "Saw down", "Triangle", "Noise"};
+                const auto type = static_cast<size_t>(op->type);
+                if (type < std::size(names)) x.tag("type", names[type]);
+                else x.tag("type", static_cast<int>(op->type));
                 x.tag("frequency", fstr(op->frequency));
                 x.tag("weight", static_cast<int>(wf.weight));
                 x.tag("percentagelocked", 0);
@@ -490,7 +494,8 @@ struct Writer {
         // The Channel Mix target channel bits (0x30000 << 2 * channel) are the
         // envelope's <flags>; the low bits are derived from the other settings.
         x.tag("flags", static_cast<int>(env.envelope_flags & 0xffff0000u));
-        x.tag("exflags", 0);
+        // The speakers of a Speaker Level envelope.
+        x.tag("exflags", static_cast<int>(env.envelope_flags2));
         x.close("envelope");
     }
 

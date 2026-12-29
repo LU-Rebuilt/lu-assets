@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <set>
 
 namespace lu::assets {
 
@@ -196,6 +198,29 @@ std::map<FevManifestType, uint32_t> fev_manifest_counts(const FevFile& fev) {
     return m;
 }
 
+namespace {
+void set_event_type(FevEvent& e, bool simple) {
+    if (simple) e.layers[0].sound_instances[0].fade_in_length = e.layers[0].sound_instances[0].fade_out_length = 0;
+    else for (auto& l : e.layers) fev_set_fades(l);
+    if (simple == (e.event_type == FevEventType::SIMPLE)) return;
+    e.event_type = simple ? FevEventType::SIMPLE : FevEventType::COMPLEX;
+    // A simple event has no layer to store these for.
+    for (auto& l : e.layers) {
+        const FevLayer empty;
+        if (simple) {
+            std::copy(std::begin(empty.layer_flags), std::end(empty.layer_flags), l.layer_flags);
+        } else {
+            l.layer_flags[0] |= 2;
+            l.priority = -1;
+            l.control_parameter_index = static_cast<int16_t>(fev_primary(e));
+        }
+    }
+}
+bool from_the_game(const FevSoundDefinition& d) {
+    return std::any_of(d.waveforms.begin(), d.waveforms.end(), [](const FevWaveform& w) { return w.type == FevWaveformType::PROGRAMMER; });
+}
+} // namespace
+
 void fev_finish_edit(FevFile& fev, const FevFile& before) {
     if (configs_in_order(before)) {
         std::vector<FevSoundDefinitionConfig> used;
@@ -233,6 +258,17 @@ void fev_finish_edit(FevFile& fev, const FevFile& before) {
         });
         for (auto& d : fev.sound_definitions) tables.name(d.name, d.name_strr_index);
     }
+    // Designer does not store an event as a simple one when the game supplies its sound.
+    std::set<std::string> had;
+    for (const auto& d : before.sound_definitions)
+        if (from_the_game(d)) had.insert(d.name);
+    if (!had.empty() || std::any_of(fev.sound_definitions.begin(), fev.sound_definitions.end(), from_the_game))
+        each_event(fev, [&](FevEvent& e) {
+            if (e.layers.size() != 1 || e.layers[0].sound_instances.size() != 1) return;
+            const auto& d = fev.sound_definitions.at(e.layers[0].sound_instances[0].sound_definition_index);
+            if (from_the_game(d)) set_event_type(e, false);
+            else if (had.contains(d.name)) fev_tidy_event(e);
+        });
     const auto was = fev_manifest_counts(before), now = fev_manifest_counts(fev);
     for (auto& entry : fev.manifest)
         if (const auto it = now.find(entry.type); it != now.end()) entry.value += it->second - was.at(entry.type);
@@ -317,21 +353,7 @@ void fev_tidy_event(FevEvent& e) {
         const auto& s = e.layers[0].sound_instances[0];
         simple = s.start_position == 0 && s.length == 1;
     }
-    if (simple) e.layers[0].sound_instances[0].fade_in_length = e.layers[0].sound_instances[0].fade_out_length = 0;
-    else for (auto& l : e.layers) fev_set_fades(l);
-    if (simple == was) return;
-    e.event_type = simple ? FevEventType::SIMPLE : FevEventType::COMPLEX;
-    // A simple event has no layer to store these for.
-    for (auto& l : e.layers) {
-        const FevLayer empty;
-        if (simple) {
-            std::copy(std::begin(empty.layer_flags), std::end(empty.layer_flags), l.layer_flags);
-        } else {
-            l.layer_flags[0] |= 2;
-            l.priority = -1;
-            l.control_parameter_index = static_cast<int16_t>(fev_primary(e));
-        }
-    }
+    set_event_type(e, simple);
 }
 
 void fev_set_fades(FevLayer& layer) {
@@ -458,18 +480,123 @@ void fev_remove_layer(FevEvent& e, size_t at) {
 // ── effects ─────────────────────────────────────────────────────────────────
 
 const std::vector<FevEffectType>& fev_effect_types() {
-    // Where a new curve starts leaves the sound as it is. Designer's example project starts its
-    // volume and lowpass curves at 1 too; pitch 0.5 is "no change" and pan 0.5 the middle.
+    // Where a new curve starts leaves the sound as it is, if there is such a value. Designer's
+    // example project starts its volume and lowpass curves at 1 too; pitch 0.5 is "no change" and
+    // pan 0.5 the middle. All others have the defaults of FMOD's units, or those that Designer
+    // names. Units, ranges and defaults of the plugin effects are what fmodex.dll 4.32.06 says.
     static const std::vector<FevEffectType> types = {
-        {"Volume", 0xc, 0, {{"Volume", 1.0f}}},
-        {"Pitch", 0x14, 0, {{"Pitch", 0.5f}}},
-        {"Pan", 0x24, 0, {{"Pan", 0.5f}}},
-        {"3D Pan Level", 0x404, 0, {{"3D Pan Level", 1.0f}}},
-        {"Occlusion", 0x2004, 0, {{"Direct", 0.0f}, {"Reverb", 0.0f}}},
-        {"FMOD Lowpass Simple", 0x4, 1, {{"Cutoff frequency", 1.0f}}},
-        {"FMOD Highpass", 0x4, 1, {{"Cutoff frequency", 0.0f}, {"Resonance", 0.0f}}},
+        {"Volume", 0xc, {{"Volume", "", 0.0f, 1.0f, 1.0f}}},
+        {"Pitch", 0x14, {{"Pitch", "octaves", -4.0f, 4.0f, 0.5f}}},
+        {"Pan", 0x24, {{"Pan, from right to left", "", 0.0f, 1.0f, 0.5f}}, true, 2},
+        {"3D Pan Level", 0x404, {{"3D Pan Level", "", 0.0f, 1.0f, 1.0f}}, true, 3},
+        {"Occlusion", 0x2004, {{"Direct", "", 0.0f, 1.0f, 0.0f}, {"Reverb", "", 0.0f, 1.0f, 0.0f}}, true, 3},
+        {"Surround pan", 0x84,
+         {{"Left/right", "", -1.0f, 1.0f, 0.5f}, {"Back/front", "", -1.0f, 1.0f, 0.5f}, {"LFE send", "", 0.0f, 5.0f, 0.0f}}},
+        {"3D Speaker spread", 0x104, {{"Angle", "degrees", 0.0f, 360.0f, 0.0f}}, true, 3},
+        // Front, center with the subwoofer, rear.
+        {"Speaker Level", 0x4,
+         {{"Front left/right", "", 0.0f, 1.0f, 1.0f, false, 0, 0x300}, {"Center/sub", "", 0.0f, 1.0f, 1.0f, false, 0, 0xc00},
+          {"Rear left/right", "", 0.0f, 1.0f, 1.0f, false, 0, 0x3000}}},
+        {"Reverb Level", 0x204, {{"Reverb level", "", 0.0f, 1.0f, 1.0f}}},
+        {"Reverb Balance", 0x804, {{"Dry level", "", 0.0f, 1.0f, 1.0f}, {"Wet level", "", 0.0f, 1.0f, 0.0f}}},
+        {"Time offset", 0x44, {{"Start of the sound", "s", 0.0f, 60.0f, 0.0f}}},
+        {"Spawn Intensity", 0x1004, {{"Intensity", "", 0.0f, 1.0f, 0.0f}}},
+        {"Channel Mix", 0x4, {{"Channels 1 and 2", "", 0.0f, 1.0f, 1.0f, false, 0x30004}}},
+        {"SFX Reverb", 0x4,
+         {{"Dry level", "mB", -10000.0f, 0.0f, 1.0f}, {"Room", "mB", -10000.0f, 0.0f, 0.0f},
+          {"Room HF", "mB", -10000.0f, 0.0f, 1.0f}, {"Room rolloff", "", 0.0f, 10.0f, 0.0f},
+          {"Decay time", "s", 0.1f, 20.0f, 0.0452261f}, {"Decay HF ratio", "", 0.1f, 2.0f, 0.210526f},
+          {"Reflections", "mB", -10000.0f, 1000.0f, 0.0f}, {"Reflections delay", "s", 0.0f, 0.3f, 0.0666667f},
+          {"Reverb", "mB", -10000.0f, 2000.0f, 0.833333f}, {"Reverb delay", "s", 0.0f, 0.1f, 0.4f},
+          {"Diffusion", "%", 0.0f, 100.0f, 1.0f}, {"Density", "%", 0.0f, 100.0f, 1.0f},
+          {"HF reference", "Hz", 20.0f, 20000.0f, 0.799313f, true}, {"Room LF", "mB", -10000.0f, 0.0f, 1.0f},
+          {"LF reference", "Hz", 20.0f, 1000.0f, 0.234694f}}},
+        {"FMOD ParamEQ", 0x4,
+         {{"Center frequency", "Hz", 20.0f, 22000.0f, 0.855549f, true},
+          {"Octave range", "octaves", 0.2f, 5.0f, 0.166667f}, {"Frequency gain", "", 0.05f, 3.0f, 0.322034f}}},
+        {"FMOD Lowpass Simple", 0x4,
+         {{"Cutoff frequency", "Hz", 10.0f, 22000.0f, 1.0f, true}}},
+        {"FMOD IT Lowpass", 0x4,
+         {{"Cutoff frequency", "Hz", 1.0f, 22000.0f, 1.0f, true}, {"Resonance", "", 1.0f, 127.0f, 0.0f}}},
+        {"FMOD Lowpass", 0x4,
+         {{"Cutoff frequency", "Hz", 10.0f, 22000.0f, 1.0f, true}, {"Resonance", "", 1.0f, 10.0f, 0.0f}}},
+        {"FMOD Highpass", 0x4,
+         {{"Cutoff frequency", "Hz", 10.0f, 22000.0f, 0.0f, true}, {"Resonance", "", 1.0f, 10.0f, 0.0f}}},
+        {"FMOD Echo", 0x4,
+         {{"Delay", "ms", 1.0f, 5000.0f, 0.09982f}, {"Decay", "", 0.0f, 1.0f, 0.5f},
+          {"Max channels", "", 0.0f, 16.0f, 0.0f}, {"Dry mix", "", 0.0f, 1.0f, 1.0f},
+          {"Wet mix", "", 0.0f, 1.0f, 1.0f}}},
+        {"FMOD Flange", 0x4,
+         {{"Dry mix", "", 0.0f, 1.0f, 0.45f}, {"Wet mix", "", 0.0f, 1.0f, 0.55f},
+          {"Depth", "", 0.01f, 1.0f, 1.0f}, {"Rate", "Hz", 0.0f, 20.0f, 0.005f}}},
+        {"FMOD Distortion", 0x4,
+         {{"Level", "", 0.0f, 1.0f, 0.5f}}},
+        {"FMOD Normalize", 0x4,
+         {{"Fade in time", "ms", 0.0f, 20000.0f, 0.25f}, {"Lowest volume", "", 0.0f, 1.0f, 0.1f},
+          {"Maximum amplification", "x", 0.0f, 100000.0f, 0.0002f}}},
+        {"FMOD Pitch Shifter", 0x4,
+         {{"Pitch", "x", 0.5f, 2.0f, 0.333333f}, {"FFT size", "", 256.0f, 4096.0f, 0.2f},
+          {"Overlap", "", 1.0f, 32.0f, 0.0967742f}, {"Max channels", "", 0.0f, 16.0f, 0.0f}}},
+        {"FMOD Chorus", 0x4,
+         {{"Dry mix", "", 0.0f, 1.0f, 0.5f}, {"Wet mix tap 1", "", 0.0f, 1.0f, 0.5f},
+          {"Wet mix tap 2", "", 0.0f, 1.0f, 0.5f}, {"Wet mix tap 3", "", 0.0f, 1.0f, 0.5f},
+          {"Delay", "ms", 0.0f, 100.0f, 0.4f}, {"Rate", "Hz", 0.0f, 20.0f, 0.04f},
+          {"Depth", "", 0.0f, 1.0f, 0.03f}, {"Feedback", "", 0.0f, 1.0f, 0.0f}}},
+        {"FMOD Delay", 0x4,
+         {{"Channel 1", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 2", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Channel 3", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 4", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Channel 5", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 6", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Channel 7", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 8", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Channel 9", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 10", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Channel 11", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 12", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Channel 13", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 14", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Channel 15", "ms", 0.0f, 10000.0f, 0.0f}, {"Channel 16", "ms", 0.0f, 10000.0f, 0.0f},
+          {"Max delay", "ms", 1.0f, 10000.0f, 0.00090009f}}},
+        {"FMOD Tremolo", 0x4,
+         {{"Frequency", "Hz", 0.01f, 20.0f, 0.249625f}, {"Depth", "", 0.0f, 1.0f, 1.0f},
+          {"Shape", "", 0.0f, 1.0f, 0.0f}, {"Skew", "", -1.0f, 1.0f, 0.5f}, {"Duty", "", 0.0f, 1.0f, 0.5f},
+          {"Square", "", 0.0f, 1.0f, 0.0f}, {"Phase", "", 0.0f, 1.0f, 0.0f}, {"Spread", "", -1.0f, 1.0f, 0.5f}}},
+        {"FMOD Reverb", 0x4,
+         {{"Room size", "", 0.0f, 1.0f, 0.5f}, {"Damping", "", 0.0f, 1.0f, 0.5f},
+          {"Wet", "", 0.0f, 1.0f, 0.33f}, {"Dry", "", 0.0f, 1.0f, 0.66f}, {"Width", "", 0.0f, 1.0f, 1.0f},
+          {"Mode", "", 0.0f, 1.0f, 0.0f}}, false},
+        {"FMOD IT Echo", 0x4,
+         {{"Wet/dry mix", "", 0.0f, 100.0f, 0.5f}, {"Feedback", "%", 0.0f, 100.0f, 0.5f},
+          {"Left delay", "ms", 1.0f, 2000.0f, 0.249625f}, {"Right delay", "ms", 1.0f, 2000.0f, 0.249625f},
+          {"Swap sides", "", 0.0f, 1.0f, 0.0f}}, false},
+        {"FMOD Compressor", 0x4,
+         {{"Threshold", "dB", -60.0f, 0.0f, 1.0f}, {"Attack", "ms", 10.0f, 200.0f, 0.210526f},
+          {"Release", "ms", 20.0f, 1000.0f, 0.0306122f}, {"Make up gain", "dB", 0.0f, 30.0f, 0.0f}}, false},
     };
     return types;
+}
+
+double FevEffectCurve::shown(double v, uint32_t mapping) const {
+    return octaves && mapping == 1 ? minimum * std::pow(double(maximum) / minimum, v) : minimum + v * (double(maximum) - minimum);
+}
+
+double FevEffectCurve::stored(double x, uint32_t mapping) const {
+    return octaves && mapping == 1 ? std::log(x / minimum) / std::log(double(maximum) / minimum) : (x - minimum) / (double(maximum) - minimum);
+}
+
+const FevEffectType* fev_effect_type(const FevEffectEnvelope& v, const std::vector<FevEffectEnvelope>& layer) {
+    const std::string name = fev_effect_name(v, layer);
+    for (const auto& t : fev_effect_types())
+        if (name == t.name) return &t;
+    return nullptr;
+}
+
+const FevEffectCurve* fev_effect_curve(const FevEffectEnvelope& v, const std::vector<FevEffectEnvelope>& layer) {
+    const auto* t = fev_effect_type(v, layer);
+    if (!t) return nullptr;
+    // Those that name a channel or speaker can have other ones than a new effect.
+    if (t->curves[0].flags || t->curves[0].flags2) {
+        for (const auto& c : t->curves)
+            if ((c.flags & 0x00ff0000) == (v.envelope_flags & 0x00ff0000) && c.flags2 == (v.envelope_flags2 & 0xff00)) return &c;
+        return nullptr;
+    }
+    const auto i = static_cast<size_t>(v.dsp_effect_index);
+    return i < t->curves.size() ? &t->curves[i] : nullptr;
 }
 
 std::string fev_effect_name(const FevEffectEnvelope& v, const std::vector<FevEffectEnvelope>& layer) {
@@ -509,16 +636,19 @@ std::vector<FevEffectEnvelope> fev_new_effect(const FevEffectType& type, int par
     for (size_t i = 0; i < type.curves.size(); ++i) {
         FevEffectEnvelope v;
         v.parent_envelope_index = i ? 0 : -1;
+        const auto& curve = type.curves[i];
         const bool plugin = !(type.flags & ~4u);
         if (!i && plugin) v.name = type.name;
-        v.dsp_effect_index = static_cast<int32_t>(i);
-        v.envelope_flags = type.flags;
-        // The one Highpass in the files has it on its first curve only.
-        v.enabled = i ? 0 : type.mapping;
+        // Channels and speakers are not numbered.
+        v.dsp_effect_index = curve.flags ? 0 : static_cast<int32_t>(i);
+        v.envelope_flags = curve.flags ? curve.flags : type.flags;
+        v.envelope_flags2 = curve.flags2;
+        // As the Highpass in the files has it.
+        v.enabled = curve.octaves ? 1 : 0;
         v.control_parameter_index = parameter;
         // The manual: a new curve has one point, at the left end. "Flat ended" is the shape of
         // most points in the files.
-        v.points.push_back({0.0f, type.curves[i].second, FevCurveShape::FLAT_ENDED});
+        v.points.push_back({0.0f, curve.start, FevCurveShape::FLAT_ENDED});
         out.push_back(std::move(v));
     }
     return out;
@@ -643,6 +773,19 @@ FevWaveform fev_new_silence() {
     return w;
 }
 
+FevWaveform fev_new_oscillator(FevOscillatorType type, float frequency) {
+    FevWaveform w = fev_new_silence();
+    w.type = FevWaveformType::OSCILLATOR;
+    w.params = FevOscillatorParams{type, frequency};
+    return w;
+}
+
+FevWaveform fev_new_programmer_sound() {
+    FevWaveform w = fev_new_silence();
+    w.type = FevWaveformType::PROGRAMMER;
+    return w;
+}
+
 size_t fev_insert_definition(FevFile& fev, FevSoundDefinition d, const FevSoundDefinitionConfig& config) {
     if (fev.sound_definitions.size() >= 0xffff) throw FevError("the project has as many sound definitions as the format can number");
     std::vector<std::string> names;
@@ -718,6 +861,81 @@ void fev_replace_category(FevFile& fev, const std::string& from, const std::stri
         if (e.category == from) e.category = to;
         else if (e.category.starts_with(from + "/")) e.category = to + e.category.substr(from.size());
     });
+}
+
+// ── reverb definitions ──────────────────────────────────────────────────────
+
+void fev_tidy_reverb(FevReverbDefinition& r) {
+    r.room_lf_b = static_cast<int32_t>(r.room_lf);
+    r.lf_reference_b = r.lf_reference;
+}
+
+const std::vector<FevReverbDefinition>& fev_reverb_presets() {
+    static const std::vector<FevReverbDefinition> all = [] {
+        // Name, environment, room, room HF, decay time and its HF ratio, reflections and their
+        // delay, reverb and its delay, diffusion, density.
+        const struct { const char* name; int environment, room, room_hf; float decay, decay_hf; int reflections; float reflections_delay;
+                       int reverb; float reverb_delay, diffusion, density; } presets[] = {
+            {"Off", -1, -10000, -10000, 1.0f, 1.0f, -2602, 0.007f, 200, 0.011f, 0.0f, 0.0f},
+            {"Generic", 0, -1000, -100, 1.49f, 0.83f, -2602, 0.007f, 200, 0.011f, 100.0f, 100.0f},
+            {"Padded cell", 1, -1000, -6000, 0.17f, 0.1f, -1204, 0.001f, 207, 0.002f, 100.0f, 100.0f},
+            {"Room", 2, -1000, -454, 0.4f, 0.83f, -1646, 0.002f, 53, 0.003f, 100.0f, 100.0f},
+            {"Bathroom", 3, -1000, -1200, 1.49f, 0.54f, -370, 0.007f, 1030, 0.011f, 100.0f, 60.0f},
+            {"Living room", 4, -1000, -6000, 0.5f, 0.1f, -1376, 0.003f, -1104, 0.004f, 100.0f, 100.0f},
+            {"Stone room", 5, -1000, -300, 2.31f, 0.64f, -711, 0.012f, 83, 0.017f, 100.0f, 100.0f},
+            {"Auditorium", 6, -1000, -476, 4.32f, 0.59f, -789, 0.02f, -289, 0.03f, 100.0f, 100.0f},
+            {"Concert hall", 7, -1000, -500, 3.92f, 0.7f, -1230, 0.02f, -2, 0.029f, 100.0f, 100.0f},
+            {"Cave", 8, -1000, 0, 2.91f, 1.3f, -602, 0.015f, -302, 0.022f, 100.0f, 100.0f},
+            {"Arena", 9, -1000, -698, 7.24f, 0.33f, -1166, 0.02f, 16, 0.03f, 100.0f, 100.0f},
+            {"Hangar", 10, -1000, -1000, 10.05f, 0.23f, -602, 0.02f, 198, 0.03f, 100.0f, 100.0f},
+            {"Carpeted hallway", 11, -1000, -4000, 0.3f, 0.1f, -1831, 0.002f, -1630, 0.03f, 100.0f, 100.0f},
+            {"Hallway", 12, -1000, -300, 1.49f, 0.59f, -1219, 0.007f, 441, 0.011f, 100.0f, 100.0f},
+            {"Stone corridor", 13, -1000, -237, 2.7f, 0.79f, -1214, 0.013f, 395, 0.02f, 100.0f, 100.0f},
+            {"Alley", 14, -1000, -270, 1.49f, 0.86f, -1204, 0.007f, -4, 0.011f, 100.0f, 100.0f},
+            {"Forest", 15, -1000, -3300, 1.49f, 0.54f, -2560, 0.162f, -229, 0.088f, 79.0f, 100.0f},
+            {"City", 16, -1000, -800, 1.49f, 0.67f, -2273, 0.007f, -1691, 0.011f, 50.0f, 100.0f},
+            {"Mountains", 17, -1000, -2500, 1.49f, 0.21f, -2780, 0.3f, -1434, 0.1f, 27.0f, 100.0f},
+            {"Quarry", 18, -1000, -1000, 1.49f, 0.83f, -10000, 0.061f, 500, 0.025f, 100.0f, 100.0f},
+            {"Plain", 19, -1000, -2000, 1.49f, 0.5f, -2466, 0.179f, -1926, 0.1f, 21.0f, 100.0f},
+            {"Parking lot", 20, -1000, 0, 1.65f, 1.5f, -1363, 0.008f, -1153, 0.012f, 100.0f, 100.0f},
+            {"Sewer pipe", 21, -1000, -1000, 2.81f, 0.14f, 429, 0.014f, 1023, 0.021f, 80.0f, 60.0f},
+            {"Underwater", 22, -1000, -4000, 1.49f, 0.1f, -449, 0.007f, 1700, 0.011f, 100.0f, 100.0f},
+            {"Drugged", 23, -1000, 0, 8.39f, 1.39f, -115, 0.002f, 985, 0.03f, 100.0f, 100.0f},
+            {"Dizzy", 24, -1000, -400, 17.23f, 0.56f, -1713, 0.02f, -613, 0.03f, 100.0f, 100.0f},
+            {"Psychotic", 25, -1000, -151, 7.56f, 0.91f, -626, 0.02f, 774, 0.03f, 100.0f, 100.0f},
+        };
+        std::vector<FevReverbDefinition> out;
+        for (const auto& p : presets) {
+            FevReverbDefinition r;
+            r.name = p.name;
+            r.environment = p.environment;
+            r.room = p.room;
+            r.room_hf = p.room_hf;
+            r.decay_time = p.decay;
+            r.decay_hf_ratio = p.decay_hf;
+            r.reflections = p.reflections;
+            r.reflections_delay = p.reflections_delay;
+            r.reverb = p.reverb;
+            r.reverb_delay = p.reverb_delay;
+            r.diffusion = p.diffusion;
+            r.density = p.density;
+            r.hf_reference = 5000.0f;
+            r.lf_reference = 250.0f;
+            // What Designer 4.32 writes for every one.
+            r.decay_lf_ratio = 1.0f;
+            r.flags = 0x3f;
+            fev_tidy_reverb(r);
+            out.push_back(std::move(r));
+        }
+        return out;
+    }();
+    return all;
+}
+
+FevReverbDefinition fev_new_reverb(const std::string& name, const FevReverbDefinition& preset) {
+    FevReverbDefinition r = preset;
+    r.name = name;
+    return r;
 }
 
 // ── banks ───────────────────────────────────────────────────────────────────

@@ -157,6 +157,22 @@ Verified: Designer 4.44.64 and Designer 4.32.09 builds of the same project (the 
 - The two floats after a sound's volume are how much of it fades in and out against the sounds it overlaps with, as a share of its length (-1: not at all, 0 in simple events). They follow from the places of the sounds, computed in double precision from the 6-digit numbers of the project; that gives every stored value to the bit.
 - The manifest counts what is in the file. Four 1.11 files count some more: things that are switched off. RIFF files count Designer's name of every envelope in `0x1A` and nothing in `0x1F`, and their name pool sizes leave the names out.
 
+**Effects.** `fev_effect_types()` lists all that FMOD 4.32 has for a layer, with the unit and range of each curve. Every curve is an envelope of its own; its values go from 0 to 1 over the range. Mapping 1 makes them equal steps of octaves, but only for the cutoff and center frequencies and the HF reference. Three kinds are told apart by different fields:
+
+| Effect | The file has |
+|---|---|
+| Built into the event system: Volume, Pitch, Pan, Reverb Level and so on | A bit in `envelope_flags`, no name. `dsp_effect_index` numbers the curves of one effect |
+| FMOD's units: echo, flange, distortion and so on | The unit's name on the first envelope. `dsp_effect_index` is the unit's parameter |
+| Channel Mix, Speaker Level | The name too, and per envelope the channels as bits from `0x10000` in `envelope_flags`, or the speakers as bits from `0x100` in `envelope_flags2` |
+
+Designer leaves Pan out of the file when an event is 3D, and 3D Pan Level, 3D Speaker spread and Occlusion when it is 2D.
+
+**Waveforms without a file.** An oscillator is a tone that FMOD makes: a shape and a frequency. A programmer sound comes from the game while it runs, and the file only says that there is one. An event with such a sound is never stored as a simple one.
+
+**Reverb definitions** are in the order of the project. Designer 4.32 has no settings for the environment's size and diffusion, echo, modulation, air absorption and flags, and always writes the same values. It writes 0 for the room rolloff, whatever the project has.
+
+A project with every effect, oscillator, programmer sound and reverb preset, made with these functions, is the same file byte for byte as Designer 4.32's build of its `.fdp`.
+
 The test `RealFevEdit` takes every project apart and builds it again from new objects with the same settings: all 12,601 events and 10,821 sound definitions come out byte for byte.
 
 ## How the client finds events

@@ -2,6 +2,7 @@
 
 #include "fmod/fdp/fdp_music.h"
 #include "fmod/fdp/fdp_writer.h"
+#include "fmod/fev/fev_edit.h"
 
 #include <cmath>
 #include <cstring>
@@ -411,6 +412,25 @@ TEST(FdpWrite, ReverbDefinitionKeepsThePcSettings) {
     EXPECT_TRUE(has(fdp, "<_PC_environment>8</_PC_environment>\n<_PC_room>-1000</_PC_room>\n<_PC_room_hf>-476</_PC_room_hf>"));
     EXPECT_TRUE(has(fdp, "<_PC_decay_time>4.32</_PC_decay_time>"));
     EXPECT_TRUE(has(fdp, "<_PC_reflect_delay>0.02</_PC_reflect_delay>"));
+}
+
+TEST(FdpWrite, OscillatorsAndSpeakerLevels) {
+    FevFile fev = music_fev();
+    fev.sound_definition_configs.push_back(fev_new_definition_config(fev.version));
+    fev.sound_definitions.push_back({"/tones", -1, 0, {fev_new_oscillator(FevOscillatorType::SAW_DOWN, 440), fev_new_programmer_sound()}});
+    FevEventGroup g;
+    g.name = "g";
+    FevEvent e = fev_new_event("e", fev.version);
+    fev_insert_parameter(e, 0, fev_new_parameter("p"));
+    for (const auto& t : fev_effect_types())
+        if (std::string(t.name) == "Speaker Level") fev_insert_effect(e, 0, 0, fev_new_effect(t, 0));
+    g.events.push_back(e);
+    fev.event_groups.push_back(g);
+    const std::string fdp = fdp_write(fev);
+    EXPECT_TRUE(has(fdp, "<oscillator>\n<type>Saw down</type>\n<frequency>440</frequency>"));
+    EXPECT_TRUE(has(fdp, "<programmer>\n<weight>100</weight>"));
+    EXPECT_TRUE(has(fdp, "<exflags>768</exflags>"));
+    EXPECT_TRUE(has(fdp, "<exflags>12288</exflags>"));
 }
 
 TEST(FdpWrite, WritesTheProjectLanguages) {

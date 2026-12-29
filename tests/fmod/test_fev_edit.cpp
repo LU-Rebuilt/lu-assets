@@ -39,6 +39,12 @@ std::array<uint8_t, 16> guid(const FevEvent& e) {
     return g;
 }
 
+const FevEffectType& effect_type(const std::string& name) {
+    for (const auto& t : fev_effect_types())
+        if (name == t.name) return t;
+    throw std::runtime_error("no effect " + name);
+}
+
 struct Seen { size_t events = 0, simple = 0, layers = 0, parameters = 0, sounds = 0, definitions = 0, waveforms = 0, silences = 0, off = 0; std::map<std::string, size_t> effects; };
 
 FevEventParameter again(const FevEventParameter& o) {
@@ -226,8 +232,8 @@ FevFile sample(uint32_t version = 0x00400000) {
     fev_insert_parameter(e, 0, fev_new_parameter("(distance)"));
     fev_insert_parameter(e, 1, fev_new_parameter("speed"));
     e.layers[0].sound_instances.push_back(fev_new_sound(2));
-    fev_insert_effect(e, 0, 0, fev_new_effect(fev_effect_types()[4], 0));
-    fev_insert_effect(e, 0, 2, fev_new_effect(fev_effect_types()[0], 1));
+    fev_insert_effect(e, 0, 0, fev_new_effect(effect_type("Occlusion"), 0));
+    fev_insert_effect(e, 0, 2, fev_new_effect(effect_type("Volume"), 1));
     g.events.push_back(e);
     f.event_groups.push_back(g);
     fev_finish_edit(f, FevFile{});
@@ -360,7 +366,7 @@ TEST(FevEdit, EffectsStayTogether) {
     auto f = sample();
     FevEvent& e = f.event_groups[0].events[4];
     auto& all = e.layers[0].effect_envelopes;
-    fev_insert_effect(e, 0, 0, fev_new_effect(fev_effect_types()[5], 0));
+    fev_insert_effect(e, 0, 0, fev_new_effect(effect_type("FMOD Lowpass Simple"), 0));
     EXPECT_EQ(all[2].parent_envelope_index, 1);
     EXPECT_EQ(e.parameters[0].envelope_count, 3u);
     const auto taken = fev_take_effect(e, 0, 2);
@@ -558,6 +564,77 @@ TEST(RealFevEdit, OneItemDeletedAndCreatedAgain) {
         }
     }
     std::cout << "  items deleted and created again " << done << ", of them events also with a new GUID " << guids << std::endl;
+}
+
+TEST(FevEdit, EffectTypes) {
+    std::set<std::string> names;
+    for (const auto& t : fev_effect_types()) {
+        EXPECT_TRUE(names.insert(t.name).second) << t.name;
+        const auto made = fev_new_effect(t, 0);
+        ASSERT_EQ(made.size(), t.curves.size());
+        for (size_t i = 0; i < made.size(); ++i) {
+            // Everything new is recognized again.
+            EXPECT_EQ(fev_effect_name(made[i], made), t.name);
+            EXPECT_EQ(fev_effect_type(made[i], made), &t);
+            EXPECT_EQ(fev_effect_curve(made[i], made), &t.curves[i]) << t.name << " " << i;
+            const auto& c = t.curves[i];
+            EXPECT_LT(c.minimum, c.maximum);
+            EXPECT_TRUE(c.start >= 0 && c.start <= 1) << t.name << " " << c.name;
+            for (const uint32_t mapping : {0u, 1u}) EXPECT_NEAR(c.stored(c.shown(0.3, mapping), mapping), 0.3, 1e-9);
+        }
+    }
+    // By octaves: half way between 20 and 22000 Hz.
+    EXPECT_NEAR(effect_type("FMOD ParamEQ").curves[0].shown(0.5, 1), 663.325, 1e-3);
+    EXPECT_NEAR(effect_type("FMOD ParamEQ").curves[0].shown(0.5, 0), 11010, 1e-3);
+    EXPECT_NEAR(effect_type("FMOD ParamEQ").curves[0].shown(effect_type("FMOD ParamEQ").curves[0].start, 1), 8000, 0.1);
+    EXPECT_NEAR(effect_type("FMOD Echo").curves[0].shown(effect_type("FMOD Echo").curves[0].start, 0), 500, 0.01);
+    // A plugin that FMOD does not have.
+    auto other = fev_new_effect(effect_type("FMOD Echo"), 0);
+    other[0].name = "Something else";
+    EXPECT_FALSE(fev_effect_type(other[1], other));
+    EXPECT_FALSE(fev_effect_curve(other[0], other));
+    // One speaker of a Speaker Level has no name here.
+    auto level = fev_new_effect(effect_type("Speaker Level"), 0);
+    level[0].envelope_flags2 = 0x100;
+    EXPECT_FALSE(fev_effect_curve(level[0], level));
+}
+
+TEST(FevEdit, WaveformsWithoutAFile) {
+    const auto tone = fev_new_oscillator(FevOscillatorType::SAW_UP, 440);
+    EXPECT_EQ(tone.type, FevWaveformType::OSCILLATOR);
+    EXPECT_EQ(std::get<FevOscillatorParams>(tone.params).frequency, 440);
+    EXPECT_EQ(fev_new_programmer_sound().type, FevWaveformType::PROGRAMMER);
+
+    // An event whose sound comes from the game is no simple one, as long as it does.
+    auto f = sample();
+    ASSERT_EQ(f.event_groups[0].events[0].event_type, FevEventType::SIMPLE);
+    auto before = f;
+    f.sound_definitions[0].waveforms.push_back(fev_new_programmer_sound());
+    fev_finish_edit(f, before);
+    EXPECT_EQ(f.event_groups[0].events[0].event_type, FevEventType::COMPLEX);
+    EXPECT_EQ(f.event_groups[0].events[1].event_type, FevEventType::SIMPLE);
+    const auto counts = fev_manifest_counts(f);
+    for (const auto& m : f.manifest) EXPECT_EQ(m.value, counts.at(m.type)) << int(m.type);
+    before = f;
+    f.sound_definitions[0].waveforms.pop_back();
+    fev_finish_edit(f, before);
+    EXPECT_EQ(f.event_groups[0].events[0].event_type, FevEventType::SIMPLE);
+}
+
+TEST(FevEdit, ReverbPresets) {
+    const auto& all = fev_reverb_presets();
+    ASSERT_EQ(all.size(), 27u);
+    EXPECT_EQ(all[1].name, "Generic");
+    EXPECT_EQ(all[1].environment, 0);
+    EXPECT_EQ(all[26].environment, 25);
+    auto r = fev_new_reverb("Mine", all[9]);
+    EXPECT_EQ(r.name, "Mine");
+    EXPECT_EQ(r.room_hf, 0);  // a cave
+    r.room_lf = -321;
+    r.lf_reference = 333;
+    fev_tidy_reverb(r);
+    EXPECT_EQ(r.room_lf_b, -321);
+    EXPECT_EQ(r.lf_reference_b, 333);
 }
 
 TEST(RealFevEdit, BanksTakenApartAndBuiltAgain) {

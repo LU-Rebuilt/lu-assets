@@ -30,6 +30,8 @@ std::map<FevManifestType, uint32_t> fev_manifest_counts(const FevFile& fev);
 //    (left alone if `before` was not laid out like that);
 //  - the manifest and the name pool sizes, by the difference: a few files count objects that
 //    are switched off and not in the file, and still do afterwards;
+//  - whether an event is a simple one, where its sound comes from the game or did so before: such
+//    an event is not;
 //  - in RIFF files the string and curve point tables, to which new entries are added, and the
 //    bank numbers of waveforms.
 void fev_finish_edit(FevFile& fev, const FevFile& before);
@@ -70,14 +72,33 @@ void fev_remove_layer(FevEvent& event, size_t at);
 
 // ── effects ─────────────────────────────────────────────────────────────────
 
-struct FevEffectType {
-    const char* name;                      // Designer's; of a plugin effect also the file's
-    uint32_t flags;                        // FevEffectEnvelope::envelope_flags
-    uint32_t mapping;                      // FevEffectEnvelope::enabled
-    std::vector<std::pair<const char*, float>> curves;  // each one's name, and where a new one starts
+// One curve of an effect. Its values go from 0 to 1; the client's FMOD (4.32.06) makes a setting
+// of its effect units of them: `minimum` + value * (`maximum` - `minimum`), or in equal steps of
+// octaves, minimum * (maximum / minimum)^value, for the few with `octaves` whose mapping is 1.
+struct FevEffectCurve {
+    const char* name;
+    const char* unit;
+    float minimum, maximum;
+    float start;             // a new curve's value
+    bool octaves = false;    // can go by octaves; a new curve does
+    uint32_t flags = 0;      // which one of the effect's it is, where the file says so by
+    uint32_t flags2 = 0;     // these bits: channels, speakers
+    double shown(double value, uint32_t mapping) const;
+    double stored(double shown, uint32_t mapping) const;
 };
-// The effects that can be added: those in the game's files.
+struct FevEffectType {
+    const char* name;        // Designer's; of a plugin effect also the file's
+    uint32_t flags;          // FevEffectEnvelope::envelope_flags
+    std::vector<FevEffectCurve> curves;
+    bool in_designer = true; // else FMOD plays it, but Designer 4.32 does not offer it
+    int only = 0;            // 2 or 3: Designer leaves it out of the .fev when the event is not 2D or 3D
+};
+// All effects that FMOD 4.32 has for a layer. LU's files only use Volume, Pitch, Pan, 3D Pan
+// Level, Occlusion, FMOD Lowpass Simple and one FMOD Highpass.
 const std::vector<FevEffectType>& fev_effect_types();
+// Those of an envelope, or nothing for a plugin or curve that FMOD does not have.
+const FevEffectType* fev_effect_type(const FevEffectEnvelope& envelope, const std::vector<FevEffectEnvelope>& layer);
+const FevEffectCurve* fev_effect_curve(const FevEffectEnvelope& envelope, const std::vector<FevEffectEnvelope>& layer);
 
 // What Designer calls the effect that an envelope belongs to.
 std::string fev_effect_name(const FevEffectEnvelope& envelope, const std::vector<FevEffectEnvelope>& layer);
@@ -101,6 +122,9 @@ size_t fev_definition_place(std::span<const std::string> names, const std::strin
 FevSoundDefinitionConfig fev_new_definition_config(uint32_t version);
 FevWaveform fev_new_waveform(const std::string& file, const std::string& bank, uint32_t sample, uint32_t length_ms);
 FevWaveform fev_new_silence();  // "don't play"
+FevWaveform fev_new_oscillator(FevOscillatorType type, float frequency);  // a tone that FMOD makes
+// A sound that the game hands to FMOD when the event plays. The file only says that there is one.
+FevWaveform fev_new_programmer_sound();
 
 // Returns the place it got. The sounds of all events still play what they did.
 size_t fev_insert_definition(FevFile& fev, FevSoundDefinition definition, const FevSoundDefinitionConfig& config);
@@ -117,6 +141,15 @@ std::vector<size_t> fev_definition_uses(const FevFile& fev);
 FevEventCategory fev_new_category(const std::string& name);
 // Puts `to` for `from` in all events, and in the paths below it.
 void fev_replace_category(FevFile& fev, const std::string& from, const std::string& to);
+
+// ── reverb definitions ──────────────────────────────────────────────────────
+
+// Designer's presets, "Off" to "Psychotic", by FMOD's numbers. The values that Designer has no
+// settings for are those it always writes.
+const std::vector<FevReverbDefinition>& fev_reverb_presets();
+FevReverbDefinition fev_new_reverb(const std::string& name, const FevReverbDefinition& preset);
+// Room LF and LF reference are in the file twice.
+void fev_tidy_reverb(FevReverbDefinition& reverb);
 
 // ── banks ───────────────────────────────────────────────────────────────────
 
