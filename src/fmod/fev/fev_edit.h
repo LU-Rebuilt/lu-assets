@@ -40,7 +40,8 @@ void fev_finish_edit(FevFile& fev, const FevFile& before);
 void fev_set_guid(FevEvent& event, std::array<uint8_t, 16> random);
 
 // `version`: FevFile::version. A simple event has one sound, playing `definition`; a
-// multi-track event has one empty layer.
+// multi-track event has one empty layer. As in Designer it is in the category "master", which the
+// game cannot do with (fev_game_check.h): give it another one.
 FevEvent fev_new_simple_event(const std::string& name, uint16_t definition, uint32_t version);
 FevEvent fev_new_event(const std::string& name, uint32_t version);
 

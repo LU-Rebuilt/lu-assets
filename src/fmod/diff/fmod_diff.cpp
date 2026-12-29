@@ -1,4 +1,5 @@
 #include "fmod/diff/fmod_diff.h"
+#include "fmod/fev/fev_game_check.h"
 #include "fmod/fdp/fdp_music.h"
 
 #include <pugixml.hpp>
@@ -113,7 +114,7 @@ FmodNode envelope(const FevEffectEnvelope& e, size_t index, const FevEvent& ev) 
 FmodNode event(const FevEvent& e, const FevFile& fev) {
     Builder b("event", e.name);
     b.f("type", e.event_type == FevEventType::SIMPLE ? "simple" : "complex")
-     .f("GUID", hex(e.guid, sizeof e.guid)).f("category", e.category)
+     .f("GUID", fev_guid_text(e.guid)).f("category", e.category)
      .f("volume", e.volume).f("pitch", e.pitch)
      .f("volume randomization", e.volume_randomization).f("pitch randomization", e.pitch_randomization)
      .f("priority", e.priority).f("max playbacks", e.max_playbacks).f("max instances", e.max_instances)

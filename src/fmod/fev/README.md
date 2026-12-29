@@ -159,6 +159,16 @@ Verified: Designer 4.44.64 and Designer 4.32.09 builds of the same project (the 
 
 The test `RealFevEdit` takes every project apart and builds it again from new objects with the same settings: all 12,601 events and 10,821 sound definitions come out byte for byte.
 
+## How the client finds events
+
+By GUID only. When it starts, it loads a fixed list of `.fev` files (all of `NDAudio`, but only the audio language's `VO.fev`) and keeps a table from GUID to event. An event can be renamed and moved as long as its GUID stays the same. A `.fev` that is not on the list is never loaded.
+
+One mistake in one file turns off all of the game's audio: an event directly in the category `master`, two events with the same GUID in any of the loaded files, or a listed file that is missing or broken. `fev_game_check` finds these. It finds nothing in the 42 files of 1.10.64 and the 42 of the 1.11 pre-release: 238 GUIDs are repeated there, but only between the `VO.fev` files of different languages.
+
+`fev_guid_text` writes a GUID as the client's database has it. Of the 501 GUIDs in `BehaviorEffect` of 1.10.64, 484 are those of events.
+
+Unlike events, categories, music cues and event parameters are found by name. Upper and lower case count for categories and cues.
+
 ## Version
 
 LU client FEV1 files use version `0x00400000` (stored at offset 0x04). The version field controls which fields are present during deserialization:

@@ -2,6 +2,7 @@
 #include "fmod/fdp/fdp_music.h"
 #include "fmod/fdp/fdp_music_edit.h"
 #include "fmod/fev/fev_edit.h"
+#include "fmod/fev/fev_game_check.h"
 
 #include <algorithm>
 #include <charconv>
@@ -86,15 +87,6 @@ std::string db_from_volume_randomization(float vr) {
     return dstr(db);
 }
 
-std::string guid_str(const uint8_t g[16]) {
-    char buf[40];
-    snprintf(buf, sizeof buf,
-             "{%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x}",
-             g[3], g[2], g[1], g[0], g[5], g[4], g[7], g[6], g[8], g[9], g[10], g[11], g[12],
-             g[13], g[14], g[15]);
-    return buf;
-}
-
 // Deterministic GUID for objects whose GUID the FEV does not keep.
 std::string guid_for(const std::string& kind, const std::string& path) {
     uint64_t h1 = 1469598103934665603ULL, h2 = 1099511628211ULL ^ 0x9e3779b97f4a7c15ULL;
@@ -107,7 +99,7 @@ std::string guid_for(const std::string& kind, const std::string& path) {
     std::memcpy(g + 8, &h2, 8);
     g[7] = static_cast<uint8_t>((g[7] & 0x0f) | 0x40);  // version 4 shape
     g[8] = static_cast<uint8_t>((g[8] & 0x3f) | 0x80);
-    return guid_str(g);
+    return fev_guid_text(g);
 }
 
 struct Xml {
@@ -600,7 +592,7 @@ struct Writer {
         bool simple = ev.event_type == FevEventType::SIMPLE;
         x.open("event");
         x.tag("name", ev.name);
-        x.tag("guid", guid_str(ev.guid));
+        x.tag("guid", fev_guid_text(ev.guid));
         x.tag("parameter_nextid", static_cast<int>(ev.parameters.size()));
         auto disabled = disabled_envelopes_per_layer(ev);
         bool off_layer = ev.layers.empty() && !disabled[0].empty();
