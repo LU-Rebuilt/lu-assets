@@ -157,6 +157,35 @@ TEST(FdpMusicEdit, RemovingACueOrParameter) {
     EXPECT_TRUE(fdp_music_problems(s.m).empty());
 }
 
+// As FMOD 4.32.06 does with a cue that is there twice, and with a second scene.
+TEST(FdpMusicEdit, TheFirstEntryInSceneOneCounts) {
+    Score s;
+    s.m.scenes.insert(s.m.scenes.begin(), {2, {{s.night, s.a}}});
+    EXPECT_EQ(fdp_cue_theme(s.m, s.night), s.b);
+    s.m.scenes[1].cue_instances.push_back({s.night, s.a});
+    EXPECT_EQ(fdp_cue_theme(s.m, s.night), s.b);
+    fdp_set_cue_theme(s.m, s.night, 0);
+    EXPECT_EQ(fdp_cue_theme(s.m, s.night), 0u);
+    s.m.scenes.pop_back();
+    EXPECT_EQ(fdp_scene(s.m), nullptr);
+    fdp_set_cue_theme(s.m, s.night, s.b);
+    ASSERT_NE(fdp_scene(s.m), nullptr);
+    EXPECT_EQ(fdp_cue_theme(s.m, s.night), s.b);
+    fdp_remove_cue(s.m, s.night);
+    for (const auto& scene : s.m.scenes) EXPECT_TRUE(scene.cue_instances.empty());
+}
+
+TEST(FdpMusicEdit, ALinkLeavesAnotherSegment) {
+    Score s;
+    fdp_set_link_start(s.m, s.over, s.intro);
+    EXPECT_EQ(fdp_link_start(s.m, s.over), s.intro);
+    EXPECT_EQ(s.m.links_from.at(s.intro), (std::vector<uint32_t>{s.on, s.over}));
+    EXPECT_EQ(s.m.links_from.at(s.loop), (std::vector<uint32_t>{s.again, s.louder}));
+    EXPECT_TRUE(fdp_music_problems(s.m).empty());
+    EXPECT_THROW(fdp_set_link_start(s.m, s.over, 99), FevError);
+    EXPECT_THROW(fdp_set_link_start(s.m, 99, s.intro), FevError);
+}
+
 TEST(FdpMusicEdit, CopiesLeadWhereTheOriginalLeads) {
     Score s;
     const uint32_t copy = fdp_copy_segment(s.m, s.loop);

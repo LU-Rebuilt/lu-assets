@@ -37,7 +37,12 @@ const FdpMusicSegment* fdp_segment(const FdpMusic& music, uint32_t id);
 const FdpMusicTheme* fdp_theme(const FdpMusic& music, uint32_t id);
 const FdpMusicLink* fdp_link(const FdpMusic& music, uint32_t id);
 uint32_t fdp_link_start(const FdpMusic& music, uint32_t link);  // the segment it leaves; 0: none
-uint32_t fdp_cue_theme(const FdpMusic& music, uint32_t cue);    // 0: none
+// Which theme each cue plays: FMOD 4.32.06 only looks at the scene with the number 1, and takes
+// the first entry of a cue there. The order means nothing else to it. nullptr: there is none, and
+// then no cue does anything.
+constexpr uint32_t FDP_SCENE = 1;
+const FevMdScnd* fdp_scene(const FdpMusic& music);
+uint32_t fdp_cue_theme(const FdpMusic& music, uint32_t cue);    // in that scene; 0: none
 
 // ── new objects ─────────────────────────────────────────────────────────────
 // Each returns the id of the new object: one more than the highest of its kind, as Designer
@@ -68,6 +73,8 @@ void fdp_set_cue_theme(FdpMusic& music, uint32_t cue, uint32_t theme);
 void fdp_move_segment(FdpMusic& music, uint32_t segment, uint32_t theme);
 void fdp_set_start_segment(FdpMusic& music, uint32_t segment, bool start);  // last in priority
 void fdp_set_end_segment(FdpMusic& music, uint32_t segment, bool end);
+// It leaves another segment, with the lowest priority there.
+void fdp_set_link_start(FdpMusic& music, uint32_t link, uint32_t from);
 
 // ── removing ────────────────────────────────────────────────────────────────
 // What points to the object goes too: links to and from a segment, a theme's segments, a cue's

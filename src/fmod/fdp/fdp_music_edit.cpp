@@ -143,9 +143,15 @@ uint32_t fdp_link_start(const FdpMusic& m, uint32_t link) {
     return 0;
 }
 
-uint32_t fdp_cue_theme(const FdpMusic& m, uint32_t cue) {
+const FevMdScnd* fdp_scene(const FdpMusic& m) {
     for (const auto& s : m.scenes)
-        for (const auto& c : s.cue_instances)
+        if (s.scene_id == FDP_SCENE) return &s;
+    return nullptr;
+}
+
+uint32_t fdp_cue_theme(const FdpMusic& m, uint32_t cue) {
+    if (const auto* s = fdp_scene(m))
+        for (const auto& c : s->cue_instances)
             if (c.cue_id == cue) return c.theme_id;
     return 0;
 }
@@ -385,6 +391,13 @@ uint32_t fdp_add_link(FdpMusic& m, uint32_t from, uint32_t to) {
     return l.lnkd.link_id;
 }
 
+void fdp_set_link_start(FdpMusic& m, uint32_t link, uint32_t from) {
+    need_segment(m, from);
+    if (!fdp_link(m, link)) throw FevError("the music has no link " + std::to_string(link));
+    for (auto& [segment, ids] : m.links_from) drop(ids, link);
+    m.links_from[from].push_back(link);
+}
+
 uint32_t fdp_copy_segment(FdpMusic& m, uint32_t segment) {
     FdpMusicSegment s = need_segment(m, segment);
     const uint32_t id = s.sgmd.segment_id = next_id(m.segments, segment_id);
@@ -428,16 +441,19 @@ uint32_t fdp_copy_theme(FdpMusic& m, uint32_t theme) {
 
 void fdp_set_cue_theme(FdpMusic& m, uint32_t cue, uint32_t theme) {
     if (theme) need_theme(m, theme);
-    for (auto& s : m.scenes)
-        for (size_t i = 0; i < s.cue_instances.size(); ++i)
-            if (s.cue_instances[i].cue_id == cue) {
-                if (theme) s.cue_instances[i].theme_id = theme;
-                else s.cue_instances.erase(s.cue_instances.begin() + static_cast<std::ptrdiff_t>(i));
-                return;
-            }
-    if (!theme) return;
-    if (m.scenes.empty()) m.scenes.push_back({1, {}});
-    m.scenes[0].cue_instances.push_back({cue, theme});
+    auto* scene = const_cast<FevMdScnd*>(fdp_scene(m));
+    if (!theme) {
+        // Also entries after its first one, which would be the first then.
+        if (scene) std::erase_if(scene->cue_instances, [&](const auto& c) { return c.cue_id == cue; });
+        return;
+    }
+    if (!scene) scene = &*m.scenes.insert(m.scenes.begin(), {FDP_SCENE, {}});
+    for (auto& c : scene->cue_instances)
+        if (c.cue_id == cue) {
+            c.theme_id = theme;
+            return;
+        }
+    scene->cue_instances.push_back({cue, theme});
 }
 
 void fdp_move_segment(FdpMusic& m, uint32_t segment, uint32_t theme) {
@@ -476,7 +492,7 @@ void fdp_remove_link(FdpMusic& m, uint32_t link) {
 }
 
 void fdp_remove_cue(FdpMusic& m, uint32_t cue) {
-    fdp_set_cue_theme(m, cue, 0);
+    for (auto& s : m.scenes) std::erase_if(s.cue_instances, [&](const auto& c) { return c.cue_id == cue; });
     drop_where(m, [&](const FevMdCms& c) { return c.condition_type == FevConditionType_Cms::ON_CUE && c.cue_id == cue; });
     std::erase_if(m.cues, [&](const auto& c) { return c.first == cue; });
 }
