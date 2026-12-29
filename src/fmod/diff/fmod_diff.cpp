@@ -168,7 +168,7 @@ FmodNode event(const FevEvent& e, const FevFile& fev) {
              .f("loop count", s.loop_count).f("autopitch", s.autopitch_enabled == FevAutopitchEnabled::YES)
              .f("autopitch parameter", s.autopitch_parameter).f("autopitch reference", s.autopitch_reference)
              .f("autopitch at min", s.autopitch_at_min).f("fine tune", s.fine_tune).f("volume", s.volume)
-             .f("volume randomization", s.volume_randomization).f("pitch", s.pitch)
+             .f("fade in length", s.fade_in_length).f("fade out length", s.fade_out_length)
              .f("fade in type", s.fade_in_type).f("fade out type", s.fade_out_type);
             q.add(i.n);
         }

@@ -198,8 +198,8 @@ FevSoundInstance read_sound_instance(BinaryReader& r) {
     si.autopitch_at_min = r.read_f32();
     si.fine_tune = r.read_f32();
     si.volume = r.read_f32();
-    si.volume_randomization = r.read_f32();
-    si.pitch = r.read_f32();
+    si.fade_in_length = r.read_f32();
+    si.fade_out_length = r.read_f32();
     si.fade_in_type = r.read_u32();
     si.fade_out_type = r.read_u32();
     return si;

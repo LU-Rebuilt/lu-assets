@@ -1,5 +1,6 @@
 #pragma once
 #include "fmod/fsb/fsb_types.h"
+#include "fmod/fsb/fsb_writer.h"
 
 #include <span>
 #include <string>
@@ -41,5 +42,19 @@ FsbSampleHeader fsb_header_for(const FsbSampleHeader& old, const FsbSound& sound
 // encoded. What comes out is noise, silence or a crash. Found by playing such banks with the
 // game's own FMOD; no bank of the game has both.
 bool fsb_mix_plays(std::span<const FsbSampleHeader> samples);
+
+// ── samples added and taken out ─────────────────────────────────────────────
+
+// The header of a new sample as Designer builds one: the values that all 10,506 samples of
+// the client share. The name is cut to the 29 characters there is room for.
+FsbSampleHeader fsb_new_sample(std::string_view source_file, const FsbSound& sound);
+
+// A bank without samples, with the options of the client's banks.
+FsbFile fsb_new_bank();
+
+// A bank of these samples, with the options of `like`. `checksum`: fsb_bank_checksum of the
+// samples' source files, which the project's .fev has to have too. With the samples of a bank
+// that Designer built, it is that bank again.
+std::vector<uint8_t> fsb_build(const FsbFile& like, std::span<const FsbSampleReplacement> samples, std::array<uint32_t, 2> checksum);
 
 } // namespace lu::assets

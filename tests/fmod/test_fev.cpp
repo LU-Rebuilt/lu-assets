@@ -824,8 +824,8 @@ TEST(FEV, EffectEnvelopeFields) {
     EXPECT_EQ(env.enabled, 1u);
 }
 
-TEST(FEV, SoundInstanceVolumeAndPitch) {
-    // Verify the newly identified sound instance volume/pitch fields
+TEST(FEV, SoundInstanceVolumeAndFades) {
+    // Verify the newly identified sound instance volume and fade fields
     FevBuilder b;
     b.write_magic();
     b.write_version();
@@ -914,8 +914,8 @@ TEST(FEV, SoundInstanceVolumeAndPitch) {
     auto fev = fev_parse(b.data());
     const auto& si = fev.event_groups[0].events[0].layers[0].sound_instances[0];
     EXPECT_FLOAT_EQ(si.volume, 0.75f);
-    EXPECT_FLOAT_EQ(si.volume_randomization, 0.1f);
-    EXPECT_FLOAT_EQ(si.pitch, -0.5f);
+    EXPECT_FLOAT_EQ(si.fade_in_length, 0.1f);
+    EXPECT_FLOAT_EQ(si.fade_out_length, -0.5f);
     EXPECT_EQ(si.fade_in_type, 1u);
     EXPECT_EQ(si.fade_out_type, 2u);
 }

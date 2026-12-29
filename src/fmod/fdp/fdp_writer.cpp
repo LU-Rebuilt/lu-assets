@@ -1,5 +1,6 @@
 #include "fmod/fdp/fdp_writer.h"
 #include "fmod/fdp/fdp_music.h"
+#include "fmod/fev/fev_edit.h"
 
 #include <algorithm>
 #include <charconv>
@@ -166,27 +167,6 @@ const char* play_mode_name(FevPlayMode m) {
     case FevPlayMode::SEQUENTIAL_GLOBAL: return "sequentialglobal";
     }
     return "sequentialnoeventrestart";
-}
-
-// Envelope DSP target name, from the envelope's target bits (FevEffectEnvelope).
-std::string envelope_dsp_name(const FevEffectEnvelope& env, const std::vector<FevEffectEnvelope>& layer_envs) {
-    static const std::pair<uint32_t, const char*> names[] = {
-        {0x0008, "Volume"}, {0x0010, "Pitch"}, {0x0020, "Pan"}, {0x0040, "Time offset"},
-        {0x0080, "Surround pan"}, {0x0100, "3D Speaker spread"}, {0x0200, "Reverb Level"},
-        {0x0400, "3D Pan Level"}, {0x0800, "Reverb Balance"}, {0x1000, "Spawn Intensity"},
-        {0x2000, "Occlusion"},
-    };
-    for (const auto& [bit, name] : names) {
-        if (env.envelope_flags & bit) return name;
-    }
-    if (env.envelope_flags & 0x00ff0000) return "Channel Mix";
-    if (!env.name.empty()) return env.name;
-    // A plugin effect's other parameters name the effect on their parent only.
-    if (env.parent_envelope_index >= 0 &&
-        static_cast<size_t>(env.parent_envelope_index) < layer_envs.size()) {
-        return layer_envs[env.parent_envelope_index].name;
-    }
-    return "";
 }
 
 // ── Writer ───────────────────────────────────────────────────────────────────
@@ -489,7 +469,7 @@ struct Writer {
         char nm[16];
         snprintf(nm, sizeof nm, "env%03zu", index);
         x.tag("name", nm);
-        x.tag("dsp_name", envelope_dsp_name(env, l.effect_envelopes));
+        x.tag("dsp_name", fev_effect_name(env, l.effect_envelopes));
         x.tag("dsp_paramindex", env.dsp_effect_index);
         x.tag("colour", "#80c040");
         if (env.parent_envelope_index >= 0) {

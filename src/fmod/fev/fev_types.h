@@ -335,8 +335,13 @@ struct FevSoundInstance {
     float autopitch_at_min = 0.0f;
     float fine_tune = 0.0f;
     float volume = 1.0f;                // Sound instance volume multiplier (default 1.0)
-    float volume_randomization = 0.0f;  // Random volume variation
-    float pitch = 0.0f;                 // Sound instance pitch adjustment
+    // How much of the sound fades in and out because another sound of the layer lies over its
+    // start or end, as a share of its length; -1: not at all. No settings: Designer computes them
+    // from the places of the sounds (fev_set_fades), and has 0 in both for a simple event. That
+    // gives the stored values, to the bit, in all .fev files of 1.10.64 and 1.11. (Once taken
+    // for a volume randomization and a pitch.)
+    float fade_in_length = 0.0f;
+    float fade_out_length = 0.0f;
     uint32_t fade_in_type = 0;
     uint32_t fade_out_type = 0;
 };

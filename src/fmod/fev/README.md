@@ -147,6 +147,18 @@ Everything else, including the envelope header (name, DSP index, flags, flags2, 
 
 Verified: Designer 4.44.64 and Designer 4.32.09 builds of the same project (the Designer `examples` project) differ as RIFF/FEV1; downgrading the 4.44 build gives a file byte-identical to the 4.32 build. Of the 31 RIFF files of the pre-release dump, 30 downgrade with nothing lost. `Music_Global` needs `allow_lossy`: its segments 394 and 406 play "Shuffled (global)", which FMOD 4.32 does not know and leaves silent, and become "Shuffled". All 31 load in the 1.10.64 client's own `fmod_event.dll`/`fmodex.dll` (4.32.06, run under Wine), and every one of their 3,107 events instantiates with its sample data from the dump's FSBs.
 
+## Creating and moving objects
+
+`fev_edit.h` creates, deletes, moves and renames events, layers, parameters, sounds, effects, sound definitions, categories and bank entries, and `fev_finish_edit` then brings the counts, name pool sizes, shared settings and (RIFF) string and point tables in line. How Designer lays out a file, read off the 84 `.fev` files of 1.10.64 and the 1.11 pre-release:
+
+- Sound definitions are in folder order: a folder's folders by name (byte order), then its own definitions, oldest first. Only `emotes.fev` has its folders in another order.
+- Sound definition settings are stored once for each distinct set, numbered in the order of first use.
+- An event with one sound over its whole length and no parameter, curve or user property is stored as a simple one.
+- The two floats after a sound's volume are how much of it fades in and out against the sounds it overlaps with, as a share of its length (-1: not at all, 0 in simple events). They follow from the places of the sounds, computed in double precision from the 6-digit numbers of the project; that gives every stored value to the bit.
+- The manifest counts what is in the file. Four 1.11 files count some more: things that are switched off. RIFF files count Designer's name of every envelope in `0x1A` and nothing in `0x1F`, and their name pool sizes leave the names out.
+
+The test `RealFevEdit` takes every project apart and builds it again from new objects with the same settings: all 12,601 events and 10,821 sound definitions come out byte for byte.
+
 ## Version
 
 LU client FEV1 files use version `0x00400000` (stored at offset 0x04). The version field controls which fields are present during deserialization:

@@ -149,8 +149,8 @@ void write_sound_instance(BinaryWriter& w, const FevSoundInstance& si) {
     w.write_f32(si.autopitch_at_min);
     w.write_f32(si.fine_tune);
     w.write_f32(si.volume);
-    w.write_f32(si.volume_randomization);
-    w.write_f32(si.pitch);
+    w.write_f32(si.fade_in_length);
+    w.write_f32(si.fade_out_length);
     w.write_u32(si.fade_in_type);
     w.write_u32(si.fade_out_type);
 }

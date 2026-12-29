@@ -117,4 +117,46 @@ bool fsb_mix_plays(std::span<const FsbSampleHeader> samples) {
     return mpeg == 0 || size_t(mpeg) == samples.size();
 }
 
+FsbSampleHeader fsb_new_sample(std::string_view source_file, const FsbSound& sound) {
+    FsbSampleHeader h;
+    h.name = fsb_sample_name(source_file).substr(0, 29);
+    h.default_pri = 128;
+    h.min_distance = 1;
+    h.max_distance = 10000;
+    h.var_freq = 80;
+    return fsb_header_for(h, sound);
+}
+
+FsbFile fsb_new_bank() {
+    FsbFile f;
+    f.magic = FSB4_MAGIC;
+    f.version = 0x00040000;
+    f.mode = 0x44;  // 96 of the client's 98 banks
+    f.encrypted = true;
+    return f;
+}
+
+std::vector<uint8_t> fsb_build(const FsbFile& like, std::span<const FsbSampleReplacement> samples, std::array<uint32_t, 2> checksum) {
+    FsbFile f = like;
+    f.samples.clear();
+    std::vector<std::vector<uint8_t>> audio;
+    uint64_t headers = 0, data = 0;
+    for (const auto& s : samples) {
+        f.samples.push_back(s.header);
+        audio.push_back(s.audio);
+        headers += 80 + s.header.extra_header_data.size();
+        data += (s.audio.size() + 31) & ~uint64_t(31);
+    }
+    if (data > UINT32_MAX) throw FsbError("FSB build: the audio exceeds 4 GiB");
+    f.num_samples = static_cast<uint32_t>(samples.size());
+    f.sample_header_padding.assign(fsb_header_padding(headers), 0);
+    f.sample_header_size = static_cast<uint32_t>(headers + f.sample_header_padding.size());
+    f.data_offset = 48 + f.sample_header_size;
+    f.data_size = static_cast<uint32_t>(data);
+    f.data_missing_bytes = 0;
+    f.bank_checksums = checksum;
+    f.header_reserved = fsb_header_md5(f);
+    return fsb_write_samples(f, audio);
+}
+
 } // namespace lu::assets
