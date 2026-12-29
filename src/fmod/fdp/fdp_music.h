@@ -68,6 +68,8 @@ struct FdpMusic {
     // Segment files the FEV has no name for (older FEVs store none); each is named
     // so that it sorts where its sample sits in the bank (see fdp_music_model).
     size_t unnamed_files = 0;
+    // The FEV has the list of the segments' file names (smpf).
+    bool names_files = true;
 };
 
 // Throws FevError when the chunk tree does not have the shape above (or the music

@@ -1,5 +1,6 @@
 #include "fmod/fdp/fdp_writer.h"
 #include "fmod/fdp/fdp_music.h"
+#include "fmod/fdp/fdp_music_edit.h"
 #include "fmod/fev/fev_edit.h"
 
 #include <algorithm>
@@ -924,86 +925,11 @@ struct Writer {
         return names;
     }
 
-    struct Cell { int col = 0, row = 0; };
-
-    // Where each segment goes in its theme's box: a theme reads left to right in the
-    // order its music plays. Start segments are the first column, every other segment
-    // is one column right of the first segment that leads to it, and each further
-    // branch gets a row of its own. Segments no start segment leads to come below,
-    // each chain from its own beginning.
-    static std::map<uint32_t, Cell> segment_layout(const FdpMusic& m) {
-        std::map<uint32_t, uint32_t> theme_of, end_of;
-        std::map<uint32_t, std::vector<uint32_t>> members;
-        for (const auto& s : m.segments) {
-            theme_of[s.sgmd.segment_id] = s.sgmd.theme_id;
-            members[s.sgmd.theme_id].push_back(s.sgmd.segment_id);
-        }
-        for (const auto& l : m.links) end_of[l.lnkd.link_id] = l.lnkd.end_segment_id;
-        // Links inside a theme, highest weight first.
-        std::map<uint32_t, std::vector<uint32_t>> next;
-        std::set<uint32_t> entered;
-        for (const auto& [seg, ids] : m.links_from)
-            for (uint32_t id : ids) {
-                auto e = end_of.find(id);
-                if (e == end_of.end() || e->second == seg) continue;
-                auto a = theme_of.find(seg), b = theme_of.find(e->second);
-                if (a == theme_of.end() || b == theme_of.end() || a->second != b->second) continue;
-                next[seg].push_back(e->second);
-                entered.insert(e->second);
-            }
-        std::map<uint32_t, std::vector<uint32_t>> starts;
-        for (const auto& t : m.themes) starts[t.thmd.theme_id] = t.thmd.start_sequence_ids;
-
-        std::map<uint32_t, Cell> cells;
-        for (const auto& [theme, segs] : members) {
-            int row = 0;
-            auto place = [&](const std::vector<uint32_t>& roots) {
-                // Breadth first, so a segment hangs off its shortest way in.
-                std::map<uint32_t, std::vector<uint32_t>> children;
-                std::vector<uint32_t> queue;
-                std::vector<uint32_t> tops;
-                for (uint32_t r : roots)
-                    if (auto t = theme_of.find(r); t != theme_of.end() && t->second == theme && !cells.count(r)) {
-                        cells[r] = {};
-                        queue.push_back(r);
-                        tops.push_back(r);
-                    }
-                for (size_t i = 0; i < queue.size(); ++i) {
-                    const uint32_t seg = queue[i];
-                    for (uint32_t n : next[seg])
-                        if (!cells.count(n)) {
-                            cells[n].col = cells[seg].col + 1;
-                            children[seg].push_back(n);
-                            queue.push_back(n);
-                        }
-                }
-                // Rows: the first child continues its parent's row.
-                std::vector<uint32_t> stack(tops.rbegin(), tops.rend());
-                bool new_row = false;
-                while (!stack.empty()) {
-                    const uint32_t seg = stack.back();
-                    stack.pop_back();
-                    if (new_row) ++row;
-                    cells[seg].row = row;
-                    const auto& c = children[seg];
-                    new_row = c.empty();
-                    stack.insert(stack.end(), c.rbegin(), c.rend());
-                }
-                if (!tops.empty()) ++row;
-            };
-            place(starts[theme]);
-            for (uint32_t seg : segs)
-                if (!entered.count(seg)) place({seg});
-            for (uint32_t seg : segs) place({seg});   // loops nothing leads into
-        }
-        return cells;
-    }
-
     // Names, notes, parameter start values, link weights and editor positions are not
     // in a FEV: segments are named after their files (segment_names), themes after
     // their cues (theme_names), timelines "timeline <id>", weights follow the stored order (Designer stores links
     // and start segments highest weight first), segments are laid out along their
-    // links (segment_layout), themes in rows.
+    // links (fdp_music_layout), themes in rows.
     void composition() {
         const auto& m = music;
         if (m.unnamed_files) {
@@ -1052,19 +978,19 @@ struct Writer {
         x.close("SceneEditor");
         x.open("ThemeEditor");
         x.open("ThemeEditorItemRepository");
-        const auto cells = segment_layout(m);
+        const auto cells = fdp_music_layout(m);
         constexpr int kSegmentW = 160, kSegmentH = 60;   // room for a segment and its links
-        std::map<uint32_t, Cell> extent;                 // theme -> last column and row used
+        std::map<uint32_t, FdpMusicCell> extent;                 // theme -> last column and row used
         for (const auto& sg : m.segments) {
-            const Cell& c = cells.at(sg.sgmd.segment_id);
-            Cell& e = extent[sg.sgmd.theme_id];
+            const FdpMusicCell& c = cells.at(sg.sgmd.segment_id);
+            FdpMusicCell& e = extent[sg.sgmd.theme_id];
             e.col = std::max(e.col, c.col);
             e.row = std::max(e.row, c.row);
         }
         // Themes fill rows from left to right, each as wide as its segments need.
         int tx = 0, ty = 0, row_height = 0;
         for (const auto& t : m.themes) {
-            const Cell e = extent[t.thmd.theme_id];
+            const FdpMusicCell e = extent[t.thmd.theme_id];
             const int w = std::max(400, 140 + (e.col + 1) * kSegmentW), h = 200 + (e.row + 1) * kSegmentH;
             if (tx > 0 && tx + w > 3600) {
                 tx = 0;
@@ -1079,7 +1005,7 @@ struct Writer {
         }
         // Segments sit inside their theme's box (positions relative to it).
         for (const auto& sg : m.segments) {
-            const Cell& c = cells.at(sg.sgmd.segment_id);
+            const FdpMusicCell& c = cells.at(sg.sgmd.segment_id);
             x.line("<SegmentItem SegmentID=\"" + std::to_string(sg.sgmd.segment_id) + "\">");
             x.tag("Theme", static_cast<int>(sg.sgmd.theme_id));
             x.tag("Position", std::to_string(40 + c.col * kSegmentW) + ", " + std::to_string(60 + c.row * kSegmentH));

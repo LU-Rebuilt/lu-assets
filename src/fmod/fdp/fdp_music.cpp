@@ -71,6 +71,7 @@ FdpMusic fdp_music_model(const FevFile& fev) {
     FdpMusic m;
     std::vector<std::string> file_names;
     std::vector<FevMdSmpmEntry> file_map;
+    bool file_list = false;
     each(fev.music_data.items, [&](const FevMusicDataChunk& comp) {
         if (comp.type != "comp") bad("top-level '" + comp.type + "' (expected 'comp')");
         each(children(comp), [&](const FevMusicDataChunk& c) {
@@ -133,6 +134,7 @@ FdpMusic fdp_music_model(const FevFile& fev) {
                         });
                         m.segments.push_back(std::move(s));
                     } else if (e.type == "smpf") {
+                        file_list = true;
                         each(children(e), [&](const FevMusicDataChunk& k) {
                             if (k.type == "str ") file_names = body<FevMdStr>(k).names;
                             else if (k.type == "smpm") file_map = body<FevMdSmpm>(k).entries;
@@ -166,6 +168,8 @@ FdpMusic fdp_music_model(const FevFile& fev) {
             }
         });
     });
+
+    if (m.present) m.names_files = file_list;
 
     // Each segment file's name: smpm maps (segment, file #) to a name in str.
     std::map<uint32_t, FdpMusicSegment*> by_id;
