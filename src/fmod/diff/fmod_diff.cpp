@@ -1,4 +1,5 @@
 #include "fmod/diff/fmod_diff.h"
+#include "fmod/fev/fev_edit.h"
 #include "fmod/fev/fev_game_check.h"
 #include "fmod/fdp/fdp_music.h"
 
@@ -95,8 +96,14 @@ FmodNode category(const FevEventCategory& c) {
     return b.n;
 }
 
-FmodNode envelope(const FevEffectEnvelope& e, size_t index, const FevEvent& ev) {
-    Builder b("effect", e.name.empty() ? "effect " + std::to_string(index) : e.name);
+FmodNode envelope(const FevEffectEnvelope& e, size_t index, const FevEvent& ev, const FevLayer& layer) {
+    // The effect, and which of its curves this is.
+    const auto* type = fev_effect_type(e, layer.effect_envelopes);
+    const auto* curve = fev_effect_curve(e, layer.effect_envelopes);
+    std::string name = type ? type->name : e.name.empty() ? "effect " + std::to_string(index) : e.name;
+    if (curve && type->curves.size() > 1) name += std::string(": ") + curve->name;
+    Builder b("effect", name, e.name.empty() ? "effect " + std::to_string(index) : e.name);
+    if (curve && curve->octaves) b.f("scale", e.enabled == 1 ? "by octaves" : "even");
     const auto p = static_cast<size_t>(e.control_parameter_index);
     b.f("effect index", e.dsp_effect_index).f("flags", e.envelope_flags).f("flags 2", e.envelope_flags2)
      .f("parent effect", e.parent_envelope_index).f("enabled", e.enabled)
@@ -173,7 +180,7 @@ FmodNode event(const FevEvent& e, const FevFile& fev) {
              .f("fade in type", s.fade_in_type).f("fade out type", s.fade_out_type);
             q.add(i.n);
         }
-        for (size_t i = 0; i < l.effect_envelopes.size(); ++i) q.add(envelope(l.effect_envelopes[i], i, e));
+        for (size_t i = 0; i < l.effect_envelopes.size(); ++i) q.add(envelope(l.effect_envelopes[i], i, e, l));
         b.add(q.n);
     }
     return b.n;
@@ -219,7 +226,7 @@ FmodNode sound_definition(const FevSoundDefinition& d, const FevFile& fev) {
             b.add(q.n);
         } else if (const auto* o = std::get_if<FevOscillatorParams>(&w.params)) {
             Builder q("waveform", "oscillator");
-            q.f("shape", o->type).f("frequency", o->frequency).f("weight", w.weight);
+            q.f("shape", choice(o->type, {"sine", "square", "saw up", "saw down", "triangle", "noise"})).f("frequency", o->frequency).f("weight", w.weight);
             b.add(q.n);
         } else {
             Builder q("waveform", w.type == FevWaveformType::DONT_PLAY ? "don't play" : "programmer sound");
