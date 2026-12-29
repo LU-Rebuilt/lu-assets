@@ -52,7 +52,7 @@ ctest --test-dir build
 include(FetchContent)
 FetchContent_Declare(lu_assets
     GIT_REPOSITORY https://github.com/LU-Rebuilt/lu-assets.git
-    GIT_TAG v0.1.0
+    GIT_TAG v2.0.0
 )
 FetchContent_MakeAvailable(lu_assets)
 
