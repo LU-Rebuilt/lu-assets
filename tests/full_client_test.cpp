@@ -436,5 +436,12 @@ int main(int argc, char* argv[]) {
     }
     printf("Time: %lds\n", elapsed);
 
-    return total_fail > 0 ? 1 : 0;
+    // Exit code: 1 when a file failed, 2 when nothing failed but the check is
+    // incomplete (no files found, or some files or folders couldn't be read).
+    if (total_fail > 0) return 1;
+    if (total_checked == 0) {
+        printf("No files were checked. Is this the client's res folder?\n");
+        return 2;
+    }
+    return total_unreadable > 0 || !g_unlistable_dirs.empty() ? 2 : 0;
 }
