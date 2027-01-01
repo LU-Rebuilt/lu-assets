@@ -80,7 +80,7 @@ def run_sweep(sweep, items, timeout):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--db", default=os.path.expanduser("~/Documents/luclients-history/history.sqlite"))
+    ap.add_argument("--db", required=True, help="history.sqlite with the tables of all client versions")
     ap.add_argument("--sweep", required=True)
     ap.add_argument("--ext", help="comma-separated extensions to check (default: all)")
     ap.add_argument("--limit", type=int, help="at most N files per extension")
